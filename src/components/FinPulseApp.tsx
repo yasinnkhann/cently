@@ -192,7 +192,7 @@ export default function FinPulseApp({ initialData }: { initialData: DashboardPay
               <TrendingUp className="w-4 h-4 text-[#07110d] stroke-[2.5]" />
             </div>
             <div>
-              <div className="font-bold text-sm tracking-tight text-white">FinPulse</div>
+              <div className="font-bold text-sm tracking-tight text-white">Pocketwatch</div>
               <div className="text-[10px] text-slate-400">Personal Cash Flow • Free</div>
             </div>
           </div>

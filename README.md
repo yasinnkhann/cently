@@ -1,4 +1,4 @@
-# FinPulse — Personal Free Rocket Money Alternative (Powered by Plaid)
+# Pocketwatch — Personal Free Rocket Money Alternative (Powered by Plaid)
 
 A private, self-hosted personal finance tracker built with **Next.js 15**, **Plaid Transactions Sync API**, and **SQLite (`@libsql/client`)**. Zero monthly subscription fees, zero ads, zero data selling.
 

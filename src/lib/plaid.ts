@@ -19,8 +19,31 @@ export function getPlaidEnv(): "sandbox" | "production" {
   return raw === "production" ? "production" : "sandbox";
 }
 
+/**
+ * Returns the environment-specific secret:
+ * - When PLAID_ENV=production: PLAID_PRODUCTION_SECRET (or PLAID_SECRET fallback)
+ * - When PLAID_ENV=sandbox:    PLAID_SANDBOX_SECRET (or PLAID_SECRET fallback)
+ */
+export function getPlaidSecret(env: "sandbox" | "production" = getPlaidEnv()): string | undefined {
+  if (env === "production") {
+    return (
+      process.env.PLAID_PRODUCTION_SECRET?.trim() ||
+      process.env.PLAID_SECRET?.trim() ||
+      undefined
+    );
+  }
+  return (
+    process.env.PLAID_SANDBOX_SECRET?.trim() ||
+    process.env.PLAID_SECRET?.trim() ||
+    undefined
+  );
+}
+
 export function isPlaidConfigured(): boolean {
-  return Boolean(process.env.PLAID_CLIENT_ID?.trim() && process.env.PLAID_SECRET?.trim());
+  const env = getPlaidEnv();
+  const clientId = process.env.PLAID_CLIENT_ID?.trim();
+  const secret = getPlaidSecret(env);
+  return Boolean(clientId && secret);
 }
 
 export function getPlaidStatus(): PlaidStatusInfo {
@@ -31,20 +54,26 @@ export function getPlaidStatus(): PlaidStatusInfo {
   };
 }
 
-let plaidClientCache: { env: string; clientId: string; client: PlaidApi } | null = null;
+let plaidClientCache: { env: string; clientId: string; secret: string; client: PlaidApi } | null = null;
 
 export function getPlaidClient(): PlaidApi {
   const clientId = process.env.PLAID_CLIENT_ID?.trim();
-  const secret = process.env.PLAID_SECRET?.trim();
   const env = getPlaidEnv();
+  const secret = getPlaidSecret(env);
 
   if (!clientId || !secret) {
+    const varName = env === "production" ? "PLAID_PRODUCTION_SECRET" : "PLAID_SANDBOX_SECRET";
     throw new Error(
-      "Plaid is not configured. Add PLAID_CLIENT_ID and PLAID_SECRET to your .env.local file."
+      `Plaid is not configured for ${env} mode. Set PLAID_CLIENT_ID and ${varName} (or PLAID_SECRET) in your .env.local file.`
     );
   }
 
-  if (plaidClientCache && plaidClientCache.env === env && plaidClientCache.clientId === clientId) {
+  if (
+    plaidClientCache &&
+    plaidClientCache.env === env &&
+    plaidClientCache.clientId === clientId &&
+    plaidClientCache.secret === secret
+  ) {
     return plaidClientCache.client;
   }
 
@@ -62,7 +91,7 @@ export function getPlaidClient(): PlaidApi {
   });
 
   const client = new PlaidApi(configuration);
-  plaidClientCache = { env, clientId, client };
+  plaidClientCache = { env, clientId, secret, client };
   return client;
 }
 
@@ -70,11 +99,17 @@ export async function createPlaidLinkToken(options?: {
   accessToken?: string;
 }): Promise<{ linkToken: string; expiration: string }> {
   const client = getPlaidClient();
-  const redirectUri = process.env.PLAID_REDIRECT_URI?.trim() || undefined;
+  const env = getPlaidEnv();
+  let redirectUri = process.env.PLAID_REDIRECT_URI?.trim() || undefined;
+
+  // Plaid Production strictly requires https:// for redirect_uri.
+  if (redirectUri && env === "production" && !redirectUri.startsWith("https://")) {
+    redirectUri = undefined;
+  }
 
   const response = await client.linkTokenCreate({
-    user: { client_user_id: "finpulse-owner" },
-    client_name: "FinPulse",
+    user: { client_user_id: "pocketwatch-owner" },
+    client_name: "Pocketwatch",
     products: options?.accessToken ? undefined : [Products.Transactions],
     country_codes: [CountryCode.Us],
     language: "en",

@@ -7,6 +7,7 @@ import { computeAnalytics, loadDashboardPayload } from "@/lib/analytics";
 import { parseBankCsv } from "@/lib/csv";
 import { resetDbForTests } from "@/lib/db";
 import { clearDemoData, seedDemoData } from "@/lib/demoData";
+import { getPlaidEnv, getPlaidSecret } from "@/lib/plaid";
 import type { AccountRecord, TransactionRecord } from "@/types/finance";
 
 function makeTx(partial: Partial<TransactionRecord>): TransactionRecord {
@@ -38,7 +39,7 @@ function makeTx(partial: Partial<TransactionRecord>): TransactionRecord {
   };
 }
 
-describe("FinPulse Security & Crypto", () => {
+describe("Pocketwatch Security & Crypto", () => {
   it("encrypts and decrypts Plaid access tokens using AES-256-GCM", () => {
     const token = "access-production-a8f72b1c-9e4d-4c21-b811-secret";
     const encrypted = encryptSecret(token);
@@ -50,6 +51,31 @@ describe("FinPulse Security & Crypto", () => {
     const encrypted = encryptSecret("access-sandbox-12345");
     const tampered = `${encrypted.slice(0, -4)}AAAA`;
     expect(() => decryptSecret(tampered)).toThrow();
+  });
+
+  it("resolves environment secrets conditionally based on PLAID_ENV", () => {
+    const origEnv = process.env.PLAID_ENV;
+    const origProd = process.env.PLAID_PRODUCTION_SECRET;
+    const origSand = process.env.PLAID_SANDBOX_SECRET;
+    const origLegacy = process.env.PLAID_SECRET;
+
+    process.env.PLAID_PRODUCTION_SECRET = "test-mock-prod-key";
+    process.env.PLAID_SANDBOX_SECRET = "test-mock-sand-key";
+    delete process.env.PLAID_SECRET;
+
+    process.env.PLAID_ENV = "production";
+    expect(getPlaidEnv()).toBe("production");
+    expect(getPlaidSecret("production")).toBe("test-mock-prod-key");
+
+    process.env.PLAID_ENV = "sandbox";
+    expect(getPlaidEnv()).toBe("sandbox");
+    expect(getPlaidSecret("sandbox")).toBe("test-mock-sand-key");
+
+    // Restores original env
+    process.env.PLAID_ENV = origEnv;
+    process.env.PLAID_PRODUCTION_SECRET = origProd;
+    process.env.PLAID_SANDBOX_SECRET = origSand;
+    if (origLegacy) process.env.PLAID_SECRET = origLegacy;
   });
 });
 

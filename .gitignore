@@ -6,6 +6,7 @@
 
 # local data & encrypted SQLite database
 /.finpulse-data/
+/.pocketwatch-data/
 
 # env files (NEVER commit Plaid secrets!)
 .env
@@ -17,3 +18,4 @@
 *.tsbuildinfo
 next-env.d.ts
 .vercel
+.env*

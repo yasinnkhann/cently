@@ -240,7 +240,7 @@ export function computeAnalytics(input: {
 }
 
 /**
- * Loads the complete FinPulse dashboard payload from SQLite/Turso.
+ * Loads the complete Pocketwatch dashboard payload from SQLite/Turso.
  */
 export async function loadDashboardPayload(requestedMonth?: string | null): Promise<DashboardPayload> {
   const db = await getDb();

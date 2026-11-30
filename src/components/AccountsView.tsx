@@ -330,8 +330,7 @@ export default function AccountsView({
           <li>
             Paste your <code className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300">client_id</code> and{" "}
             <code className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300">secret</code> into{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300">.env.local</code> inside{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200">/Users/YasinKhan/coding/finpulse</code>:
+            <code className="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300">.env.local</code> in your project root:
             <pre className="mt-2 p-3 rounded-xl bg-[#090d14] border border-slate-800 font-mono text-[11px] text-slate-200 overflow-x-auto">
 {`PLAID_CLIENT_ID=your_client_id_here
 PLAID_SECRET=your_sandbox_or_production_secret_here

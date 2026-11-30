@@ -21,9 +21,15 @@ function getEncryptionKey(): Buffer {
     return cachedKey;
   }
 
-  // Fallback for local zero-config usage: persist a generated 32-byte key inside .finpulse-data/.key
-  const dataDir = path.join(process.cwd(), ".finpulse-data");
-  const keyPath = path.join(dataDir, ".key");
+  // Fallback for local zero-config usage: persist a generated 32-byte key inside data directory
+  const baseDir = process.env.VERCEL ? "/tmp" : process.cwd();
+  const dataDir = path.join(baseDir, ".pocketwatch-data");
+  const legacyDir = path.join(baseDir, ".finpulse-data");
+  const targetDir =
+    !process.env.VERCEL && fs.existsSync(legacyDir) && !fs.existsSync(dataDir)
+      ? legacyDir
+      : dataDir;
+  const keyPath = path.join(targetDir, ".key");
   try {
     if (fs.existsSync(keyPath)) {
       const stored = fs.readFileSync(keyPath, "utf8").trim();
@@ -32,14 +38,14 @@ function getEncryptionKey(): Buffer {
         return cachedKey;
       }
     }
-    fs.mkdirSync(dataDir, { recursive: true });
+    fs.mkdirSync(targetDir, { recursive: true });
     const generated = crypto.randomBytes(32);
     fs.writeFileSync(keyPath, generated.toString("hex"), { mode: 0o600 });
     cachedKey = generated;
     return cachedKey;
   } catch {
     // Ephemeral fallback (e.g. read-only test environment)
-    cachedKey = crypto.createHash("sha256").update("finpulse-local-dev-fallback-key").digest();
+    cachedKey = crypto.createHash("sha256").update("pocketwatch-local-dev-fallback-key").digest();
     return cachedKey;
   }
 }
