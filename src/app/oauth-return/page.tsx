@@ -1,0 +1,91 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { usePlaidLink, type PlaidLinkOnSuccessMetadata } from "react-plaid-link";
+import { Loader2 } from "lucide-react";
+
+/**
+ * Handles Plaid OAuth redirect returns (required for Chase, Bank of America, Capital One in Production).
+ */
+export default function OAuthReturnPage() {
+  const router = useRouter();
+  const [linkToken, setLinkToken] = useState<string | null>(null);
+  const [redirectUri, setRedirectUri] = useState<string | undefined>(undefined);
+  const [status, setStatus] = useState("Completing secure bank login...");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRedirectUri(window.location.href);
+    const saved = sessionStorage.getItem("finpulse_plaid_link_token");
+    if (!saved) {
+      setError("Missing Plaid session token. Return to FinPulse and try connecting again.");
+      return;
+    }
+    setLinkToken(saved);
+  }, []);
+
+  const onSuccess = useCallback(
+    async (publicToken: string, metadata: PlaidLinkOnSuccessMetadata) => {
+      setStatus("Encrypting token and syncing transactions...");
+      try {
+        const res = await fetch("/api/plaid/exchange-token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            publicToken,
+            institutionId: metadata.institution?.institution_id ?? null,
+            institutionName: metadata.institution?.name ?? "Connected Bank",
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Exchange failed");
+        sessionStorage.removeItem("finpulse_plaid_link_token");
+        router.replace("/");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to complete bank connection");
+      }
+    },
+    [router]
+  );
+
+  const { open, ready } = usePlaidLink({
+    token: linkToken,
+    receivedRedirectUri: redirectUri,
+    onSuccess,
+    onExit: () => {
+      sessionStorage.removeItem("finpulse_plaid_link_token");
+      router.replace("/");
+    },
+  });
+
+  useEffect(() => {
+    if (linkToken && ready) {
+      open();
+    }
+  }, [linkToken, ready, open]);
+
+  return (
+    <div className="min-h-screen bg-[#080c14] text-slate-100 flex items-center justify-center p-6">
+      <div className="max-w-sm w-full p-6 rounded-2xl bg-[#111722] border border-slate-800 text-center space-y-3">
+        {error ? (
+          <>
+            <p className="text-sm text-rose-300">{error}</p>
+            <button
+              type="button"
+              onClick={() => router.replace("/")}
+              className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-white cursor-pointer"
+            >
+              Return to Dashboard
+            </button>
+          </>
+        ) : (
+          <>
+            <Loader2 className="w-6 h-6 animate-spin text-emerald-400 mx-auto" />
+            <p className="text-sm text-slate-300">{status}</p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

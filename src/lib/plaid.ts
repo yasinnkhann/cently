@@ -1,0 +1,372 @@
+import crypto from "node:crypto";
+import {
+  Configuration,
+  CountryCode,
+  PlaidApi,
+  PlaidEnvironments,
+  Products,
+  type AccountBase,
+  type RemovedTransaction,
+  type Transaction,
+} from "plaid";
+import { getDb } from "@/lib/db";
+import { decryptSecret } from "@/lib/crypto";
+import { categorizeTransaction, normalizeMerchant } from "@/lib/categorizer";
+import type { CategoryName, CategoryRule, PlaidStatusInfo } from "@/types/finance";
+
+export function getPlaidEnv(): "sandbox" | "production" {
+  const raw = (process.env.PLAID_ENV ?? "sandbox").trim().toLowerCase();
+  return raw === "production" ? "production" : "sandbox";
+}
+
+export function isPlaidConfigured(): boolean {
+  return Boolean(process.env.PLAID_CLIENT_ID?.trim() && process.env.PLAID_SECRET?.trim());
+}
+
+export function getPlaidStatus(): PlaidStatusInfo {
+  return {
+    configured: isPlaidConfigured(),
+    env: getPlaidEnv(),
+    hasRedirectUri: Boolean(process.env.PLAID_REDIRECT_URI?.trim()),
+  };
+}
+
+let plaidClientCache: { env: string; clientId: string; client: PlaidApi } | null = null;
+
+export function getPlaidClient(): PlaidApi {
+  const clientId = process.env.PLAID_CLIENT_ID?.trim();
+  const secret = process.env.PLAID_SECRET?.trim();
+  const env = getPlaidEnv();
+
+  if (!clientId || !secret) {
+    throw new Error(
+      "Plaid is not configured. Add PLAID_CLIENT_ID and PLAID_SECRET to your .env.local file."
+    );
+  }
+
+  if (plaidClientCache && plaidClientCache.env === env && plaidClientCache.clientId === clientId) {
+    return plaidClientCache.client;
+  }
+
+  const basePath =
+    env === "production" ? PlaidEnvironments.production : PlaidEnvironments.sandbox;
+
+  const configuration = new Configuration({
+    basePath,
+    baseOptions: {
+      headers: {
+        "PLAID-CLIENT-ID": clientId,
+        "PLAID-SECRET": secret,
+      },
+    },
+  });
+
+  const client = new PlaidApi(configuration);
+  plaidClientCache = { env, clientId, client };
+  return client;
+}
+
+export async function createPlaidLinkToken(options?: {
+  accessToken?: string;
+}): Promise<{ linkToken: string; expiration: string }> {
+  const client = getPlaidClient();
+  const redirectUri = process.env.PLAID_REDIRECT_URI?.trim() || undefined;
+
+  const response = await client.linkTokenCreate({
+    user: { client_user_id: "finpulse-owner" },
+    client_name: "FinPulse",
+    products: options?.accessToken ? undefined : [Products.Transactions],
+    country_codes: [CountryCode.Us],
+    language: "en",
+    access_token: options?.accessToken,
+    redirect_uri: redirectUri,
+    transactions: {
+      days_requested: 730, // Pull up to 24 months of history on first connect
+    },
+  });
+
+  return {
+    linkToken: response.data.link_token,
+    expiration: response.data.expiration,
+  };
+}
+
+function mapAccountType(type: string): "depository" | "credit" | "loan" | "investment" | "other" {
+  switch (type) {
+    case "depository":
+    case "credit":
+    case "loan":
+    case "investment":
+      return type;
+    default:
+      return "other";
+  }
+}
+
+async function upsertPlaidAccounts(internalItemId: string, plaidAccounts: AccountBase[]): Promise<Map<string, string>> {
+  const db = await getDb();
+  const now = Date.now();
+  const accountIdMap = new Map<string, string>(); // plaid_account_id -> internal account id
+
+  for (const acc of plaidAccounts) {
+    const existing = await db.execute({
+      sql: "SELECT id FROM accounts WHERE plaid_account_id = ?",
+      args: [acc.account_id],
+    });
+
+    const internalId =
+      existing.rows.length > 0
+        ? String(existing.rows[0].id)
+        : `acc_${crypto.randomUUID().slice(0, 12)}`;
+
+    accountIdMap.set(acc.account_id, internalId);
+
+    const currentBalance = acc.balances.current ?? acc.balances.available ?? 0;
+    const availableBalance = acc.balances.available ?? null;
+    const limitAmount = acc.balances.limit ?? null;
+    const currency = acc.balances.iso_currency_code ?? acc.balances.unofficial_currency_code ?? "USD";
+
+    await db.execute({
+      sql: `
+        INSERT INTO accounts (
+          id, item_id, plaid_account_id, name, official_name, mask,
+          type, subtype, current_balance, available_balance, limit_amount,
+          iso_currency_code, hidden, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+        ON CONFLICT(plaid_account_id) DO UPDATE SET
+          name = excluded.name,
+          official_name = excluded.official_name,
+          mask = excluded.mask,
+          type = excluded.type,
+          subtype = excluded.subtype,
+          current_balance = excluded.current_balance,
+          available_balance = excluded.available_balance,
+          limit_amount = excluded.limit_amount,
+          iso_currency_code = excluded.iso_currency_code,
+          updated_at = excluded.updated_at
+      `,
+      args: [
+        internalId,
+        internalItemId,
+        acc.account_id,
+        acc.name,
+        acc.official_name ?? null,
+        acc.mask ?? null,
+        mapAccountType(acc.type),
+        acc.subtype ?? null,
+        currentBalance,
+        availableBalance,
+        limitAmount,
+        currency,
+        now,
+      ],
+    });
+  }
+
+  return accountIdMap;
+}
+
+async function loadCategoryRules(): Promise<CategoryRule[]> {
+  const db = await getDb();
+  const res = await db.execute("SELECT id, pattern, category, is_transfer, created_at FROM category_rules");
+  return res.rows.map((r) => ({
+    id: String(r.id),
+    pattern: String(r.pattern),
+    category: String(r.category) as CategoryName,
+    isTransfer: Number(r.is_transfer) === 1,
+    createdAt: Number(r.created_at),
+  }));
+}
+
+export interface SyncItemResult {
+  itemId: string;
+  institutionName: string;
+  added: number;
+  modified: number;
+  removed: number;
+  accountsUpdated: number;
+}
+
+/**
+ * Runs a full account balance refresh + cursor-based `/transactions/sync` for one connected Plaid item.
+ */
+export async function syncPlaidItem(internalItemId: string): Promise<SyncItemResult> {
+  const db = await getDb();
+  const itemRes = await db.execute({
+    sql: "SELECT id, item_id, institution_name, access_token_enc, cursor, is_demo FROM plaid_items WHERE id = ?",
+    args: [internalItemId],
+  });
+
+  if (itemRes.rows.length === 0) {
+    throw new Error("Connected bank item not found.");
+  }
+
+  const row = itemRes.rows[0];
+  if (Number(row.is_demo) === 1) {
+    return {
+      itemId: internalItemId,
+      institutionName: String(row.institution_name),
+      added: 0,
+      modified: 0,
+      removed: 0,
+      accountsUpdated: 0,
+    };
+  }
+
+  const accessToken = decryptSecret(String(row.access_token_enc));
+  const initialCursor = row.cursor ? String(row.cursor) : null;
+  const institutionName = String(row.institution_name);
+  const client = getPlaidClient();
+
+  try {
+    // 1. Refresh accounts & live balances
+    const accountsRes = await client.accountsGet({ access_token: accessToken });
+    const accountIdMap = await upsertPlaidAccounts(internalItemId, accountsRes.data.accounts);
+
+    // 2. Pull incremental transaction updates using cursor pagination
+    let cursor = initialCursor;
+    let hasMore = true;
+    const added: Transaction[] = [];
+    const modified: Transaction[] = [];
+    const removed: RemovedTransaction[] = [];
+
+    while (hasMore) {
+      const syncRes = await client.transactionsSync({
+        access_token: accessToken,
+        cursor: cursor ?? undefined,
+        count: 500,
+      });
+      const data = syncRes.data;
+      added.push(...data.added);
+      modified.push(...data.modified);
+      removed.push(...data.removed);
+      cursor = data.next_cursor;
+      hasMore = data.has_more;
+    }
+
+    const rules = await loadCategoryRules();
+    const now = Date.now();
+
+    const upsertTx = async (tx: Transaction) => {
+      const internalAccountId = accountIdMap.get(tx.account_id);
+      if (!internalAccountId) return;
+
+      const merchant = normalizeMerchant(tx.name, tx.merchant_name);
+      const pfcPrimary = tx.personal_finance_category?.primary ?? null;
+      const pfcDetailed = tx.personal_finance_category?.detailed ?? null;
+
+      const catResult = categorizeTransaction({
+        name: tx.name,
+        merchantName: tx.merchant_name,
+        amount: tx.amount,
+        plaidPrimary: pfcPrimary,
+        plaidDetailed: pfcDetailed,
+        rules,
+      });
+
+      const txInternalId = `tx_${crypto.createHash("sha256").update(tx.transaction_id).digest("hex").slice(0, 16)}`;
+
+      await db.execute({
+        sql: `
+          INSERT INTO transactions (
+            id, account_id, plaid_transaction_id, date, authorized_date,
+            name, merchant_name, normalized_merchant, amount, iso_currency_code,
+            category, plaid_primary_category, plaid_detailed_category,
+            pending, is_transfer, is_excluded, user_category, notes, source,
+            created_at, updated_at
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, 'plaid', ?, ?)
+          ON CONFLICT(plaid_transaction_id) DO UPDATE SET
+            date = excluded.date,
+            authorized_date = excluded.authorized_date,
+            name = excluded.name,
+            merchant_name = excluded.merchant_name,
+            normalized_merchant = excluded.normalized_merchant,
+            amount = excluded.amount,
+            plaid_primary_category = excluded.plaid_primary_category,
+            plaid_detailed_category = excluded.plaid_detailed_category,
+            pending = excluded.pending,
+            category = CASE WHEN transactions.user_category IS NOT NULL THEN transactions.user_category ELSE excluded.category END,
+            is_transfer = CASE WHEN transactions.user_category IS NOT NULL THEN transactions.is_transfer ELSE excluded.is_transfer END,
+            updated_at = excluded.updated_at
+        `,
+        args: [
+          txInternalId,
+          internalAccountId,
+          tx.transaction_id,
+          tx.date,
+          tx.authorized_date ?? null,
+          tx.name,
+          tx.merchant_name ?? null,
+          merchant.key,
+          tx.amount,
+          tx.iso_currency_code ?? tx.unofficial_currency_code ?? "USD",
+          catResult.category,
+          pfcPrimary,
+          pfcDetailed,
+          tx.pending ? 1 : 0,
+          catResult.isTransfer ? 1 : 0,
+          now,
+          now,
+        ],
+      });
+    };
+
+    for (const tx of added) {
+      await upsertTx(tx);
+    }
+    for (const tx of modified) {
+      await upsertTx(tx);
+    }
+    for (const rem of removed) {
+      if (rem.transaction_id) {
+        await db.execute({
+          sql: "DELETE FROM transactions WHERE plaid_transaction_id = ?",
+          args: [rem.transaction_id],
+        });
+      }
+    }
+
+    await db.execute({
+      sql: `
+        UPDATE plaid_items
+        SET cursor = ?, status = 'active', error_message = NULL, last_synced_at = ?
+        WHERE id = ?
+      `,
+      args: [cursor, now, internalItemId],
+    });
+
+    return {
+      itemId: internalItemId,
+      institutionName,
+      added: added.length,
+      modified: modified.length,
+      removed: removed.length,
+      accountsUpdated: accountsRes.data.accounts.length,
+    };
+  } catch (err: unknown) {
+    const plaidErr = err as { response?: { data?: { error_code?: string; error_message?: string } }; message?: string };
+    const errorCode = plaidErr.response?.data?.error_code;
+    const errorMessage = plaidErr.response?.data?.error_message || plaidErr.message || "Plaid sync failed";
+    const status = errorCode === "ITEM_LOGIN_REQUIRED" ? "needs_reauth" : "error";
+
+    await db.execute({
+      sql: "UPDATE plaid_items SET status = ?, error_message = ? WHERE id = ?",
+      args: [status, errorMessage, internalItemId],
+    });
+
+    throw new Error(`${institutionName}: ${errorMessage}`);
+  }
+}
+
+export async function removePlaidItemRemote(accessTokenEnc: string): Promise<void> {
+  if (!isPlaidConfigured()) return;
+  try {
+    const client = getPlaidClient();
+    const accessToken = decryptSecret(accessTokenEnc);
+    await client.itemRemove({ access_token: accessToken });
+  } catch {
+    // Even if Plaid item was already revoked remotely, proceed with local deletion
+  }
+}

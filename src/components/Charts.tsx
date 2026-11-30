@@ -1,0 +1,529 @@
+"use client";
+
+import { useState } from "react";
+import type { CategoryBreakdown, CategoryName, DailyPacePoint, MonthlySummary } from "@/types/finance";
+import { formatCompactCurrency, formatCurrency } from "@/lib/format";
+
+// ==========================================
+// 1. Monthly Income vs Spending + Gain/Loss Bar Chart
+// ==========================================
+
+interface CashFlowBarChartProps {
+  history: MonthlySummary[];
+  selectedMonth: string;
+  onSelectMonth: (month: string) => void;
+}
+
+export function CashFlowBarChart({
+  history,
+  selectedMonth,
+  onSelectMonth,
+}: CashFlowBarChartProps) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
+  if (history.length === 0) {
+    return (
+      <div className="h-60 flex items-center justify-center text-sm text-slate-500">
+        Connect a bank or load demo data to see monthly cash flow.
+      </div>
+    );
+  }
+
+  const maxVal = Math.max(
+    100,
+    ...history.map((h) => Math.max(h.income, h.spending))
+  );
+  // Nice rounded y-axis ceiling
+  const step = maxVal > 5000 ? 2000 : maxVal > 2000 ? 1000 : 500;
+  const ceiling = Math.ceil((maxVal * 1.1) / step) * step;
+
+  const activeData = hoveredIdx !== null ? history[hoveredIdx] : history.find((h) => h.month === selectedMonth) ?? history[history.length - 1];
+
+  return (
+    <div className="space-y-4">
+      {/* Live interactive stat strip for hovered / selected month */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#0c121d] border border-slate-800/80 text-xs">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-white">{activeData.label}</span>
+          {activeData.month === selectedMonth ? (
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+              Selected
+            </span>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-4 font-mono">
+          <span className="text-emerald-400">
+            In: <strong>{formatCurrency(activeData.income, { decimals: 0 })}</strong>
+          </span>
+          <span className="text-rose-400">
+            Out: <strong>{formatCurrency(activeData.spending, { decimals: 0 })}</strong>
+          </span>
+          <span className={activeData.net >= 0 ? "text-emerald-300" : "text-rose-300"}>
+            Net: <strong>{formatCurrency(activeData.net, { signed: true, decimals: 0 })}</strong>
+          </span>
+          <span className="text-slate-400">
+            Saved: <strong className="text-slate-200">{activeData.savingsRate}%</strong>
+          </span>
+        </div>
+      </div>
+
+      {/* Bar Chart */}
+      <div className="relative h-56 pt-2">
+        {/* Horizontal gridlines */}
+        <div className="absolute inset-0 bottom-7 flex flex-col justify-between pointer-events-none">
+          {[1, 0.75, 0.5, 0.25, 0].map((ratio) => (
+            <div key={ratio} className="flex items-center gap-2 w-full">
+              <span className="w-11 text-right text-[10px] font-mono text-slate-500 shrink-0">
+                {formatCompactCurrency(ceiling * ratio)}
+              </span>
+              <div className="flex-1 border-b border-dashed border-slate-800/80" />
+            </div>
+          ))}
+        </div>
+
+        {/* Columns */}
+        <div className="relative h-full pl-13 pr-1 pb-7 flex items-end justify-around gap-1.5 sm:gap-3">
+          {history.map((m, idx) => {
+            const incHeight = Math.max(2, (m.income / ceiling) * 100);
+            const expHeight = Math.max(2, (m.spending / ceiling) * 100);
+            const isSelected = m.month === selectedMonth;
+            const isHovered = hoveredIdx === idx;
+            return (
+              <button
+                key={m.month}
+                type="button"
+                onClick={() => onSelectMonth(m.month)}
+                onMouseEnter={() => setHoveredIdx(idx)}
+                onMouseLeave={() => setHoveredIdx(null)}
+                className={`group flex-1 h-full flex flex-col items-center justify-end cursor-pointer rounded-lg px-1 pt-2 transition-colors ${
+                  isSelected
+                    ? "bg-slate-800/45 ring-1 ring-slate-700/70"
+                    : isHovered
+                      ? "bg-slate-800/25"
+                      : ""
+                }`}
+              >
+                <div className="w-full flex-1 flex items-end justify-center gap-1 sm:gap-1.5 max-w-[46px]">
+                  <div
+                    style={{ height: `${incHeight}%` }}
+                    className="flex-1 rounded-t-md bg-gradient-to-t from-emerald-600/90 to-emerald-400 transition-all duration-300 group-hover:brightness-110"
+                    title={`Income: ${formatCurrency(m.income)}`}
+                  />
+                  <div
+                    style={{ height: `${expHeight}%` }}
+                    className="flex-1 rounded-t-md bg-gradient-to-t from-rose-600/90 to-rose-400 transition-all duration-300 group-hover:brightness-110"
+                    title={`Spending: ${formatCurrency(m.spending)}`}
+                  />
+                </div>
+                <div className="mt-2 flex flex-col items-center">
+                  <span
+                    className={`text-[11px] font-medium ${
+                      isSelected ? "text-white" : "text-slate-400 group-hover:text-slate-200"
+                    }`}
+                  >
+                    {m.shortLabel}
+                  </span>
+                  <span
+                    className={`text-[9px] font-mono ${
+                      m.net >= 0 ? "text-emerald-400/90" : "text-rose-400/90"
+                    }`}
+                  >
+                    {m.net >= 0 ? "+" : ""}
+                    {formatCompactCurrency(m.net)}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Legend */}
+      <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
+        <div className="flex items-center gap-4">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-sm bg-emerald-400" />
+            Income
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-sm bg-rose-400" />
+            Spending
+          </span>
+        </div>
+        <span className="text-[10px] text-slate-500">Click any month bar to inspect</span>
+      </div>
+    </div>
+  );
+}
+
+// ==========================================
+// 2. Spending Pace Area Chart (Rocket Money's Signature Chart!)
+// ==========================================
+
+interface SpendingPaceChartProps {
+  pace: DailyPacePoint[];
+  currentMonthLabel: string;
+  previousMonthLabel: string | null;
+}
+
+export function SpendingPaceChart({
+  pace,
+  currentMonthLabel,
+  previousMonthLabel,
+}: SpendingPaceChartProps) {
+  const [hoverDay, setHoverDay] = useState<number | null>(null);
+
+  if (pace.length === 0) {
+    return (
+      <div className="h-48 flex items-center justify-center text-sm text-slate-500">
+        No spending data for this month yet.
+      </div>
+    );
+  }
+
+  const width = 520;
+  const height = 175;
+  const padL = 46;
+  const padR = 12;
+  const padT = 14;
+  const padB = 24;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const maxY = Math.max(
+    100,
+    ...pace.map((p) => Math.max(p.currentCumulative ?? 0, p.previousCumulative))
+  ) * 1.1;
+
+  const xForDay = (day: number) =>
+    padL + ((day - 1) / Math.max(1, pace.length - 1)) * plotW;
+  const yForVal = (val: number) =>
+    padT + plotH - (val / maxY) * plotH;
+
+  const prevPath = pace
+    .map((p, idx) => `${idx === 0 ? "M" : "L"} ${xForDay(p.day).toFixed(1)} ${yForVal(p.previousCumulative).toFixed(1)}`)
+    .join(" ");
+
+  const currPoints = pace.filter((p) => p.currentCumulative !== null);
+  const currPath = currPoints
+    .map((p, idx) => `${idx === 0 ? "M" : "L"} ${xForDay(p.day).toFixed(1)} ${yForVal(p.currentCumulative!).toFixed(1)}`)
+    .join(" ");
+
+  const currArea =
+    currPoints.length > 0
+      ? `${currPath} L ${xForDay(currPoints[currPoints.length - 1].day).toFixed(1)} ${(padT + plotH).toFixed(1)} L ${xForDay(currPoints[0].day).toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
+      : "";
+
+  const latestCurr = currPoints[currPoints.length - 1];
+  const paceDiff =
+    latestCurr && latestCurr.previousCumulative > 0
+      ? (latestCurr.currentCumulative ?? 0) - latestCurr.previousCumulative
+      : null;
+
+  const inspected = hoverDay !== null ? pace.find((p) => p.day === hoverDay) ?? latestCurr : latestCurr;
+
+  return (
+    <div className="space-y-3">
+      {/* Rocket Money-style pace badge */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        {paceDiff !== null ? (
+          <div
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium ${
+              paceDiff <= 0
+                ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                : "bg-rose-500/15 text-rose-300 border border-rose-500/30"
+            }`}
+          >
+            <span>
+              {paceDiff <= 0
+                ? `${formatCurrency(Math.abs(paceDiff), { decimals: 0 })} below`
+                : `${formatCurrency(paceDiff, { decimals: 0 })} above`}{" "}
+              {previousMonthLabel || "last month"}&apos;s pace
+            </span>
+          </div>
+        ) : (
+          <span className="text-slate-400">Cumulative daily spending</span>
+        )}
+
+        {inspected ? (
+          <div className="font-mono text-[11px] text-slate-300 flex items-center gap-3">
+            <span className="text-slate-500">Day {inspected.day}</span>
+            {inspected.currentCumulative !== null ? (
+              <span className="text-sky-300">
+                {currentMonthLabel.split(" ")[0]}: <strong>{formatCurrency(inspected.currentCumulative, { decimals: 0 })}</strong>
+              </span>
+            ) : null}
+            {previousMonthLabel ? (
+              <span className="text-slate-400">
+                {previousMonthLabel.split(" ")[0]}: {formatCurrency(inspected.previousCumulative, { decimals: 0 })}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {/* SVG Graph */}
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-44 select-none overflow-visible"
+        onMouseLeave={() => setHoverDay(null)}
+      >
+        <defs>
+          <linearGradient id="paceAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.01" />
+          </linearGradient>
+        </defs>
+
+        {/* Y gridlines */}
+        {[0, 0.5, 1].map((r) => {
+          const y = padT + plotH * (1 - r);
+          return (
+            <g key={r}>
+              <line
+                x1={padL}
+                x2={width - padR}
+                y1={y}
+                y2={y}
+                stroke="#1e293b"
+                strokeDasharray="3 3"
+              />
+              <text
+                x={padL - 6}
+                y={y + 3}
+                textAnchor="end"
+                className="fill-slate-500 text-[9px] font-mono"
+              >
+                {formatCompactCurrency(maxY * r)}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Previous month dashed pace */}
+        {previousMonthLabel ? (
+          <path
+            d={prevPath}
+            fill="none"
+            stroke="#64748b"
+            strokeWidth="1.75"
+            strokeDasharray="4 4"
+          />
+        ) : null}
+
+        {/* Current month filled area & glowing line */}
+        {currArea ? <path d={currArea} fill="url(#paceAreaGrad)" /> : null}
+        {currPath ? (
+          <path
+            d={currPath}
+            fill="none"
+            stroke="#38bdf8"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : null}
+
+        {/* Hover vertical indicator & dot */}
+        {inspected ? (
+          <g>
+            <line
+              x1={xForDay(inspected.day)}
+              x2={xForDay(inspected.day)}
+              y1={padT}
+              y2={padT + plotH}
+              stroke="#334155"
+              strokeWidth="1"
+            />
+            {inspected.currentCumulative !== null ? (
+              <circle
+                cx={xForDay(inspected.day)}
+                cy={yForVal(inspected.currentCumulative)}
+                r="4"
+                className="fill-sky-400 stroke-[#0b101b]"
+                strokeWidth="2"
+              />
+            ) : null}
+          </g>
+        ) : null}
+
+        {/* X axis ticks */}
+        {[1, 8, 15, 22, pace.length].map((d) => (
+          <text
+            key={d}
+            x={xForDay(d)}
+            y={height - 6}
+            textAnchor="middle"
+            className="fill-slate-500 text-[9px] font-mono"
+          >
+            {d}
+          </text>
+        ))}
+
+        {/* Invisible hover columns */}
+        {pace.map((p) => {
+          const colW = plotW / pace.length;
+          return (
+            <rect
+              key={p.day}
+              x={xForDay(p.day) - colW / 2}
+              y={padT}
+              width={colW}
+              height={plotH}
+              fill="transparent"
+              onMouseEnter={() => setHoverDay(p.day)}
+            />
+          );
+        })}
+      </svg>
+
+      <div className="flex items-center gap-4 text-[11px] text-slate-400">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-3 h-0.5 bg-sky-400 rounded" />
+          {currentMonthLabel}
+        </span>
+        {previousMonthLabel ? (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-0.5 border-t border-dashed border-slate-400" />
+            {previousMonthLabel}
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+// ==========================================
+// 3. Interactive Category Spending Donut
+// ==========================================
+
+interface CategoryDonutChartProps {
+  categories: CategoryBreakdown[];
+  totalSpending: number;
+  onSelectCategory: (category: CategoryName) => void;
+}
+
+export function CategoryDonutChart({
+  categories,
+  totalSpending,
+  onSelectCategory,
+}: CategoryDonutChartProps) {
+  const [hovered, setHovered] = useState<CategoryName | null>(null);
+  const nonZero = categories.filter((c) => c.spent > 0);
+
+  if (nonZero.length === 0 || totalSpending <= 0) {
+    return (
+      <div className="h-48 flex items-center justify-center text-sm text-slate-500">
+        No categorized expenses in this month yet.
+      </div>
+    );
+  }
+
+  const size = 168;
+  const radius = 64;
+  const strokeWidth = 18;
+  const circumference = 2 * Math.PI * radius;
+
+  let cumulativeOffset = 0;
+  const slices = nonZero.map((item) => {
+    const fraction = item.spent / totalSpending;
+    const length = fraction * circumference;
+    const offset = cumulativeOffset;
+    cumulativeOffset += length;
+    return { item, length, offset };
+  });
+
+  const activeItem = hovered ? nonZero.find((c) => c.category === hovered) : null;
+
+  return (
+    <div className="flex flex-col sm:flex-row items-center gap-6">
+      {/* SVG Donut */}
+      <div className="relative shrink-0" style={{ width: size, height: size }}>
+        <svg viewBox={`0 0 ${size} ${size}`} className="-rotate-90 w-full h-full">
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke="#1e293b"
+            strokeWidth={strokeWidth}
+          />
+          {slices.map(({ item, length, offset }) => {
+            const isActive = hovered === item.category;
+            return (
+              <circle
+                key={item.category}
+                cx={size / 2}
+                cy={size / 2}
+                r={radius}
+                fill="none"
+                stroke={item.color}
+                strokeWidth={isActive ? strokeWidth + 3 : strokeWidth}
+                strokeDasharray={`${Math.max(0, length - 1.5)} ${circumference}`}
+                strokeDashoffset={-offset}
+                className="transition-all duration-200 cursor-pointer"
+                opacity={hovered && !isActive ? 0.35 : 1}
+                onMouseEnter={() => setHovered(item.category)}
+                onMouseLeave={() => setHovered(null)}
+                onClick={() => onSelectCategory(item.category)}
+              />
+            );
+          })}
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-4">
+          <span className="text-[10px] uppercase tracking-wider text-slate-400 truncate max-w-full">
+            {activeItem ? activeItem.category : "Total Spent"}
+          </span>
+          <span className="text-base font-bold font-mono text-white mt-0.5">
+            {formatCurrency(activeItem ? activeItem.spent : totalSpending, { decimals: 0 })}
+          </span>
+          {activeItem ? (
+            <span className="text-[10px] font-mono text-slate-400">{activeItem.pctOfSpending}%</span>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Category Ranked List */}
+      <div className="flex-1 w-full space-y-2 max-h-56 overflow-y-auto pr-1">
+        {nonZero.slice(0, 8).map((c) => {
+          const isActive = hovered === c.category;
+          return (
+            <button
+              key={c.category}
+              type="button"
+              onMouseEnter={() => setHovered(c.category)}
+              onMouseLeave={() => setHovered(null)}
+              onClick={() => onSelectCategory(c.category)}
+              className={`w-full text-left px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                isActive ? "bg-slate-800/80" : "hover:bg-slate-800/40"
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs mb-1">
+                <span className="inline-flex items-center gap-2 text-slate-200 font-medium truncate">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: c.color }}
+                  />
+                  {c.category}
+                </span>
+                <span className="font-mono text-slate-200 shrink-0 ml-2">
+                  {formatCurrency(c.spent, { decimals: 0 })}{" "}
+                  <span className="text-slate-500 text-[10px]">({c.pctOfSpending}%)</span>
+                </span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${Math.min(100, c.pctOfSpending)}%`,
+                    backgroundColor: c.color,
+                  }}
+                />
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
