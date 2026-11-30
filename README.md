@@ -34,5 +34,5 @@ Open **[http://localhost:3001](http://localhost:3001)**.
    - For OAuth banks (Chase, Bank of America, Capital One), register `http://localhost:3001/oauth-return` under **Developers → API → Allowed redirect URIs** and add `PLAID_REDIRECT_URI=http://localhost:3001/oauth-return` to `.env.local`.
 
 ## Security
-- Plaid `access_token` values are **AES-256-GCM encrypted** at rest in `.finpulse-data/finpulse.db` using your local `TOKEN_ENCRYPTION_KEY`.
-- `.env.local` and `.finpulse-data/` are gitignored by default.
+- Plaid `access_token` values are **AES-256-GCM encrypted** at rest in `.pocketwatch-data/pocketwatch.db` using your local `TOKEN_ENCRYPTION_KEY`.
+- `.env.local` and `.pocketwatch-data/` are gitignored by default.

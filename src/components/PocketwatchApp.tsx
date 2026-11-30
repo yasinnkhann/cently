@@ -45,7 +45,7 @@ interface ToastMsg {
   type: "success" | "error" | "info";
 }
 
-export default function FinPulseApp({ initialData }: { initialData: DashboardPayload }) {
+export default function PocketwatchApp({ initialData }: { initialData: DashboardPayload }) {
   const [data, setData] = useState<DashboardPayload>(initialData);
   const [activeTab, setActiveTab] = useState<TabId>("overview");
   const [selectedMonth, setSelectedMonth] = useState<string>(initialData.selectedMonth);

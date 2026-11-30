@@ -17,25 +17,15 @@ function resolveDatabaseConfig(): { url: string; authToken?: string } {
   // On Vercel / serverless without remote DATABASE_URL, use /tmp to prevent read-only filesystem crash
   const baseDir = process.env.VERCEL ? "/tmp" : process.cwd();
   const dataDir = path.join(baseDir, ".pocketwatch-data");
-  const legacyDir = path.join(baseDir, ".finpulse-data");
-  const targetDir =
-    !process.env.VERCEL && fs.existsSync(legacyDir) && !fs.existsSync(dataDir)
-      ? legacyDir
-      : dataDir;
 
   try {
-    fs.mkdirSync(targetDir, { recursive: true });
+    fs.mkdirSync(dataDir, { recursive: true });
   } catch {
     // Ignore read-only filesystem errors in build environments
   }
 
-  const dbFileName =
-    targetDir === legacyDir && fs.existsSync(path.join(legacyDir, "finpulse.db"))
-      ? "finpulse.db"
-      : "pocketwatch.db";
-
   return {
-    url: `file:${path.join(targetDir, dbFileName)}`,
+    url: `file:${path.join(dataDir, "pocketwatch.db")}`,
   };
 }
 

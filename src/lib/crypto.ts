@@ -24,12 +24,7 @@ function getEncryptionKey(): Buffer {
   // Fallback for local zero-config usage: persist a generated 32-byte key inside data directory
   const baseDir = process.env.VERCEL ? "/tmp" : process.cwd();
   const dataDir = path.join(baseDir, ".pocketwatch-data");
-  const legacyDir = path.join(baseDir, ".finpulse-data");
-  const targetDir =
-    !process.env.VERCEL && fs.existsSync(legacyDir) && !fs.existsSync(dataDir)
-      ? legacyDir
-      : dataDir;
-  const keyPath = path.join(targetDir, ".key");
+  const keyPath = path.join(dataDir, ".key");
   try {
     if (fs.existsSync(keyPath)) {
       const stored = fs.readFileSync(keyPath, "utf8").trim();
@@ -38,7 +33,7 @@ function getEncryptionKey(): Buffer {
         return cachedKey;
       }
     }
-    fs.mkdirSync(targetDir, { recursive: true });
+    fs.mkdirSync(dataDir, { recursive: true });
     const generated = crypto.randomBytes(32);
     fs.writeFileSync(keyPath, generated.toString("hex"), { mode: 0o600 });
     cachedKey = generated;
