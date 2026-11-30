@@ -82,6 +82,12 @@ export function detectRecurringStreams(
       );
 
   // Group non-transfer, non-excluded transactions by merchant + direction
+  const NON_RECURRING_EXPENSE_CATEGORIES = new Set<CategoryName>([
+    "Groceries",
+    "Dining",
+    "Shopping",
+    "Travel",
+  ]);
   const groups = new Map<string, TransactionRecord[]>();
 
   for (const tx of transactions) {
@@ -89,6 +95,11 @@ export function detectRecurringStreams(
     if (Math.abs(tx.amount) < 0.5) continue;
 
     const dir = tx.amount > 0 ? "expense" : "income";
+    const effectiveCat = (tx.userCategory ?? tx.category) as CategoryName;
+    if (dir === "expense" && NON_RECURRING_EXPENSE_CATEGORIES.has(effectiveCat)) {
+      continue;
+    }
+
     const key = `${dir}:${tx.normalizedMerchant}`;
     const list = groups.get(key);
     if (list) list.push(tx);

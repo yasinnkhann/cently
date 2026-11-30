@@ -197,7 +197,7 @@ export default function FinPulseApp({ initialData }: { initialData: DashboardPay
             </div>
           </div>
 
-          <div className="lg:hidden">
+          <div className="sm:hidden">
             <PlaidLinkButton
               configured={data.plaidStatus.configured}
               label="Link Bank"

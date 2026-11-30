@@ -23,8 +23,9 @@ export function normalizeMerchant(
     .trim();
 
   const finalDisplay = cleaned || source.trim();
+  const isAcronym = /^[A-Z0-9&]{2,5}$/.test(finalDisplay);
   const display =
-    finalDisplay === finalDisplay.toUpperCase() && finalDisplay.length > 3
+    !isAcronym && finalDisplay === finalDisplay.toUpperCase() && finalDisplay.length > 3
       ? toTitleCase(finalDisplay)
       : finalDisplay;
 
