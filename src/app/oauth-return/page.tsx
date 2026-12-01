@@ -17,9 +17,9 @@ export default function OAuthReturnPage() {
 
   useEffect(() => {
     setRedirectUri(window.location.href);
-    const saved = sessionStorage.getItem("pocketwatch_plaid_link_token");
+    const saved = sessionStorage.getItem("cently_plaid_link_token");
     if (!saved) {
-      setError("Missing Plaid session token. Return to Pocketwatch and try connecting again.");
+      setError("Missing Plaid session token. Return to Cently and try connecting again.");
       return;
     }
     setLinkToken(saved);
@@ -40,7 +40,7 @@ export default function OAuthReturnPage() {
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Exchange failed");
-        sessionStorage.removeItem("pocketwatch_plaid_link_token");
+        sessionStorage.removeItem("cently_plaid_link_token");
         router.replace("/");
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to complete bank connection");
@@ -54,7 +54,7 @@ export default function OAuthReturnPage() {
     receivedRedirectUri: redirectUri,
     onSuccess,
     onExit: () => {
-      sessionStorage.removeItem("pocketwatch_plaid_link_token");
+      sessionStorage.removeItem("cently_plaid_link_token");
       router.replace("/");
     },
   });

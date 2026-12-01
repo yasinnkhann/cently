@@ -16,7 +16,7 @@ function resolveDatabaseConfig(): { url: string; authToken?: string } {
 
   // On Vercel / serverless without remote DATABASE_URL, use /tmp to prevent read-only filesystem crash
   const baseDir = process.env.VERCEL ? "/tmp" : process.cwd();
-  const dataDir = path.join(baseDir, ".pocketwatch-data");
+  const dataDir = path.join(baseDir, ".cently-data");
 
   try {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -25,7 +25,7 @@ function resolveDatabaseConfig(): { url: string; authToken?: string } {
   }
 
   return {
-    url: `file:${path.join(dataDir, "pocketwatch.db")}`,
+    url: `file:${path.join(dataDir, "cently.db")}`,
   };
 }
 

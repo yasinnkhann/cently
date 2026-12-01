@@ -112,7 +112,7 @@ export default function PlaidLinkButton({
       }
       // Save for OAuth banks (Chase, BoA, Capital One) returning to /oauth-return
       try {
-        sessionStorage.setItem("pocketwatch_plaid_link_token", data.linkToken);
+        sessionStorage.setItem("cently_plaid_link_token", data.linkToken);
       } catch {
         // Ignore storage errors
       }

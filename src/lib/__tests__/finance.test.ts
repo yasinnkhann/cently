@@ -39,7 +39,7 @@ function makeTx(partial: Partial<TransactionRecord>): TransactionRecord {
   };
 }
 
-describe("Pocketwatch Security & Crypto", () => {
+describe("Cently Security & Crypto", () => {
   it("encrypts and decrypts Plaid access tokens using AES-256-GCM", () => {
     const token = "access-production-a8f72b1c-9e4d-4c21-b811-secret";
     const encrypted = encryptSecret(token);

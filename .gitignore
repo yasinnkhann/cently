@@ -5,7 +5,7 @@
 /build
 
 # local data & encrypted SQLite database
-/.pocketwatch-data/
+/.cently-data/
 
 # env files (NEVER commit Plaid secrets!)
 .env

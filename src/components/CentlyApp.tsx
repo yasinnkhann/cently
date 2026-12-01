@@ -45,7 +45,7 @@ interface ToastMsg {
   type: "success" | "error" | "info";
 }
 
-export default function PocketwatchApp({ initialData }: { initialData: DashboardPayload }) {
+export default function CentlyApp({ initialData }: { initialData: DashboardPayload }) {
   const [data, setData] = useState<DashboardPayload>(initialData);
   const [activeTab, setActiveTab] = useState<TabId>("overview");
   const [selectedMonth, setSelectedMonth] = useState<string>(initialData.selectedMonth);
@@ -192,7 +192,7 @@ export default function PocketwatchApp({ initialData }: { initialData: Dashboard
               <TrendingUp className="w-4 h-4 text-[#07110d] stroke-[2.5]" />
             </div>
             <div>
-              <div className="font-bold text-sm tracking-tight text-white">Pocketwatch</div>
+              <div className="font-bold text-sm tracking-tight text-white">Cently</div>
               <div className="text-[10px] text-slate-400">Personal Cash Flow • Free</div>
             </div>
           </div>

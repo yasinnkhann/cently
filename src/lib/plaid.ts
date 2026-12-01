@@ -108,8 +108,8 @@ export async function createPlaidLinkToken(options?: {
   }
 
   const response = await client.linkTokenCreate({
-    user: { client_user_id: "pocketwatch-owner" },
-    client_name: "Pocketwatch",
+    user: { client_user_id: "cently-owner" },
+    client_name: "Cently",
     products: options?.accessToken ? undefined : [Products.Transactions],
     country_codes: [CountryCode.Us],
     language: "en",

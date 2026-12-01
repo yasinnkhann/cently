@@ -23,7 +23,7 @@ export async function seedDemoData(): Promise<{ accounts: number; transactions: 
   // Remove any existing demo item first
   await clearDemoData();
 
-  const itemId = "item_demo_pocketwatch";
+  const itemId = "item_demo_cently";
   await db.execute({
     sql: `
       INSERT INTO plaid_items (

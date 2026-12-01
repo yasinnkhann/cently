@@ -23,7 +23,7 @@ function getEncryptionKey(): Buffer {
 
   // Fallback for local zero-config usage: persist a generated 32-byte key inside data directory
   const baseDir = process.env.VERCEL ? "/tmp" : process.cwd();
-  const dataDir = path.join(baseDir, ".pocketwatch-data");
+  const dataDir = path.join(baseDir, ".cently-data");
   const keyPath = path.join(dataDir, ".key");
   try {
     if (fs.existsSync(keyPath)) {
@@ -40,7 +40,7 @@ function getEncryptionKey(): Buffer {
     return cachedKey;
   } catch {
     // Ephemeral fallback (e.g. read-only test environment)
-    cachedKey = crypto.createHash("sha256").update("pocketwatch-local-dev-fallback-key").digest();
+    cachedKey = crypto.createHash("sha256").update("cently-local-dev-fallback-key").digest();
     return cachedKey;
   }
 }
