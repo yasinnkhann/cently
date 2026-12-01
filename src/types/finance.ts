@@ -138,6 +138,14 @@ export interface TransactionRecord {
   notes: string | null;
   source: "plaid" | "csv" | "manual" | "demo";
   splits?: TransactionSplitRecord[];
+  iou?: {
+    id: string;
+    owedAmount: number;
+    personName: string | null;
+    status: "open" | "settled";
+    settledTxId: string | null;
+    notes: string | null;
+  } | null;
 }
 
 export interface CategoryRule {
@@ -380,7 +388,10 @@ export type AlertKind =
   | "low_safe_to_spend"
   | "low_yield_cash"
   | "uninvested_roth_cash"
-  | "roth_limit";
+  | "roth_limit"
+  | "credit_util"
+  | "statement_shortfall"
+  | "spending_anomaly";
 
 export interface SmartAlertRecord {
   id: string;
@@ -696,6 +707,115 @@ export interface AnnualReportSummary {
   topTags: TagSummaryRecord[];
 }
 
+export interface CreditCardHealthItem {
+  accountId: string;
+  name: string;
+  institutionName: string;
+  mask: string | null;
+  balance: number;
+  limit: number | null;
+  utilizationPct: number | null;
+  payDownTo30: number;
+  payDownTo10: number;
+  lastStatementBalance: number | null;
+  minimumPayment: number | null;
+  nextDueDate: string | null;
+  apr: number | null;
+  annualFees12m: number;
+  annualSpend12m: number;
+}
+
+export interface CreditHealthSummary {
+  totalCreditBalance: number;
+  totalCreditLimit: number;
+  overallUtilizationPct: number | null;
+  utilizationTier: "excellent" | "good" | "high" | "maxed" | "no_limit";
+  payDownTo30Pct: number;
+  payDownTo10Pct: number;
+  checkingAvailable: number;
+  totalStatementsDue: number;
+  statementShortfall: number;
+  trailingAnnualFeesTotal: number;
+  cards: CreditCardHealthItem[];
+}
+
+export interface TaxTagBucketSummary {
+  tag: string;
+  totalAmount: number;
+  transactionCount: number;
+  transactions: Array<{
+    id: string;
+    date: string;
+    merchant: string;
+    category: CategoryName;
+    accountName: string;
+    amount: number;
+    notes: string | null;
+  }>;
+}
+
+export interface TaxPrepSummary {
+  taxYear: number;
+  taxableDividendsYtd: number;
+  taxFreeDividendsYtd: number;
+  taxableRealizedProceedsYtd: number;
+  rothContributionsYtd: number;
+  totalTaggedDeductibles: number;
+  taxTags: TaxTagBucketSummary[];
+}
+
+export interface SpendingAnomalyRecord {
+  category: CategoryName;
+  selectedMonthSpent: number;
+  trailing3MoAvg: number;
+  deltaAmount: number;
+  pctAboveAvg: number;
+  transactionCount: number;
+}
+
+export interface FireProgressSummary {
+  currentPortfolio: number; // investments + liquid cash
+  investedAssets: number;
+  liquidCash: number;
+  avgMonthlySpend: number;
+  avgMonthlyNeeds: number;
+  annualSpend: number;
+  annualNeeds: number;
+  leanFiTarget: number;
+  fullFiTarget: number;
+  leanFiPct: number;
+  fullFiPct: number;
+  estimatedYearsToFullFi: number | null;
+}
+
+export interface SharedIouMatchCandidate {
+  transactionId: string;
+  date: string;
+  merchant: string;
+  amount: number;
+  accountName: string;
+  score: number;
+}
+
+export interface SharedIouRecord {
+  id: string;
+  transactionId: string;
+  date: string;
+  merchant: string;
+  category: CategoryName;
+  accountName: string;
+  originalAmount: number;
+  owedAmount: number;
+  netUserCost: number;
+  personName: string | null;
+  status: "open" | "settled";
+  settledTxId: string | null;
+  notes: string | null;
+  createdAt: number;
+  updatedAt: number;
+  suggestedMatches: SharedIouMatchCandidate[];
+}
+
 export interface DashboardPayload {
   plaidStatus: PlaidStatusInfo;
   systemStatus: SystemStatusInfo;
@@ -720,6 +840,11 @@ export interface DashboardPayload {
   investmentTransactions?: InvestmentTransactionRecord[];
   rothSettings?: RothSettingsRecord;
   investmentInsights?: InvestmentInsightsSummary;
+  creditHealth?: CreditHealthSummary;
+  taxPrep?: TaxPrepSummary[];
+  spendingAnomalies?: SpendingAnomalyRecord[];
+  fireProgress?: FireProgressSummary;
+  sharedIous?: SharedIouRecord[];
   liabilities: AccountLiabilityRecord[];
   transactions: TransactionRecord[];
   recurringExpenses: RecurringStream[];

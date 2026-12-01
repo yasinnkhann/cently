@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   BarChart3,
   Bell,
+  Calculator,
   CalendarClock,
   ChevronLeft,
   ChevronRight,
@@ -39,6 +40,7 @@ import {
   computePeriodInvestmentFlows,
   computeSafeToSpend,
   computeSmartAlerts,
+  computeSpendingAnomalies,
   getCurrentMonthKey,
 } from "@/lib/analyticsCore";
 import { formatShortDate } from "@/lib/format";
@@ -48,6 +50,7 @@ import {
   SpendingPaceChart,
 } from "@/components/Charts";
 import CommandPalette, { HeaderSearchBar } from "@/components/CommandPalette";
+import WhatIfSimulator from "@/components/WhatIfSimulator";
 import { useMoney, usePrivacy } from "@/components/PrivacyProvider";
 import PlaidLinkButton from "@/components/PlaidLinkButton";
 import TransactionsView from "@/components/TransactionsView";
@@ -88,6 +91,7 @@ export default function CentlyApp({
   const [toast, setToast] = useState<ToastMsg | null>(null);
   const [stsMode, setStsMode] = useState<"all" | "checking">("checking");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [whatIfOpen, setWhatIfOpen] = useState(false);
   const desktopSearchRef = useRef<HTMLInputElement | null>(null);
   const { privacyMode, togglePrivacyMode } = usePrivacy();
   const { formatMoney, redactText } = useMoney();
@@ -169,6 +173,11 @@ export default function CentlyApp({
           categoryBreakdown: analytics.categoryBreakdown,
           goals: prev.goals,
         });
+        const nextAnomalies = computeSpendingAnomalies({
+          transactions: prev.transactions,
+          selectedMonth: analytics.selectedMonth,
+          categoryBreakdown: analytics.categoryBreakdown,
+        });
         const nextAlerts = computeSmartAlerts({
           transactions: prev.transactions,
           selectedMonth: analytics.selectedMonth,
@@ -178,6 +187,8 @@ export default function CentlyApp({
           safeToSpend: nextSafeToSpend,
           cashYield: prev.cashYield,
           investmentInsights: prev.investmentInsights,
+          creditHealth: prev.creditHealth,
+          spendingAnomalies: nextAnomalies,
           hasAccounts: prev.accounts.some((a) => !a.hidden),
           largeTxThreshold: prev.notificationSettings.largeTxThreshold,
         });
@@ -197,6 +208,7 @@ export default function CentlyApp({
           ...analytics,
           safeToSpend: nextSafeToSpend,
           needsWantsSavings: nextNeedsWants,
+          spendingAnomalies: nextAnomalies,
           alerts: nextAlerts,
         };
       });
@@ -658,6 +670,16 @@ export default function CentlyApp({
 
           {/* Right Action Buttons */}
           <div className="hidden sm:flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setWhatIfOpen(true)}
+              className="p-2 rounded-xl border bg-white shadow-2xs hover:bg-violet-50 hover:border-violet-300 border-slate-200 text-slate-600 hover:text-violet-700 inline-flex items-center justify-center cursor-pointer transition-colors"
+              title="What-If Purchase & Income Simulator"
+              aria-label="What-If Simulator"
+            >
+              <Calculator className="w-4 h-4" />
+            </button>
+
             <button
               type="button"
               onClick={togglePrivacyMode}
@@ -1502,6 +1524,7 @@ export default function CentlyApp({
               allCategories={data.allCategories}
               customCategories={data.customCategories}
               tagSummaries={data.tagSummaries}
+              sharedIous={data.sharedIous}
               selectedMonth={data.selectedMonth}
               initialCategoryFilter={txCategoryJump}
               initialTagFilter={txTagJump}
@@ -1588,6 +1611,14 @@ export default function CentlyApp({
               emergencyRunway={data.emergencyRunway}
               selectedMonthLabel={currentMonth.label}
               monthNeedsWantsSavings={data.needsWantsSavings}
+              taxPrep={data.taxPrep}
+              spendingAnomalies={data.spendingAnomalies}
+              fireProgress={data.fireProgress}
+              safeToSpend={data.safeToSpend}
+              liabilities={data.liabilities}
+              recurringExpenses={data.recurringExpenses}
+              recurringIncome={data.recurringIncome}
+              monthlyHistory={data.monthlyHistory}
               onJumpToTag={(tag) => {
                 jumpToTransactions({ tag, scope: "all" });
               }}
@@ -1614,12 +1645,39 @@ export default function CentlyApp({
               netWorth={data.netWorth}
               netWorthHistory={data.netWorthHistory}
               cashYield={data.cashYield}
+              creditHealth={data.creditHealth}
               onRefresh={() => refreshData()}
               onNotify={notify}
             />
           ) : null}
         </main>
       </div>
+
+      {/* What-If Purchase & Income Simulator Modal */}
+      {whatIfOpen ? (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setWhatIfOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl max-h-[90vh] overflow-y-auto"
+          >
+            <WhatIfSimulator
+              safeToSpend={data.safeToSpend}
+              emergencyRunway={data.emergencyRunway}
+              needsWantsSavings={data.needsWantsSavings}
+              monthlyHistory={data.monthlyHistory}
+              transactions={data.transactions}
+              recurringExpenses={data.recurringExpenses}
+              recurringIncome={data.recurringIncome}
+              liabilities={data.liabilities}
+              accounts={data.accounts}
+              onClose={() => setWhatIfOpen(false)}
+            />
+          </div>
+        </div>
+      ) : null}
 
       {/* Command Palette (Cmd+K) */}
       <CommandPalette

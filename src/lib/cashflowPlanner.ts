@@ -1,4 +1,5 @@
 import { projectRecurringEventsForMonth } from "@/lib/recurring";
+import { computeEmergencyRunway, computeNeedsWantsSavings } from "@/lib/analyticsCore";
 import { formatShortDate } from "@/lib/format";
 import type {
   AccountLiabilityRecord,
@@ -6,8 +7,13 @@ import type {
   CashRunwayPoint,
   DebtPayoffAccountResult,
   DebtPayoffPlan,
+  EmergencyFundSummary,
   ManualAssetRecord,
+  MonthlySummary,
+  NeedsWantsSavingsSummary,
   RecurringStream,
+  SafeToSpendSummary,
+  TransactionRecord,
 } from "@/types/finance";
 
 function shiftYearMonth(ym: string, delta: number): string {
@@ -375,5 +381,188 @@ export function computeDebtPayoffPlan(input: {
     interestSaved: Number(Math.max(0, baseline.totalInterest - simulated.totalInterest).toFixed(2)),
     monthsSaved: Math.max(0, baseline.months - simulated.months),
     accounts: simulated.results,
+  };
+}
+
+export interface WhatIfScenarioInput {
+  oneTimeExpense: number;
+  monthlyIncomeDelta: number;
+  monthlySpendDelta: number;
+  monthlySpendBucket: "needs" | "wants";
+  safeToSpend: SafeToSpendSummary;
+  emergencyRunway?: EmergencyFundSummary;
+  needsWantsSavings?: NeedsWantsSavingsSummary;
+  monthlyHistory: MonthlySummary[];
+  transactions: TransactionRecord[];
+  recurringExpenses: RecurringStream[];
+  recurringIncome: RecurringStream[];
+  liabilities?: AccountLiabilityRecord[];
+  accounts: AccountRecord[];
+  todayIso: string;
+}
+
+export interface WhatIfScenarioResult {
+  beforeSafeToSpend: number;
+  afterSafeToSpend: number;
+  beforeCheckingSafeToSpend: number;
+  afterCheckingSafeToSpend: number;
+  beforeRunwayMinChecking: number;
+  afterRunwayMinChecking: number;
+  beforeEmergencyMonths: number;
+  afterEmergencyMonths: number;
+  beforeEssentialsMonths: number;
+  afterEssentialsMonths: number;
+  beforeSavingsPct: number;
+  afterSavingsPct: number;
+  beforeNeedsPct: number;
+  afterNeedsPct: number;
+  beforeWantsPct: number;
+  afterWantsPct: number;
+  monthlyCashFlowDelta: number;
+}
+
+/**
+ * Simulates a hypothetical one-time purchase and/or ongoing monthly income/expense change
+ * across Safe to Spend, 30-day Cash Runway, Emergency Fund Runway, and 50/30/20 allocation.
+ */
+export function simulateWhatIfScenario(input: WhatIfScenarioInput): WhatIfScenarioResult {
+  const oneTime = Math.max(0, Number(input.oneTimeExpense) || 0);
+  const incDelta = Number(input.monthlyIncomeDelta) || 0;
+  const spendDelta = Number(input.monthlySpendDelta) || 0;
+  const monthlyCashFlowDelta = Number((incDelta - spendDelta).toFixed(2));
+
+  const beforeRunway = computeCashRunway({
+    startingChecking: input.safeToSpend.checkingCash,
+    startingAllCash: input.safeToSpend.liquidCash,
+    recurringExpenses: input.recurringExpenses,
+    recurringIncome: input.recurringIncome,
+    liabilities: input.liabilities,
+    accounts: input.accounts,
+    startDateIso: input.todayIso,
+    days: 30,
+  });
+
+  const hypExpenses = [...input.recurringExpenses];
+  const hypIncome = [...input.recurringIncome];
+  if (spendDelta > 0) {
+    hypExpenses.push({
+      merchantKey: "whatif_spend",
+      merchantName: "What-If Expense",
+      category: input.monthlySpendBucket === "needs" ? "Housing" : "Personal",
+      direction: "expense",
+      cadence: "monthly",
+      lastAmount: spendDelta,
+      previousAmount: null,
+      averageAmount: spendDelta,
+      monthlyEquivalent: spendDelta,
+      annualEquivalent: spendDelta * 12,
+      lastDate: input.todayIso,
+      nextExpectedDate: input.todayIso,
+      daysUntilNext: 0,
+      occurrences: 1,
+      priceChangeAmount: 0,
+      priceChangePct: 0,
+      status: "active",
+      accountName: "Checking",
+      isManual: true,
+    });
+  }
+  if (incDelta > 0) {
+    hypIncome.push({
+      merchantKey: "whatif_income",
+      merchantName: "What-If Income",
+      category: "Income",
+      direction: "income",
+      cadence: "monthly",
+      lastAmount: incDelta,
+      previousAmount: null,
+      averageAmount: incDelta,
+      monthlyEquivalent: incDelta,
+      annualEquivalent: incDelta * 12,
+      lastDate: input.todayIso,
+      nextExpectedDate: input.todayIso,
+      daysUntilNext: 0,
+      occurrences: 1,
+      priceChangeAmount: 0,
+      priceChangePct: 0,
+      status: "active",
+      accountName: "Checking",
+      isManual: true,
+    });
+  }
+
+  const afterRunway = computeCashRunway({
+    startingChecking: input.safeToSpend.checkingCash - oneTime,
+    startingAllCash: input.safeToSpend.liquidCash - oneTime,
+    recurringExpenses: hypExpenses,
+    recurringIncome: hypIncome,
+    liabilities: input.liabilities,
+    accounts: input.accounts,
+    startDateIso: input.todayIso,
+    days: 30,
+  });
+
+  const baseEmergency =
+    input.emergencyRunway ??
+    computeEmergencyRunway({
+      liquidCash: input.safeToSpend.liquidCash,
+      monthlyHistory: input.monthlyHistory,
+      transactions: input.transactions,
+      todayYm: input.todayIso.slice(0, 7),
+    });
+
+  const afterLiquidCash = Math.max(0, baseEmergency.liquidCash - oneTime);
+  const afterAvgSpend = Math.max(0, baseEmergency.avgMonthlySpend + spendDelta);
+  const afterAvgNeeds = Math.max(
+    0,
+    baseEmergency.avgMonthlyNeeds + (input.monthlySpendBucket === "needs" ? spendDelta : 0)
+  );
+  const afterEmergencyMonths =
+    afterAvgSpend > 0 ? Number(Math.min(999, afterLiquidCash / afterAvgSpend).toFixed(1)) : 0;
+  const afterEssentialsMonths =
+    afterAvgNeeds > 0 ? Number(Math.min(999, afterLiquidCash / afterAvgNeeds).toFixed(1)) : 0;
+
+  const baseNw = input.needsWantsSavings ?? computeNeedsWantsSavings({ income: 0, categoryTotals: [] });
+  const simCats = [
+    ...(baseNw.needsAmount > 0 ? [{ category: "Housing", spent: baseNw.needsAmount }] : []),
+    ...(baseNw.wantsAmount > 0 ? [{ category: "Dining", spent: baseNw.wantsAmount }] : []),
+    ...(baseNw.investedAmount > 0 ? [{ category: "Investments", spent: baseNw.investedAmount }] : []),
+  ];
+  if (spendDelta !== 0) {
+    simCats.push({
+      category: input.monthlySpendBucket === "needs" ? "Housing" : "Dining",
+      spent: spendDelta,
+    });
+  }
+  const combinedByCat = new Map<string, number>();
+  for (const row of simCats) {
+    combinedByCat.set(row.category, Math.max(0, (combinedByCat.get(row.category) ?? 0) + row.spent));
+  }
+  const afterNw = computeNeedsWantsSavings({
+    income: Math.max(0, baseNw.income + incDelta),
+    categoryTotals: Array.from(combinedByCat.entries()).map(([category, spent]) => ({
+      category,
+      spent,
+    })),
+  });
+
+  return {
+    beforeSafeToSpend: input.safeToSpend.safeToSpend,
+    afterSafeToSpend: Number((input.safeToSpend.safeToSpend - oneTime).toFixed(2)),
+    beforeCheckingSafeToSpend: input.safeToSpend.checkingSafeToSpend,
+    afterCheckingSafeToSpend: Number((input.safeToSpend.checkingSafeToSpend - oneTime).toFixed(2)),
+    beforeRunwayMinChecking: beforeRunway.minCheckingBalance,
+    afterRunwayMinChecking: afterRunway.minCheckingBalance,
+    beforeEmergencyMonths: baseEmergency.monthsTotalRunway,
+    afterEmergencyMonths,
+    beforeEssentialsMonths: baseEmergency.monthsEssentialsRunway,
+    afterEssentialsMonths,
+    beforeSavingsPct: baseNw.savingsPct,
+    afterSavingsPct: afterNw.savingsPct,
+    beforeNeedsPct: baseNw.needsPct,
+    afterNeedsPct: afterNw.needsPct,
+    beforeWantsPct: baseNw.wantsPct,
+    afterWantsPct: afterNw.wantsPct,
+    monthlyCashFlowDelta,
   };
 }

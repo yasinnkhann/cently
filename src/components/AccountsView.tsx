@@ -37,6 +37,7 @@ import type {
   AccountLiabilityRecord,
   AccountRecord,
   CashYieldSummary,
+  CreditHealthSummary,
   InvestmentHoldingRecord,
   InvestmentInsightsSummary,
   InvestmentTransactionRecord,
@@ -74,6 +75,7 @@ interface AccountsViewProps {
   netWorth: NetWorthSummary;
   netWorthHistory: NetWorthSnapshotRecord[];
   cashYield?: CashYieldSummary;
+  creditHealth?: CreditHealthSummary;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
 }
@@ -121,6 +123,7 @@ export default function AccountsView({
   netWorth,
   netWorthHistory,
   cashYield,
+  creditHealth,
   onRefresh,
   onNotify,
 }: AccountsViewProps) {
@@ -1151,6 +1154,141 @@ export default function AccountsView({
               </div>
             </div>
           ) : null}
+        </div>
+      ) : null}
+
+      {/* Credit Utilization, Statement Coverage & Annual Fee Audit */}
+      {creditHealth && creditHealth.cards.length > 0 ? (
+        <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
+                <CreditCard className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Credit Health &amp; Statement Coverage
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Target &lt;10% utilization for peak credit score, plus checking coverage for autopay statements
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
+              {creditHealth.overallUtilizationPct !== null ? (
+                <div className="text-right">
+                  <div className="text-[10px] font-sans uppercase text-slate-500">Utilization</div>
+                  <div
+                    className={`text-base font-bold ${
+                      creditHealth.utilizationTier === "excellent"
+                        ? "text-emerald-700"
+                        : creditHealth.utilizationTier === "good"
+                          ? "text-sky-700"
+                          : "text-rose-600"
+                    }`}
+                  >
+                    {creditHealth.overallUtilizationPct}%
+                  </div>
+                </div>
+              ) : null}
+
+              <div
+                className={`px-3 py-1.5 rounded-xl border text-xs font-sans ${
+                  creditHealth.statementShortfall > 0
+                    ? "bg-amber-50 border-amber-200 text-amber-800"
+                    : "bg-emerald-50 border-emerald-200 text-emerald-700"
+                }`}
+              >
+                {creditHealth.statementShortfall > 0
+                  ? `Checking ${formatCurrency(creditHealth.statementShortfall, { decimals: 0 })} short of statements`
+                  : `✓ Checking covers ${formatCurrency(creditHealth.totalStatementsDue, { decimals: 0 })} statements`}
+              </div>
+            </div>
+          </div>
+
+          {creditHealth.totalCreditLimit > 0 ? (
+            <div className="space-y-1.5">
+              <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden relative">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    creditHealth.utilizationTier === "excellent"
+                      ? "bg-emerald-500"
+                      : creditHealth.utilizationTier === "good"
+                        ? "bg-sky-500"
+                        : creditHealth.utilizationTier === "high"
+                          ? "bg-amber-500"
+                          : "bg-rose-500"
+                  }`}
+                  style={{
+                    width: `${Math.min(100, creditHealth.overallUtilizationPct ?? 0)}%`,
+                  }}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 font-mono">
+                <span>
+                  {formatCurrency(creditHealth.totalCreditBalance)} /{" "}
+                  {formatCurrency(creditHealth.totalCreditLimit)} total limit
+                </span>
+                <span>
+                  {creditHealth.payDownTo30Pct > 0
+                    ? `Pay ${formatCurrency(creditHealth.payDownTo30Pct, { decimals: 0 })} for <30% • `
+                    : ""}
+                  {creditHealth.payDownTo10Pct > 0
+                    ? `Pay ${formatCurrency(creditHealth.payDownTo10Pct, { decimals: 0 })} for <10%`
+                    : "✓ Under 10% optimal tier"}
+                </span>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+            {creditHealth.cards.map((card) => (
+              <div
+                key={card.accountId}
+                className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900 truncate">
+                    {card.name}
+                    {card.mask ? (
+                      <span className="text-slate-500 font-mono font-normal ml-1">••{card.mask}</span>
+                    ) : null}
+                  </span>
+                  <span className="font-mono font-bold text-slate-900">
+                    {formatCurrency(card.balance)}
+                    {card.utilizationPct !== null ? (
+                      <span
+                        className={`ml-1.5 text-[10px] px-1.5 py-0.5 rounded ${
+                          card.utilizationPct <= 10
+                            ? "bg-emerald-50 text-emerald-700"
+                            : card.utilizationPct <= 30
+                              ? "bg-sky-50 text-sky-700"
+                              : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {card.utilizationPct}%
+                      </span>
+                    ) : null}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500 font-mono">
+                  <span>
+                    {card.limit ? `Limit ${formatCurrency(card.limit, { decimals: 0 })}` : "No limit synced"}
+                    {card.nextDueDate ? ` • Due ${formatShortDate(card.nextDueDate)}` : ""}
+                  </span>
+                  <span>
+                    {card.annualFees12m > 0
+                      ? `12m Fee: ${formatCurrency(card.annualFees12m, { decimals: 0 })} vs ${formatCurrency(
+                          card.annualSpend12m,
+                          { decimals: 0 }
+                        )} spend`
+                      : `12m Spend: ${formatCurrency(card.annualSpend12m, { decimals: 0 })}`}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       ) : null}
 

@@ -2,11 +2,15 @@
 
 import { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ArrowUpRight,
   Award,
   BarChart3,
+  Download,
+  Flame,
   Hash,
   ListFilter,
+  ReceiptText,
   Scale,
   Search,
   ShieldCheck,
@@ -17,18 +21,26 @@ import {
 } from "lucide-react";
 import {
   getCategoryColor,
+  type AccountLiabilityRecord,
   type AccountRecord,
   type AnnualReportSummary,
   type CustomCategoryRecord,
   type EmergencyFundSummary,
+  type FireProgressSummary,
   type InvestmentTransactionRecord,
   type MerchantInsightRecord,
+  type MonthlySummary,
   type NeedsWantsSavingsSummary,
+  type RecurringStream,
+  type SafeToSpendSummary,
+  type SpendingAnomalyRecord,
+  type TaxPrepSummary,
   type TransactionRecord,
 } from "@/types/finance";
 import { computeNeedsWantsSavings, computePeriodInvestmentFlows } from "@/lib/analyticsCore";
 import { formatShortDate } from "@/lib/format";
 import { useMoney } from "@/components/PrivacyProvider";
+import WhatIfSimulator from "@/components/WhatIfSimulator";
 
 interface ReportsViewProps {
   annualReports: AnnualReportSummary[];
@@ -40,6 +52,14 @@ interface ReportsViewProps {
   emergencyRunway?: EmergencyFundSummary;
   selectedMonthLabel?: string;
   monthNeedsWantsSavings?: NeedsWantsSavingsSummary;
+  taxPrep?: TaxPrepSummary[];
+  spendingAnomalies?: SpendingAnomalyRecord[];
+  fireProgress?: FireProgressSummary;
+  safeToSpend?: SafeToSpendSummary;
+  liabilities?: AccountLiabilityRecord[];
+  recurringExpenses?: RecurringStream[];
+  recurringIncome?: RecurringStream[];
+  monthlyHistory?: MonthlySummary[];
   onJumpToTag: (tag: string) => void;
   onInspectMerchant: (merchantName: string) => void;
 }
@@ -54,6 +74,14 @@ export default function ReportsView({
   emergencyRunway,
   selectedMonthLabel,
   monthNeedsWantsSavings,
+  taxPrep = [],
+  spendingAnomalies = [],
+  fireProgress,
+  safeToSpend,
+  liabilities = [],
+  recurringExpenses = [],
+  recurringIncome = [],
+  monthlyHistory = [],
   onJumpToTag,
   onInspectMerchant,
 }: ReportsViewProps) {
@@ -87,6 +115,48 @@ export default function ReportsView({
     splitScope === "month" && monthNeedsWantsSavings
       ? monthNeedsWantsSavings
       : annualNeedsWantsSavings ?? monthNeedsWantsSavings ?? null;
+
+  const activeTaxPrep = useMemo(
+    () =>
+      taxPrep.find((t) => String(t.taxYear) === String(report?.year ?? selectedYear)) ??
+      taxPrep[0] ??
+      null,
+    [taxPrep, report, selectedYear]
+  );
+
+  const handleDownloadTaxCsv = () => {
+    if (!activeTaxPrep) return;
+    const esc = (v: string | number) => {
+      const s = String(v ?? "");
+      const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+    };
+    const lines = [
+      ["Section", "Date / Year", "Tag / Item", "Category / Bucket", "Account", "Amount", "Notes"]
+        .map(esc)
+        .join(","),
+      ["Investment Tax Summary", activeTaxPrep.taxYear, "Taxable Brokerage Dividends (1099-DIV est.)", "Taxable", "Brokerage", activeTaxPrep.taxableDividendsYtd.toFixed(2), ""].map(esc).join(","),
+      ["Investment Tax Summary", activeTaxPrep.taxYear, "Tax-Free Roth Dividends", "Tax-Free", "Roth IRA", activeTaxPrep.taxFreeDividendsYtd.toFixed(2), "Not taxable"].map(esc).join(","),
+      ["Investment Tax Summary", activeTaxPrep.taxYear, "Taxable Realized Sell Proceeds", "Taxable", "Brokerage", activeTaxPrep.taxableRealizedProceedsYtd.toFixed(2), "Check 1099-B for cost basis"].map(esc).join(","),
+      ["Investment Tax Summary", activeTaxPrep.taxYear, "Roth IRA Contributions", "Retirement", "Roth IRA", activeTaxPrep.rothContributionsYtd.toFixed(2), ""].map(esc).join(","),
+    ];
+    for (const bucket of activeTaxPrep.taxTags) {
+      for (const tx of bucket.transactions) {
+        lines.push(
+          ["Tagged Expense", tx.date, `#${bucket.tag} - ${tx.merchant}`, tx.category, tx.accountName, tx.amount.toFixed(2), tx.notes ?? ""]
+            .map(esc)
+            .join(",")
+        );
+      }
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `cently-tax-prep-${activeTaxPrep.taxYear}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const filteredMerchants = useMemo(() => {
     const q = merchantSearch.trim().toLowerCase();
@@ -222,6 +292,41 @@ export default function ReportsView({
           </div>
         </div>
       </div>
+
+      {/* Spending Anomalies (Unbudgeted 3-mo baseline creep detector) */}
+      {spendingAnomalies.length > 0 ? (
+        <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-amber-900">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              Unusual Spending Spikes ({selectedMonthLabel || "Selected Month"} vs. 3-Month Baseline)
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+            {spendingAnomalies.slice(0, 6).map((a) => (
+              <div
+                key={a.category}
+                className="p-3 rounded-xl bg-white border border-amber-200/80 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="font-semibold text-slate-900 truncate">{a.category}</div>
+                  <div className="text-[10px] text-slate-500">
+                    Avg {formatCurrency(a.trailing3MoAvg, { decimals: 0 })}/mo • {a.transactionCount} tx
+                  </div>
+                </div>
+                <div className="text-right font-mono shrink-0">
+                  <div className="font-bold text-rose-700">
+                    {formatCurrency(a.selectedMonthSpent, { decimals: 0 })}
+                  </div>
+                  <div className="text-[10px] text-amber-700 font-semibold">
+                    +{a.pctAboveAvg}% (+{formatCurrency(a.deltaAmount, { decimals: 0 })})
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {/* Emergency Fund Runway + 50 / 30 / 20 Rule */}
       {(emergencyRunway && (emergencyRunway.liquidCash > 0 || emergencyRunway.avgMonthlySpend > 0)) ||
@@ -499,6 +604,176 @@ export default function ReportsView({
             </div>
           ) : null}
         </div>
+      ) : null}
+
+      {/* Tax Prep Organizer + Financial Independence (FIRE) Progress */}
+      {activeTaxPrep || fireProgress ? (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+          {activeTaxPrep ? (
+            <div className="xl:col-span-7 p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+                    <ReceiptText className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      {activeTaxPrep.taxYear} Tax Prep &amp; 1099 Summary
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Separates taxable brokerage activity from tax-free Roth + deductible #tags
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadTaxCsv}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export Tax CSV
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-[10px] font-sans uppercase text-slate-500">Taxable Divs</div>
+                  <div className="font-bold text-slate-900 text-sm mt-0.5">
+                    {formatCurrency(activeTaxPrep.taxableDividendsYtd)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200">
+                  <div className="text-[10px] font-sans uppercase text-emerald-700">Roth Divs (Tax-Free)</div>
+                  <div className="font-bold text-emerald-700 text-sm mt-0.5">
+                    {formatCurrency(activeTaxPrep.taxFreeDividendsYtd)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-[10px] font-sans uppercase text-slate-500">Brokerage Sells</div>
+                  <div className="font-bold text-slate-900 text-sm mt-0.5">
+                    {formatCurrency(activeTaxPrep.taxableRealizedProceedsYtd, { decimals: 0 })}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-[10px] font-sans uppercase text-slate-500">Tax-Tagged Spend</div>
+                  <div className="font-bold text-indigo-700 text-sm mt-0.5">
+                    {formatCurrency(activeTaxPrep.totalTaggedDeductibles, { decimals: 0 })}
+                  </div>
+                </div>
+              </div>
+
+              {activeTaxPrep.taxTags.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {activeTaxPrep.taxTags.map((tt) => (
+                    <button
+                      key={tt.tag}
+                      type="button"
+                      onClick={() => onJumpToTag(tt.tag)}
+                      className="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-xs text-sky-900 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span className="font-mono font-semibold text-sky-700">#{tt.tag}</span>
+                      <span className="font-mono font-bold">
+                        {formatCurrency(tt.totalAmount, { decimals: 0 })}
+                      </span>
+                      <span className="text-[10px] text-sky-700">({tt.transactionCount})</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500">
+                  Tip: Tag expenses in Transactions with <code className="text-sky-700">#tax</code>,{" "}
+                  <code className="text-sky-700">#charity</code>, <code className="text-sky-700">#business</code>, or{" "}
+                  <code className="text-sky-700">#hsa</code> to group them here automatically.
+                </p>
+              )}
+            </div>
+          ) : null}
+
+          {fireProgress ? (
+            <div className="xl:col-span-5 p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                    <Flame className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Financial Independence (FI) Progress
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      25× annual spending rule (4% safe withdrawal rate)
+                    </p>
+                  </div>
+                </div>
+                {fireProgress.estimatedYearsToFullFi !== null ? (
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-mono text-[11px] font-semibold">
+                    {fireProgress.estimatedYearsToFullFi === 0
+                      ? "FI Reached!"
+                      : `~${fireProgress.estimatedYearsToFullFi} yrs`}
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="space-y-3 text-xs">
+                <div>
+                  <div className="flex justify-between mb-1">
+                    <span className="text-slate-600 font-medium">
+                      Lean FI (25× Essentials = {formatCurrency(fireProgress.leanFiTarget, { decimals: 0 })})
+                    </span>
+                    <span className="font-mono font-bold text-slate-900">{fireProgress.leanFiPct}%</span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-emerald-500"
+                      style={{ width: `${Math.min(100, fireProgress.leanFiPct)}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex justify-between mb-1">
+                    <span className="text-slate-600 font-medium">
+                      Full FI (25× All-In = {formatCurrency(fireProgress.fullFiTarget, { decimals: 0 })})
+                    </span>
+                    <span className="font-mono font-bold text-slate-900">{fireProgress.fullFiPct}%</span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-indigo-500"
+                      style={{ width: `${Math.min(100, fireProgress.fullFiPct)}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="text-[11px] text-slate-500 flex items-center justify-between pt-1 border-t border-slate-100">
+                <span>
+                  Tracked Portfolio:{" "}
+                  <strong className="font-mono text-slate-900">
+                    {formatCurrency(fireProgress.currentPortfolio, { decimals: 0 })}
+                  </strong>
+                </span>
+                <span>Est. at 5% real return</span>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* What-If Purchase & Income Simulator */}
+      {safeToSpend ? (
+        <WhatIfSimulator
+          safeToSpend={safeToSpend}
+          emergencyRunway={emergencyRunway}
+          needsWantsSavings={monthNeedsWantsSavings ?? activeSplit ?? undefined}
+          monthlyHistory={monthlyHistory}
+          transactions={transactions}
+          recurringExpenses={recurringExpenses}
+          recurringIncome={recurringIncome}
+          liabilities={liabilities}
+          accounts={accounts}
+        />
       ) : null}
 
       {/* Category Breakdown + Top Tags Row */}

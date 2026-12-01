@@ -301,6 +301,20 @@ async function initSchema(db: Client): Promise<void> {
       years_to_retirement INTEGER NOT NULL DEFAULT 25,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS shared_ious (
+      id TEXT PRIMARY KEY,
+      transaction_id TEXT NOT NULL UNIQUE REFERENCES transactions(id) ON DELETE CASCADE,
+      owed_amount REAL NOT NULL,
+      person_name TEXT,
+      status TEXT NOT NULL DEFAULT 'open',
+      settled_tx_id TEXT REFERENCES transactions(id) ON DELETE SET NULL,
+      notes TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ious_status ON shared_ious(status);
   `);
 
   // Idempotent column migrations for existing SQLite/Turso databases

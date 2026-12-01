@@ -38,6 +38,12 @@ export function getBudgetCategoryContributors(
 
     if (tx.amount <= 0) continue;
 
+    const netScale =
+      tx.iou && tx.iou.owedAmount > 0
+        ? Math.max(0, tx.amount - Math.min(tx.amount, tx.iou.owedAmount)) / tx.amount
+        : 1;
+    if (netScale <= 0) continue;
+
     if (tx.splits && tx.splits.length > 0) {
       for (const split of tx.splits) {
         if (split.category === category && Math.abs(split.amount) > 0) {
@@ -49,7 +55,7 @@ export function getBudgetCategoryContributors(
             normalizedMerchant: tx.normalizedMerchant,
             rawName: tx.name,
             accountName: tx.accountName,
-            amount: Math.abs(split.amount),
+            amount: Number((Math.abs(split.amount) * netScale).toFixed(2)),
             kind: "split",
             notes: split.notes ?? tx.notes,
           });
@@ -68,9 +74,11 @@ export function getBudgetCategoryContributors(
         normalizedMerchant: tx.normalizedMerchant,
         rawName: tx.name,
         accountName: tx.accountName,
-        amount: tx.amount,
+        amount: Number((tx.amount * netScale).toFixed(2)),
         kind: "charge",
-        notes: tx.notes,
+        notes: tx.iou
+          ? `${tx.notes ? `${tx.notes} • ` : ""}Net after $${tx.iou.owedAmount.toFixed(0)} IOU`
+          : tx.notes,
       });
     }
   }

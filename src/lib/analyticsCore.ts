@@ -10,10 +10,13 @@ import {
   type CategoryBreakdown,
   type CategoryName,
   type CompoundGrowthPoint,
+  type CreditCardHealthItem,
+  type CreditHealthSummary,
   type CustomCategoryRecord,
   type DailyPacePoint,
   type EmergencyFundSummary,
   type FinancialGoalRecord,
+  type FireProgressSummary,
   type GoalType,
   type InvestmentHoldingRecord,
   type InvestmentInsightsSummary,
@@ -28,10 +31,15 @@ import {
   type RothSettingsRecord,
   type RothTaxYearSummary,
   type SafeToSpendSummary,
+  type SharedIouMatchCandidate,
+  type SharedIouRecord,
   type SmartAlertRecord,
+  type SpendingAnomalyRecord,
   type TagSummaryRecord,
   type TaxBucketKind,
   type TaxBucketSummary,
+  type TaxPrepSummary,
+  type TaxTagBucketSummary,
   type TransactionRecord,
   type UninvestedCashHoldingItem,
 } from "@/types/finance";
@@ -149,6 +157,21 @@ export function computeLiquidCashSplit(accounts: AccountRecord[]): {
  * Split-aware + Reimbursement-netted + Rollover-aware Category Breakdown, and Net Worth.
  * Zero server dependencies — safe to run identically on both server and client!
  */
+/**
+ * Net out-of-pocket expense for a transaction after subtracting any attached
+ * shared IOU ("owed back to me") portion, avoiding double counting on settlement.
+ */
+export function getEffectiveExpenseAmount(tx: Pick<TransactionRecord, "amount" | "iou">): number {
+  if (tx.amount <= 0) return tx.amount;
+  const owed = tx.iou && tx.iou.owedAmount > 0 ? Math.min(tx.amount, tx.iou.owedAmount) : 0;
+  return Number(Math.max(0, tx.amount - owed).toFixed(2));
+}
+
+function getExpenseSplitScale(tx: Pick<TransactionRecord, "amount" | "iou">): number {
+  if (tx.amount <= 0 || !tx.iou || tx.iou.owedAmount <= 0) return 1;
+  return Math.max(0, tx.amount - Math.min(tx.amount, tx.iou.owedAmount)) / tx.amount;
+}
+
 export function computeAnalytics(input: {
   transactions: TransactionRecord[];
   accounts: AccountRecord[];
@@ -172,7 +195,7 @@ export function computeAnalytics(input: {
   const manualAssets = input.manualAssets ?? [];
   const customCategories = input.customCategories ?? [];
 
-  // 1. Aggregate every month present in transactions (with Reimbursement/Refund netting!)
+  // 1. Aggregate every month present in transactions (with Reimbursement/Refund & Shared IOU netting!)
   const monthMap = new Map<string, { income: number; spending: number; count: number }>();
 
   for (const tx of transactions) {
@@ -188,7 +211,7 @@ export function computeAnalytics(input: {
         bucket.income += Math.abs(tx.amount);
       }
     } else if (tx.amount > 0) {
-      bucket.spending += tx.amount;
+      bucket.spending += getEffectiveExpenseAmount(tx);
     }
     bucket.count += 1;
     monthMap.set(ym, bucket);
@@ -260,7 +283,7 @@ export function computeAnalytics(input: {
     const day = Number(tx.date.slice(8, 10));
     if (day < 1 || day > 31) continue;
 
-    const signedSpendDelta = isNetExpense ? tx.amount : -Math.abs(tx.amount);
+    const signedSpendDelta = isNetExpense ? getEffectiveExpenseAmount(tx) : -Math.abs(tx.amount);
     if (ym === selectedMonth) {
       currentDaily[day] += signedSpendDelta;
       if (day > maxCurrentTxDay) maxCurrentTxDay = day;
@@ -341,13 +364,14 @@ export function computeAnalytics(input: {
     }
     if (tx.amount <= 0) continue;
 
+    const scale = getExpenseSplitScale(tx);
     if (tx.splits && tx.splits.length > 0) {
       for (const split of tx.splits) {
-        applyCategoryDelta(ym, split.category, Math.abs(split.amount), true);
+        applyCategoryDelta(ym, split.category, Math.abs(split.amount) * scale, true);
       }
     } else {
       const cat = (tx.userCategory ?? tx.category) as CategoryName;
-      applyCategoryDelta(ym, cat, tx.amount, true);
+      applyCategoryDelta(ym, cat, getEffectiveExpenseAmount(tx), true);
     }
   }
 
@@ -579,16 +603,21 @@ export function computeAnnualReports(
           mb.income += Math.abs(tx.amount);
         }
       } else if (tx.amount > 0) {
-        totalSpending += tx.amount;
-        mb.spending += tx.amount;
+        const netAmt = getEffectiveExpenseAmount(tx);
+        const scale = getExpenseSplitScale(tx);
+        totalSpending += netAmt;
+        mb.spending += netAmt;
 
         if (tx.splits && tx.splits.length > 0) {
           for (const s of tx.splits) {
-            catTotals.set(s.category, (catTotals.get(s.category) ?? 0) + Math.abs(s.amount));
+            catTotals.set(
+              s.category,
+              (catTotals.get(s.category) ?? 0) + Math.abs(s.amount) * scale
+            );
           }
         } else {
           const cat = (tx.userCategory ?? tx.category) as CategoryName;
-          catTotals.set(cat, (catTotals.get(cat) ?? 0) + tx.amount);
+          catTotals.set(cat, (catTotals.get(cat) ?? 0) + netAmt);
         }
 
         const mk = tx.normalizedMerchant || "unknown";
@@ -598,7 +627,7 @@ export function computeAnnualReports(
           spent: 0,
           count: 0,
         };
-        mrec.spent += tx.amount;
+        mrec.spent += netAmt;
         mrec.count += 1;
         merchTotals.set(mk, mrec);
       }
@@ -979,16 +1008,17 @@ export function computeEmergencyRunway(input: {
         continue;
       }
 
+      const scale = getExpenseSplitScale(tx);
       if (tx.splits && tx.splits.length > 0) {
         for (const s of tx.splits) {
           if (classifyBudgetBucket(s.category) === "needs") {
-            totalSampledNeeds += Math.abs(s.amount);
+            totalSampledNeeds += Math.abs(s.amount) * scale;
           }
         }
       } else {
         const cat = (tx.userCategory ?? tx.category) as CategoryName;
         if (classifyBudgetBucket(cat) === "needs") {
-          totalSampledNeeds += tx.amount;
+          totalSampledNeeds += getEffectiveExpenseAmount(tx);
         }
       }
     }
@@ -1110,6 +1140,8 @@ export function computeSmartAlerts(input: {
   safeToSpend: SafeToSpendSummary;
   cashYield?: CashYieldSummary;
   investmentInsights?: InvestmentInsightsSummary;
+  creditHealth?: CreditHealthSummary;
+  spendingAnomalies?: SpendingAnomalyRecord[];
   hasAccounts: boolean;
   largeTxThreshold?: number;
 }): SmartAlertRecord[] {
@@ -1292,7 +1324,65 @@ export function computeSmartAlerts(input: {
     }
   }
 
-  return alerts.slice(0, 6);
+  if (input.creditHealth) {
+    if (
+      input.creditHealth.overallUtilizationPct !== null &&
+      input.creditHealth.overallUtilizationPct > 30
+    ) {
+      alerts.push({
+        id: "credit-utilization-high",
+        severity: input.creditHealth.overallUtilizationPct > 50 ? "danger" : "warning",
+        kind: "credit_util",
+        title: `Credit utilization at ${input.creditHealth.overallUtilizationPct}%`,
+        detail: `Pay $${Math.round(
+          input.creditHealth.payDownTo30Pct
+        ).toLocaleString()} to drop below 30% ($${Math.round(
+          input.creditHealth.payDownTo10Pct
+        ).toLocaleString()} for optimal <10%).`,
+        targetTab: "accounts",
+      });
+    }
+    if (input.creditHealth.statementShortfall >= 50) {
+      alerts.push({
+        id: "statement-coverage-shortfall",
+        severity: "warning",
+        kind: "statement_shortfall",
+        title: `Checking is $${Math.round(
+          input.creditHealth.statementShortfall
+        ).toLocaleString()} short for upcoming card statements`,
+        detail: `Card statements/balances ($${Math.round(
+          input.creditHealth.totalStatementsDue
+        ).toLocaleString()}) exceed available checking ($${Math.round(
+          input.creditHealth.checkingAvailable
+        ).toLocaleString()}).`,
+        targetTab: "accounts",
+      });
+    }
+  }
+
+  if (input.spendingAnomalies && input.spendingAnomalies.length > 0) {
+    const budgetLimitedCats = new Set(
+      input.categoryBreakdown.filter((c) => (c.effectiveBudgetLimit ?? c.budgetLimit ?? 0) > 0).map((c) => c.category)
+    );
+    const unbudgetedTop = input.spendingAnomalies.find((a) => !budgetLimitedCats.has(a.category));
+    if (unbudgetedTop) {
+      alerts.push({
+        id: `anomaly-${unbudgetedTop.category}`,
+        severity: "info",
+        kind: "spending_anomaly",
+        title: `${unbudgetedTop.category} is +${unbudgetedTop.pctAboveAvg}% above 3-mo avg`,
+        detail: `Spent $${Math.round(
+          unbudgetedTop.selectedMonthSpent
+        ).toLocaleString()} vs. $${Math.round(unbudgetedTop.trailing3MoAvg).toLocaleString()} baseline (+$${Math.round(
+          unbudgetedTop.deltaAmount
+        ).toLocaleString()}).`,
+        targetTab: "reports",
+        targetCategory: unbudgetedTop.category,
+      });
+    }
+  }
+
+  return alerts.slice(0, 8);
 }
 
 const CASH_EQUIVALENT_TICKERS = new Set([
@@ -1843,18 +1933,7 @@ export function computeInvestmentInsights(input: {
     });
 
   // Dividends across visible investment transactions
-  const cashDivSigs = new Set<string>();
-  for (const itx of input.investmentTransactions) {
-    if (!visibleAccIds.has(itx.accountId)) continue;
-    const t = itx.type.toLowerCase();
-    const sub = (itx.subtype ?? "").toLowerCase();
-    if (
-      t === "cash" &&
-      (sub.includes("dividend") || sub.includes("interest") || sub.includes("capital gain"))
-    ) {
-      cashDivSigs.add(`${itx.accountId}:${itx.date}:${Math.abs(itx.amount).toFixed(2)}`);
-    }
-  }
+  const cashDivSigs = buildCashDividendSignatures(input.investmentTransactions, visibleAccIds);
 
   let dividendsYtd = 0;
   let dividendsAllTime = 0;
@@ -1915,6 +1994,506 @@ export function computeInvestmentInsights(input: {
     dividendsAllTime: Number(dividendsAllTime.toFixed(2)),
     rothGrowthProjection,
   };
+}
+
+function buildCashDividendSignatures(
+  investmentTransactions: InvestmentTransactionRecord[],
+  visibleAccIds: Set<string>
+): Set<string> {
+  const sigs = new Set<string>();
+  for (const itx of investmentTransactions) {
+    if (!visibleAccIds.has(itx.accountId)) continue;
+    const t = itx.type.toLowerCase();
+    const sub = (itx.subtype ?? "").toLowerCase();
+    if (
+      t === "cash" &&
+      (sub.includes("dividend") || sub.includes("interest") || sub.includes("capital gain"))
+    ) {
+      sigs.add(`${itx.accountId}:${itx.date}:${Math.abs(itx.amount).toFixed(2)}`);
+    }
+  }
+  return sigs;
+}
+
+/**
+ * Computes Credit Card utilization (overall & per-card), paydown targets for <30% and <10%,
+ * checking statement autopay coverage, and trailing 12-month annual card fees.
+ */
+export function computeCreditHealth(input: {
+  accounts: AccountRecord[];
+  liabilities: Array<{
+    accountId: string;
+    apr: number | null;
+    minimumPayment: number | null;
+    nextDueDate: string | null;
+    lastStatementBalance: number | null;
+  }>;
+  transactions: TransactionRecord[];
+  todayIso?: string;
+}): CreditHealthSummary | undefined {
+  const creditCards = input.accounts.filter((a) => !a.hidden && a.type === "credit");
+  if (creditCards.length === 0) return undefined;
+
+  const todayIso = input.todayIso ?? getLocalIsoDate();
+  const cutoffDt = new Date(`${todayIso}T12:00:00Z`);
+  cutoffDt.setUTCDate(cutoffDt.getUTCDate() - 365);
+  const cutoffIso = cutoffDt.toISOString().slice(0, 10);
+
+  const liabMap = new Map(input.liabilities.map((l) => [l.accountId, l]));
+
+  let checkingAvailable = 0;
+  for (const acc of input.accounts) {
+    if (acc.hidden || acc.type !== "depository") continue;
+    const sub = (acc.subtype ?? "").toLowerCase();
+    if (sub === "checking" || acc.name.toLowerCase().includes("checking")) {
+      checkingAvailable += Math.max(0, acc.availableBalance ?? acc.currentBalance);
+    }
+  }
+
+  let totalCreditBalance = 0;
+  let totalCreditLimit = 0;
+  let totalStatementsDue = 0;
+  let trailingAnnualFeesTotal = 0;
+
+  const cards: CreditCardHealthItem[] = creditCards.map((card) => {
+    const bal = Number(Math.max(0, card.currentBalance).toFixed(2));
+    const lim = card.limitAmount && card.limitAmount > 0 ? Number(card.limitAmount.toFixed(2)) : null;
+    const util = lim ? Number(((bal / lim) * 100).toFixed(1)) : null;
+    const payDownTo30 = lim ? Number(Math.max(0, bal - lim * 0.3).toFixed(2)) : 0;
+    const payDownTo10 = lim ? Number(Math.max(0, bal - lim * 0.1).toFixed(2)) : 0;
+    const liab = liabMap.get(card.id);
+
+    let annualFees12m = 0;
+    let annualSpend12m = 0;
+    for (const tx of input.transactions) {
+      if (tx.accountId !== card.id || tx.isTransfer || tx.isExcluded || tx.amount <= 0) continue;
+      if (tx.date < cutoffIso || tx.date > todayIso) continue;
+      const net = getEffectiveExpenseAmount(tx);
+      annualSpend12m += net;
+      const isFeeDesc =
+        /\b(annual\s*fee|membership\s*fee|card\s*fee|renewal\s*fee)\b/i.test(tx.name) &&
+        !/\b(late|interest|finance|overlimit|atm|foreign)\b/i.test(tx.name);
+      if (isFeeDesc || (tx.category === "Fees & Interest" && /\bannual|membership\b/i.test(tx.name))) {
+        annualFees12m += net;
+      }
+    }
+
+    totalCreditBalance += bal;
+    if (lim) totalCreditLimit += lim;
+    const stmtDue = liab?.lastStatementBalance ?? bal;
+    if (stmtDue > 0) totalStatementsDue += stmtDue;
+    trailingAnnualFeesTotal += annualFees12m;
+
+    return {
+      accountId: card.id,
+      name: card.name,
+      institutionName: card.institutionName,
+      mask: card.mask,
+      balance: bal,
+      limit: lim,
+      utilizationPct: util,
+      payDownTo30,
+      payDownTo10,
+      lastStatementBalance: liab?.lastStatementBalance ?? null,
+      minimumPayment: liab?.minimumPayment ?? null,
+      nextDueDate: liab?.nextDueDate ?? null,
+      apr: liab?.apr ?? null,
+      annualFees12m: Number(annualFees12m.toFixed(2)),
+      annualSpend12m: Number(annualSpend12m.toFixed(2)),
+    };
+  });
+
+  const overallUtilizationPct =
+    totalCreditLimit > 0 ? Number(((totalCreditBalance / totalCreditLimit) * 100).toFixed(1)) : null;
+
+  const utilizationTier: CreditHealthSummary["utilizationTier"] =
+    overallUtilizationPct === null
+      ? "no_limit"
+      : overallUtilizationPct <= 10
+        ? "excellent"
+        : overallUtilizationPct <= 30
+          ? "good"
+          : overallUtilizationPct <= 50
+            ? "high"
+            : "maxed";
+
+  return {
+    totalCreditBalance: Number(totalCreditBalance.toFixed(2)),
+    totalCreditLimit: Number(totalCreditLimit.toFixed(2)),
+    overallUtilizationPct,
+    utilizationTier,
+    payDownTo30Pct:
+      totalCreditLimit > 0 ? Number(Math.max(0, totalCreditBalance - totalCreditLimit * 0.3).toFixed(2)) : 0,
+    payDownTo10Pct:
+      totalCreditLimit > 0 ? Number(Math.max(0, totalCreditBalance - totalCreditLimit * 0.1).toFixed(2)) : 0,
+    checkingAvailable: Number(checkingAvailable.toFixed(2)),
+    totalStatementsDue: Number(totalStatementsDue.toFixed(2)),
+    statementShortfall: Number(Math.max(0, totalStatementsDue - checkingAvailable).toFixed(2)),
+    trailingAnnualFeesTotal: Number(trailingAnnualFeesTotal.toFixed(2)),
+    cards,
+  };
+}
+
+const TAX_PREP_TAG_RX =
+  /^(tax|taxes|deduct|deductible|charity|donation|donat|business|biz|work|medical|med|hsa|fsa|education|tuition|childcare|reimbursable|529|ira)$/i;
+
+/**
+ * Organizes tax-year 1099-DIV / realized proceeds (taxable brokerage vs. tax-free Roth),
+ * Roth contribution totals, and tax/deductible #tag buckets per calendar year.
+ */
+export function computeTaxPrepSummaries(input: {
+  accounts: AccountRecord[];
+  transactions: TransactionRecord[];
+  investmentTransactions: InvestmentTransactionRecord[];
+  todayIso?: string;
+}): TaxPrepSummary[] {
+  const todayIso = input.todayIso ?? getLocalIsoDate();
+  const currentYear = Number(todayIso.slice(0, 4));
+  const yearsSet = new Set<number>([currentYear]);
+
+  for (const tx of input.transactions) {
+    const y = Number(tx.date.slice(0, 4));
+    if (Number.isFinite(y) && y >= 2000 && y <= 2100) yearsSet.add(y);
+  }
+  for (const itx of input.investmentTransactions) {
+    const y = itx.taxYear ?? Number(itx.date.slice(0, 4));
+    if (Number.isFinite(y) && y >= 2000 && y <= 2100) yearsSet.add(y);
+  }
+
+  const visibleInvAccounts = input.accounts.filter((a) => !a.hidden && a.type === "investment");
+  const accBucketById = new Map<string, TaxBucketKind>(
+    visibleInvAccounts.map((a) => [a.id, classifyTaxBucket(a)])
+  );
+  const visibleAccIds = new Set(visibleInvAccounts.map((a) => a.id));
+  const cashDivSigs = buildCashDividendSignatures(input.investmentTransactions, visibleAccIds);
+  const contributionEvents = extractDeduplicatedContributions({
+    accounts: input.accounts,
+    transactions: input.transactions,
+    investmentTransactions: input.investmentTransactions,
+  });
+
+  const years = Array.from(yearsSet).sort((a, b) => b - a);
+
+  return years.map((taxYear) => {
+    const prefix = `${taxYear}-`;
+    let taxableDividendsYtd = 0;
+    let taxFreeDividendsYtd = 0;
+    let taxableRealizedProceedsYtd = 0;
+
+    for (const itx of input.investmentTransactions) {
+      if (!itx.date.startsWith(prefix) || !visibleAccIds.has(itx.accountId)) continue;
+      const bucket = accBucketById.get(itx.accountId) ?? "taxable";
+
+      const divAmt = getInvestmentTxDividendAmount(itx, cashDivSigs);
+      if (divAmt > 0) {
+        if (bucket === "tax_free") taxFreeDividendsYtd += divAmt;
+        else if (bucket === "taxable") taxableDividendsYtd += divAmt;
+      }
+
+      if (bucket === "taxable" && itx.type.toLowerCase() === "sell") {
+        taxableRealizedProceedsYtd += Math.abs(itx.amount);
+      }
+    }
+
+    let rothContributionsYtd = 0;
+    for (const ev of contributionEvents) {
+      if (ev.bucket === "tax_free" && ev.taxYear === taxYear) {
+        rothContributionsYtd += ev.amount;
+      }
+    }
+
+    const tagMap = new Map<string, TaxTagBucketSummary>();
+    let totalTaggedDeductibles = 0;
+    const seenTaggedTxIds = new Set<string>();
+
+    for (const tx of input.transactions) {
+      if (!tx.date.startsWith(prefix) || tx.isTransfer || tx.isExcluded || tx.amount <= 0) continue;
+      const tags = (tx.tags ?? []).filter((t) => TAX_PREP_TAG_RX.test(t));
+      if (tags.length === 0) continue;
+
+      const netAmt = getEffectiveExpenseAmount(tx);
+      if (!seenTaggedTxIds.has(tx.id)) {
+        seenTaggedTxIds.add(tx.id);
+        totalTaggedDeductibles += netAmt;
+      }
+
+      for (const tag of tags) {
+        const prev = tagMap.get(tag) ?? {
+          tag,
+          totalAmount: 0,
+          transactionCount: 0,
+          transactions: [],
+        };
+        prev.totalAmount += netAmt;
+        prev.transactionCount += 1;
+        prev.transactions.push({
+          id: tx.id,
+          date: tx.date,
+          merchant: tx.merchantName || tx.name,
+          category: (tx.userCategory ?? tx.category) as CategoryName,
+          accountName: tx.accountName,
+          amount: netAmt,
+          notes: tx.notes,
+        });
+        tagMap.set(tag, prev);
+      }
+    }
+
+    const taxTags = Array.from(tagMap.values())
+      .map((t) => ({
+        ...t,
+        totalAmount: Number(t.totalAmount.toFixed(2)),
+        transactions: t.transactions.sort((a, b) => b.date.localeCompare(a.date)),
+      }))
+      .sort((a, b) => b.totalAmount - a.totalAmount);
+
+    return {
+      taxYear,
+      taxableDividendsYtd: Number(taxableDividendsYtd.toFixed(2)),
+      taxFreeDividendsYtd: Number(taxFreeDividendsYtd.toFixed(2)),
+      taxableRealizedProceedsYtd: Number(taxableRealizedProceedsYtd.toFixed(2)),
+      rothContributionsYtd: Number(Math.max(0, rothContributionsYtd).toFixed(2)),
+      totalTaggedDeductibles: Number(totalTaggedDeductibles.toFixed(2)),
+      taxTags,
+    };
+  });
+}
+
+const ANOMALY_SKIP_CATEGORIES = new Set<CategoryName>([
+  "Income",
+  "Transfer",
+  "Investments",
+  "Loans & Debt",
+  "Housing",
+]);
+
+/**
+ * Detects categories trending >= +35% and >= $75 above their trailing 3-prior-month baseline,
+ * catching quiet lifestyle creep even on categories with no manual budget limit set.
+ */
+export function computeSpendingAnomalies(input: {
+  transactions: TransactionRecord[];
+  selectedMonth: string;
+  categoryBreakdown: CategoryBreakdown[];
+}): SpendingAnomalyRecord[] {
+  const m1 = getPreviousMonthKey(input.selectedMonth);
+  const m2 = getPreviousMonthKey(m1);
+  const m3 = getPreviousMonthKey(m2);
+  const priorSet = new Set([m1, m2, m3]);
+
+  const activePriorMonths = new Set<string>();
+  const priorCatSums = new Map<CategoryName, number>();
+
+  for (const tx of input.transactions) {
+    if (tx.isTransfer || tx.isExcluded) continue;
+    const ym = tx.date.slice(0, 7);
+    if (!priorSet.has(ym)) continue;
+
+    if (tx.amount < 0 && tx.offsetCategory) {
+      priorCatSums.set(
+        tx.offsetCategory,
+        (priorCatSums.get(tx.offsetCategory) ?? 0) - Math.abs(tx.amount)
+      );
+      continue;
+    }
+    if (tx.amount <= 0) continue;
+
+    activePriorMonths.add(ym);
+    const scale = getExpenseSplitScale(tx);
+    if (tx.splits && tx.splits.length > 0) {
+      for (const s of tx.splits) {
+        priorCatSums.set(s.category, (priorCatSums.get(s.category) ?? 0) + Math.abs(s.amount) * scale);
+      }
+    } else {
+      const cat = (tx.userCategory ?? tx.category) as CategoryName;
+      priorCatSums.set(cat, (priorCatSums.get(cat) ?? 0) + getEffectiveExpenseAmount(tx));
+    }
+  }
+
+  if (activePriorMonths.size < 2) return [];
+  const divisor = activePriorMonths.size;
+  const anomalies: SpendingAnomalyRecord[] = [];
+
+  for (const row of input.categoryBreakdown) {
+    if (ANOMALY_SKIP_CATEGORIES.has(row.category)) continue;
+    const priorAvg = Math.max(0, priorCatSums.get(row.category) ?? 0) / divisor;
+    if (priorAvg < 40) continue;
+
+    const delta = row.spent - priorAvg;
+    const pctAboveAvg = Math.round((delta / priorAvg) * 100);
+    if (delta >= 75 && pctAboveAvg >= 35) {
+      anomalies.push({
+        category: row.category,
+        selectedMonthSpent: row.spent,
+        trailing3MoAvg: Number(priorAvg.toFixed(2)),
+        deltaAmount: Number(delta.toFixed(2)),
+        pctAboveAvg,
+        transactionCount: row.transactionCount,
+      });
+    }
+  }
+
+  return anomalies.sort((a, b) => b.deltaAmount - a.deltaAmount);
+}
+
+/**
+ * Estimates Lean FI (25x essentials) & Full FI (25x all-in spend) progress and projected years
+ * to Financial Independence assuming a conservative 5% real annual portfolio return.
+ */
+export function computeFireProgress(input: {
+  netWorth: NetWorthSummary;
+  emergencyRunway?: EmergencyFundSummary;
+  monthlyHistory: MonthlySummary[];
+  todayYm: string;
+}): FireProgressSummary | undefined {
+  const avgMonthlySpend = input.emergencyRunway?.avgMonthlySpend ?? 0;
+  const avgMonthlyNeeds = input.emergencyRunway?.avgMonthlyNeeds ?? 0;
+  const investedAssets = Number(Math.max(0, input.netWorth.investments).toFixed(2));
+  const liquidCash = Number(Math.max(0, input.netWorth.liquidCash).toFixed(2));
+  const currentPortfolio = Number((investedAssets + liquidCash).toFixed(2));
+
+  if (avgMonthlySpend <= 0 && currentPortfolio <= 0) return undefined;
+
+  const annualSpend = Number((avgMonthlySpend * 12).toFixed(0));
+  const annualNeeds = Number((avgMonthlyNeeds * 12).toFixed(0));
+  const leanFiTarget = Number((annualNeeds * 25).toFixed(0));
+  const fullFiTarget = Number((annualSpend * 25).toFixed(0));
+
+  const leanFiPct =
+    leanFiTarget > 0 ? Number(Math.min(100, (currentPortfolio / leanFiTarget) * 100).toFixed(1)) : 0;
+  const fullFiPct =
+    fullFiTarget > 0 ? Number(Math.min(100, (currentPortfolio / fullFiTarget) * 100).toFixed(1)) : 0;
+
+  const completed = input.monthlyHistory.filter((m) => m.month < input.todayYm && (m.income > 0 || m.spending > 0));
+  const sampleForNet = completed.length > 0 ? completed.slice(-6) : input.monthlyHistory.slice(-6);
+  const avgMonthlyNetSaved =
+    sampleForNet.length > 0
+      ? sampleForNet.reduce((s, m) => s + Math.max(0, m.net), 0) / sampleForNet.length
+      : 0;
+
+  let estimatedYearsToFullFi: number | null = null;
+  if (fullFiTarget > 0) {
+    if (currentPortfolio >= fullFiTarget) {
+      estimatedYearsToFullFi = 0;
+    } else if (avgMonthlyNetSaved > 0 || currentPortfolio > 0) {
+      let bal = currentPortfolio;
+      const rMonth = 0.05 / 12; // 5% real inflation-adjusted return
+      for (let m = 1; m <= 60 * 12; m++) {
+        bal = bal * (1 + rMonth) + avgMonthlyNetSaved;
+        if (bal >= fullFiTarget) {
+          estimatedYearsToFullFi = Number((m / 12).toFixed(1));
+          break;
+        }
+      }
+    }
+  }
+
+  return {
+    currentPortfolio,
+    investedAssets,
+    liquidCash,
+    avgMonthlySpend,
+    avgMonthlyNeeds,
+    annualSpend,
+    annualNeeds,
+    leanFiTarget,
+    fullFiTarget,
+    leanFiPct,
+    fullFiPct,
+    estimatedYearsToFullFi,
+  };
+}
+
+/**
+ * Enriches Shared IOUs attached to transactions and suggests matching incoming deposits
+ * (e.g. Zelle/Venmo reimbursements arriving within [-3, +45] days) to settle in 1 click.
+ */
+export function computeSharedIousSummary(
+  transactions: TransactionRecord[],
+  iouRows: Array<{
+    id: string;
+    transactionId: string;
+    owedAmount: number;
+    personName: string | null;
+    status: "open" | "settled";
+    settledTxId: string | null;
+    notes: string | null;
+    createdAt: number;
+    updatedAt: number;
+  }>
+): SharedIouRecord[] {
+  const txById = new Map(transactions.map((t) => [t.id, t]));
+  const inflows = transactions.filter((t) => t.amount < 0 && !t.isExcluded);
+
+  return iouRows
+    .map((row) => {
+      const tx = txById.get(row.transactionId);
+      if (!tx) return null;
+
+      const originalAmount = Number(tx.amount.toFixed(2));
+      const owedAmount = Number(Math.min(originalAmount, Math.max(0, row.owedAmount)).toFixed(2));
+      const netUserCost = Number(Math.max(0, originalAmount - owedAmount).toFixed(2));
+
+      const suggestedMatches: SharedIouMatchCandidate[] = [];
+      if (row.status === "open") {
+        const personTokens = (row.personName ?? "")
+          .toLowerCase()
+          .split(/\s+/)
+          .filter((t) => t.length >= 2);
+
+        for (const cand of inflows) {
+          if (cand.offsetCategory || cand.isTransfer) continue;
+          const absCand = Math.abs(cand.amount);
+          const dayDelta =
+            (Date.parse(`${cand.date}T12:00:00Z`) - Date.parse(`${tx.date}T12:00:00Z`)) / 86_400_000;
+          if (dayDelta < -3 || dayDelta > 45) continue;
+
+          let score = 0;
+          if (Math.abs(absCand - owedAmount) <= 1.0) score += 70;
+          else if (Math.abs(absCand - owedAmount) <= 5.0) score += 40;
+          else continue;
+
+          const textLower = `${cand.name} ${cand.merchantName ?? ""}`.toLowerCase();
+          if (personTokens.some((tok) => textLower.includes(tok))) score += 30;
+          if (/\b(zelle|venmo|cash\s*app|apple\s*cash|paypal)\b/i.test(textLower)) score += 15;
+
+          suggestedMatches.push({
+            transactionId: cand.id,
+            date: cand.date,
+            merchant: cand.merchantName || cand.name,
+            amount: Number(absCand.toFixed(2)),
+            accountName: cand.accountName,
+            score,
+          });
+        }
+
+        suggestedMatches.sort((a, b) => b.score - a.score || b.date.localeCompare(a.date));
+      }
+
+      return {
+        id: row.id,
+        transactionId: row.transactionId,
+        date: tx.date,
+        merchant: tx.merchantName || tx.name,
+        category: (tx.userCategory ?? tx.category) as CategoryName,
+        accountName: tx.accountName,
+        originalAmount,
+        owedAmount,
+        netUserCost,
+        personName: row.personName,
+        status: row.status,
+        settledTxId: row.settledTxId,
+        notes: row.notes,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        suggestedMatches: suggestedMatches.slice(0, 3),
+      } satisfies SharedIouRecord;
+    })
+    .filter((x): x is SharedIouRecord => x !== null)
+    .sort((a, b) => {
+      if (a.status !== b.status) return a.status === "open" ? -1 : 1;
+      return b.date.localeCompare(a.date);
+    });
 }
 
 export { getLocalIsoDate };

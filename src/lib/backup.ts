@@ -171,6 +171,21 @@ export interface CentlyBackupPayload {
     plaidInvestmentTransactionId: string;
     taxYear: number;
   }>;
+  sharedIous?: Array<{
+    id: string;
+    transactionId: string;
+    plaidTransactionId: string | null;
+    date: string;
+    normalizedMerchant: string;
+    amount: number;
+    owedAmount: number;
+    personName: string | null;
+    status: string;
+    settledTxId: string | null;
+    notes: string | null;
+    createdAt: number;
+    updatedAt: number;
+  }>;
 }
 
 export interface RestoreBackupResult {
@@ -203,6 +218,7 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
     splitsRes,
     rothSettingsRes,
     invTxRes,
+    iousRes,
   ] = await Promise.all([
     db.execute("SELECT category, monthly_limit, rollover, updated_at FROM budgets"),
     db.execute("SELECT id, pattern, category, is_transfer, created_at FROM category_rules"),
@@ -255,6 +271,13 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
       FROM investment_transactions it
       JOIN accounts a ON a.id = it.account_id
       ORDER BY it.date DESC
+    `),
+    db.execute(`
+      SELECT s.id, s.transaction_id, t.plaid_transaction_id, t.date, t.normalized_merchant,
+             t.amount, s.owed_amount, s.person_name, s.status, s.settled_tx_id,
+             s.notes, s.created_at, s.updated_at
+      FROM shared_ious s
+      JOIN transactions t ON t.id = s.transaction_id
     `),
   ]);
 
@@ -501,6 +524,21 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
       : null,
     manualInvestmentTransactions,
     investmentTaxYearOverrides,
+    sharedIous: iousRes.rows.map((r) => ({
+      id: String(r.id),
+      transactionId: String(r.transaction_id),
+      plaidTransactionId: r.plaid_transaction_id ? String(r.plaid_transaction_id) : null,
+      date: String(r.date),
+      normalizedMerchant: String(r.normalized_merchant),
+      amount: Number(r.amount),
+      owedAmount: Number(r.owed_amount),
+      personName: r.person_name ? String(r.person_name) : null,
+      status: String(r.status),
+      settledTxId: r.settled_tx_id ? String(r.settled_tx_id) : null,
+      notes: r.notes ? String(r.notes) : null,
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+    })),
   };
 }
 
@@ -1002,6 +1040,71 @@ export async function restoreCentlyBackup(
         Number(mit.amount) || 0,
         mit.taxYear ?? null,
         Number(mit.createdAt) || now,
+      ],
+    });
+  }
+
+  for (const iou of data.sharedIous ?? []) {
+    if (!iou?.id || !Number.isFinite(Number(iou.owedAmount))) continue;
+    let targetTxId: string | null = null;
+    const byId = await db.execute({
+      sql: "SELECT id FROM transactions WHERE id = ?",
+      args: [iou.transactionId],
+    });
+    if (byId.rows[0]) {
+      targetTxId = String(byId.rows[0].id);
+    } else if (iou.plaidTransactionId) {
+      const byPlaid = await db.execute({
+        sql: "SELECT id FROM transactions WHERE plaid_transaction_id = ?",
+        args: [iou.plaidTransactionId],
+      });
+      if (byPlaid.rows[0]) targetTxId = String(byPlaid.rows[0].id);
+    } else if (iou.date && iou.normalizedMerchant) {
+      const bySig = await db.execute({
+        sql: `
+          SELECT id FROM transactions
+          WHERE date = ? AND normalized_merchant = ? AND ABS(amount - ?) < 0.01
+          LIMIT 1
+        `,
+        args: [iou.date, iou.normalizedMerchant, Number(iou.amount)],
+      });
+      if (bySig.rows[0]) targetTxId = String(bySig.rows[0].id);
+    }
+    if (!targetTxId) continue;
+
+    let validSettledId: string | null = null;
+    if (iou.settledTxId) {
+      const sCheck = await db.execute({
+        sql: "SELECT id FROM transactions WHERE id = ?",
+        args: [iou.settledTxId],
+      });
+      if (sCheck.rows[0]) validSettledId = String(sCheck.rows[0].id);
+    }
+
+    await db.execute({
+      sql: `
+        INSERT INTO shared_ious (
+          id, transaction_id, owed_amount, person_name, status, settled_tx_id, notes, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(transaction_id) DO UPDATE SET
+          owed_amount = excluded.owed_amount,
+          person_name = excluded.person_name,
+          status = excluded.status,
+          settled_tx_id = excluded.settled_tx_id,
+          notes = excluded.notes,
+          updated_at = excluded.updated_at
+      `,
+      args: [
+        String(iou.id),
+        targetTxId,
+        Number(iou.owedAmount),
+        iou.personName ?? null,
+        iou.status === "settled" ? "settled" : "open",
+        validSettledId,
+        iou.notes ?? null,
+        Number(iou.createdAt) || now,
+        Number(iou.updatedAt) || now,
       ],
     });
   }

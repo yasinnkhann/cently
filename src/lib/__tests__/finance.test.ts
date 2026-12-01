@@ -10,15 +10,21 @@ import {
   computeAnalytics,
   computeAnnualReports,
   computeCashYieldSummary,
+  computeCreditHealth,
   computeEmergencyRunway,
+  computeFireProgress,
   computeGoalsProgress,
   computeInvestmentInsights,
   computeMerchantInsights,
   computeNeedsWantsSavings,
   computePeriodInvestmentFlows,
   computeSafeToSpend,
+  computeSharedIousSummary,
   computeSmartAlerts,
+  computeSpendingAnomalies,
   computeTagSummaries,
+  computeTaxPrepSummaries,
+  getEffectiveExpenseAmount,
   getRothAnnualLimit,
   isCashEquivalentHolding,
   loadDashboardPayload,
@@ -49,7 +55,11 @@ import {
   findMatchingTransactionsForRule,
 } from "@/lib/rulePreview";
 import { computeReviewQueue, matchSameMerchantRefundCategory } from "@/lib/refundMatcher";
-import { computeCashRunway, computeDebtPayoffPlan } from "@/lib/cashflowPlanner";
+import {
+  computeCashRunway,
+  computeDebtPayoffPlan,
+  simulateWhatIfScenario,
+} from "@/lib/cashflowPlanner";
 import { getCancellationLink } from "@/lib/cancelLinks";
 import { parseBankCsv } from "@/lib/csv";
 import { getDb, resetDbForTests } from "@/lib/db";
@@ -2383,5 +2393,402 @@ describe("Cash Yield, Backup/Restore, Schedule History, Security & Privacy", () 
     expect(restored.rothSettings?.priorContributionsBasis).toBe(3500);
     expect(restored.investmentTransactions?.find((t) => t.id === "itx_plaid_1")?.taxYear).toBe(2025);
     expect(restored.investmentTransactions?.some((t) => t.id === "itx_man_1")).toBe(true);
+  });
+
+  it("computes Credit Health utilization, paydown targets, statement shortfall, and annual card fee audit", () => {
+    const accounts: AccountRecord[] = [
+      {
+        id: "chk",
+        itemId: "i1",
+        institutionName: "Wells Fargo",
+        plaidAccountId: null,
+        name: "Checking",
+        officialName: null,
+        mask: "1100",
+        type: "depository",
+        subtype: "checking",
+        currentBalance: 1200,
+        availableBalance: 1200,
+        limitAmount: null,
+        isoCurrencyCode: "USD",
+        hidden: false,
+        updatedAt: 1,
+      },
+      {
+        id: "cc1",
+        itemId: "i1",
+        institutionName: "Chase",
+        plaidAccountId: null,
+        name: "Sapphire",
+        officialName: null,
+        mask: "4422",
+        type: "credit",
+        subtype: "credit card",
+        currentBalance: 2000,
+        availableBalance: null,
+        limitAmount: 5000,
+        isoCurrencyCode: "USD",
+        hidden: false,
+        updatedAt: 1,
+      },
+    ];
+
+    const txs: TransactionRecord[] = [
+      makeTx({
+        id: "fee1",
+        accountId: "cc1",
+        date: "2026-09-15",
+        name: "CHASE SAPPHIRE ANNUAL FEE",
+        amount: 95,
+        category: "Fees & Interest",
+      }),
+      makeTx({
+        id: "late1",
+        accountId: "cc1",
+        date: "2026-10-01",
+        name: "INTEREST CHARGE",
+        amount: 22,
+        category: "Fees & Interest",
+      }),
+      makeTx({
+        id: "dine1",
+        accountId: "cc1",
+        date: "2026-10-15",
+        name: "Bistro",
+        amount: 400,
+        category: "Dining",
+      }),
+    ];
+
+    const health = computeCreditHealth({
+      accounts,
+      liabilities: [
+        {
+          accountId: "cc1",
+          apr: 24.99,
+          minimumPayment: 55,
+          nextDueDate: "2026-12-10",
+          lastStatementBalance: 1650,
+        },
+      ],
+      transactions: txs,
+      todayIso: "2026-11-20",
+    })!;
+
+    expect(health.overallUtilizationPct).toBe(40);
+    expect(health.utilizationTier).toBe("high");
+    expect(health.payDownTo30Pct).toBe(500);
+    expect(health.payDownTo10Pct).toBe(1500);
+    expect(health.statementShortfall).toBe(450); // $1650 statement - $1200 checking
+    expect(health.trailingAnnualFeesTotal).toBe(95);
+    expect(health.cards[0].annualSpend12m).toBe(517);
+
+    const alerts = computeSmartAlerts({
+      transactions: txs,
+      selectedMonth: "2026-11",
+      categoryBreakdown: [],
+      upcomingBills: [],
+      priceHikes: [],
+      safeToSpend: {
+        liquidCash: 1200,
+        checkingCash: 1200,
+        savingsCash: 0,
+        creditCardDebt: 2000,
+        upcomingBills30d: 0,
+        monthlyGoalSavings: 0,
+        remainingBudgets: 0,
+        safeToSpend: -800,
+        checkingSafeToSpend: -800,
+      },
+      creditHealth: health,
+      hasAccounts: true,
+    });
+    expect(alerts.some((a) => a.kind === "credit_util")).toBe(true);
+    expect(alerts.some((a) => a.kind === "statement_shortfall")).toBe(true);
+  });
+
+  it("computes Tax Prep (1099 taxable vs Roth + #tags), unbudgeted Spending Anomalies, and FIRE targets", () => {
+    const accounts: AccountRecord[] = [
+      {
+        id: "acc_roth",
+        itemId: "i_fid",
+        institutionName: "Fidelity",
+        plaidAccountId: null,
+        name: "ROTH IRA",
+        officialName: null,
+        mask: "7571",
+        type: "investment",
+        subtype: "roth",
+        currentBalance: 7235.49,
+        availableBalance: null,
+        limitAmount: null,
+        isoCurrencyCode: "USD",
+        hidden: false,
+        updatedAt: 1,
+      },
+      {
+        id: "acc_brok",
+        itemId: "i_fid",
+        institutionName: "Fidelity",
+        plaidAccountId: null,
+        name: "Individual",
+        officialName: null,
+        mask: "7944",
+        type: "investment",
+        subtype: "brokerage",
+        currentBalance: 12764.51,
+        availableBalance: null,
+        limitAmount: null,
+        isoCurrencyCode: "USD",
+        hidden: false,
+        updatedAt: 1,
+      },
+    ];
+
+    const txs: TransactionRecord[] = [
+      // Trailing 3 months Dining baseline: Aug $100, Sep $100, Oct $100 -> Nov $300 (+200% anomaly!)
+      makeTx({ id: "d_aug", date: "2026-08-05", amount: 100, category: "Dining" }),
+      makeTx({ id: "d_sep", date: "2026-09-05", amount: 100, category: "Dining" }),
+      makeTx({ id: "d_oct", date: "2026-10-05", amount: 100, category: "Dining" }),
+      makeTx({ id: "d_nov", date: "2026-11-10", amount: 300, category: "Dining" }),
+      // Tagged tax expenses
+      makeTx({
+        id: "tax_1",
+        date: "2026-10-15",
+        name: "Red Cross",
+        amount: 250,
+        category: "Personal",
+        tags: ["charity", "tax"],
+      }),
+      makeTx({
+        id: "tax_2",
+        date: "2026-11-01",
+        name: "Figma Pro",
+        amount: 144,
+        category: "Subscriptions",
+        tags: ["business"],
+      }),
+    ];
+
+    const invTxs: InvestmentTransactionRecord[] = [
+      {
+        id: "it_roth_div",
+        accountId: "acc_roth",
+        accountName: "ROTH IRA",
+        accountSubtype: "roth",
+        plaidInvestmentTransactionId: null,
+        securityId: null,
+        ticker: "FXAIX",
+        name: "FXAIX Dividend",
+        date: "2026-10-01",
+        type: "cash",
+        subtype: "dividend",
+        quantity: 0,
+        price: 0,
+        amount: -80,
+        fees: null,
+        isoCurrencyCode: "USD",
+        taxYear: null,
+        source: "plaid",
+      },
+      {
+        id: "it_brok_div",
+        accountId: "acc_brok",
+        accountName: "Individual",
+        accountSubtype: "brokerage",
+        plaidInvestmentTransactionId: null,
+        securityId: null,
+        ticker: "VTI",
+        name: "VTI Dividend",
+        date: "2026-09-25",
+        type: "cash",
+        subtype: "dividend",
+        quantity: 0,
+        price: 0,
+        amount: -120,
+        fees: null,
+        isoCurrencyCode: "USD",
+        taxYear: null,
+        source: "plaid",
+      },
+      {
+        id: "it_brok_sell",
+        accountId: "acc_brok",
+        accountName: "Individual",
+        accountSubtype: "brokerage",
+        plaidInvestmentTransactionId: null,
+        securityId: null,
+        ticker: "VTI",
+        name: "Sell VTI",
+        date: "2026-10-20",
+        type: "sell",
+        subtype: "sell",
+        quantity: -2,
+        price: 250,
+        amount: -500,
+        fees: 0,
+        isoCurrencyCode: "USD",
+        taxYear: null,
+        source: "plaid",
+      },
+    ];
+
+    const taxSummaries = computeTaxPrepSummaries({
+      accounts,
+      transactions: txs,
+      investmentTransactions: invTxs,
+      todayIso: "2026-11-20",
+    });
+    const ty2026 = taxSummaries.find((t) => t.taxYear === 2026)!;
+    expect(ty2026.taxableDividendsYtd).toBe(120);
+    expect(ty2026.taxFreeDividendsYtd).toBe(80);
+    expect(ty2026.taxableRealizedProceedsYtd).toBe(500);
+    expect(ty2026.totalTaggedDeductibles).toBe(394); // $250 (deduped across charity+tax) + $144
+    expect(ty2026.taxTags.some((t) => t.tag === "charity" && t.totalAmount === 250)).toBe(true);
+
+    const analytics = computeAnalytics({
+      transactions: txs,
+      accounts,
+      budgets: [],
+      requestedMonth: "2026-11",
+    });
+    const anomalies = computeSpendingAnomalies({
+      transactions: txs,
+      selectedMonth: "2026-11",
+      categoryBreakdown: analytics.categoryBreakdown,
+    });
+    expect(anomalies.length).toBe(1);
+    expect(anomalies[0].category).toBe("Dining");
+    expect(anomalies[0].pctAboveAvg).toBe(200);
+
+    const fire = computeFireProgress({
+      netWorth: {
+        liquidCash: 30000,
+        investments: 20000,
+        manualAssets: 0,
+        creditDebt: 0,
+        loans: 0,
+        manualLiabilities: 0,
+        totalAssets: 50000,
+        totalLiabilities: 0,
+        netWorth: 50000,
+      },
+      emergencyRunway: {
+        liquidCash: 30000,
+        avgMonthlySpend: 2000,
+        avgMonthlyNeeds: 1200,
+        monthsTotalRunway: 15,
+        monthsEssentialsRunway: 25,
+        targetMonths: 6,
+        targetAmount6Mo: 12000,
+        surplusOrGap6Mo: 18000,
+        monthsSampled: 3,
+        tier: "strong",
+      },
+      monthlyHistory: [
+        { month: "2026-09", label: "Sep", shortLabel: "Sep", income: 4500, spending: 2000, net: 2500, savingsRate: 55.6, transactionCount: 2 },
+        { month: "2026-10", label: "Oct", shortLabel: "Oct", income: 4500, spending: 2000, net: 2500, savingsRate: 55.6, transactionCount: 2 },
+      ],
+      todayYm: "2026-11",
+    })!;
+    expect(fire.leanFiTarget).toBe(1200 * 12 * 25);
+    expect(fire.fullFiTarget).toBe(2000 * 12 * 25);
+    expect(fire.estimatedYearsToFullFi).toBeGreaterThan(0);
+  });
+
+  it("nets Shared IOUs in analytics/budgets, matches Zelle paybacks, survives restore, and runs What-If simulator", async () => {
+    const dbClient = createClient({ url: ":memory:" });
+    resetDbForTests(dbClient);
+    const db = await getDb();
+    await seedDemoData();
+
+    const now = Date.now();
+    await db.execute({
+      sql: `
+        INSERT INTO transactions (
+          id, account_id, date, name, merchant_name, normalized_merchant, amount,
+          category, pending, is_transfer, is_excluded, source, created_at, updated_at
+        )
+        VALUES
+          ('tx_airbnb', 'acc_demo_checking', '2026-11-10', 'AIRBNB GROUP TRIP', 'Airbnb', 'airbnb', 400, 'Travel', 0, 0, 0, 'manual', ?, ?),
+          ('tx_zelle_bryan', 'acc_demo_checking', '2026-11-12', 'ZELLE FROM BRYAN', 'Zelle from Bryan', 'zelle from bryan', -200, 'Income', 0, 0, 0, 'manual', ?, ?)
+      `,
+      args: [now, now, now, now],
+    });
+    await db.execute({
+      sql: `
+        INSERT INTO shared_ious (
+          id, transaction_id, owed_amount, person_name, status, settled_tx_id, notes, created_at, updated_at
+        )
+        VALUES ('iou_1', 'tx_airbnb', 200, 'Bryan', 'open', NULL, 'Half of Airbnb', ?, ?)
+      `,
+      args: [now, now],
+    });
+
+    const payload = await loadDashboardPayload("2026-11");
+    const airbnbTx = payload.transactions.find((t) => t.id === "tx_airbnb")!;
+    expect(airbnbTx.iou?.owedAmount).toBe(200);
+    expect(getEffectiveExpenseAmount(airbnbTx)).toBe(200);
+
+    // Budget contributors reflect only user's $200 share
+    const travelContributors = getBudgetCategoryContributors(
+      payload.transactions,
+      "2026-11",
+      "Travel"
+    );
+    const airbnbItem = travelContributors.find((c) => c.transactionId === "tx_airbnb")!;
+    expect(airbnbItem.amount).toBe(200);
+
+    // Suggested Zelle payback match appears on Open IOU
+    const iouSummary = computeSharedIousSummary(payload.transactions, [
+      {
+        id: "iou_1",
+        transactionId: "tx_airbnb",
+        owedAmount: 200,
+        personName: "Bryan",
+        status: "open",
+        settledTxId: null,
+        notes: "Half of Airbnb",
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+    expect(iouSummary[0].suggestedMatches.some((m) => m.transactionId === "tx_zelle_bryan")).toBe(
+      true
+    );
+
+    // What-If Simulator accurately computes Before -> After delta
+    const sim = simulateWhatIfScenario({
+      oneTimeExpense: 1500,
+      monthlyIncomeDelta: 500,
+      monthlySpendDelta: 300,
+      monthlySpendBucket: "wants",
+      safeToSpend: payload.safeToSpend,
+      emergencyRunway: payload.emergencyRunway,
+      needsWantsSavings: payload.needsWantsSavings,
+      monthlyHistory: payload.monthlyHistory,
+      transactions: payload.transactions,
+      recurringExpenses: payload.recurringExpenses,
+      recurringIncome: payload.recurringIncome,
+      liabilities: payload.liabilities,
+      accounts: payload.accounts,
+      todayIso: "2026-11-15",
+    });
+    expect(sim.afterSafeToSpend).toBeCloseTo(sim.beforeSafeToSpend - 1500, 2);
+    expect(sim.monthlyCashFlowDelta).toBe(200);
+    expect(sim.afterEmergencyMonths).toBeLessThanOrEqual(sim.beforeEmergencyMonths);
+
+    // JSON Backup & Restore preserves shared_ious
+    const backup = await exportCentlyBackup(db);
+    expect(backup.sharedIous?.length).toBe(1);
+
+    const db2Client = createClient({ url: ":memory:" });
+    resetDbForTests(db2Client);
+    await getDb();
+    await seedDemoData();
+    await restoreCentlyBackup(await getDb(), backup);
+    const restoredPayload = await loadDashboardPayload("2026-11");
+    expect(restoredPayload.sharedIous?.length).toBe(1);
+    expect(restoredPayload.sharedIous?.[0].owedAmount).toBe(200);
   });
 });

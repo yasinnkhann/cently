@@ -8,15 +8,20 @@ import {
   computeAnalytics,
   computeAnnualReports,
   computeCashYieldSummary,
+  computeCreditHealth,
   computeEmergencyRunway,
+  computeFireProgress,
   computeGoalsProgress,
   computeInvestmentInsights,
   computeMerchantInsights,
   computeNeedsWantsSavings,
   computePeriodInvestmentFlows,
   computeSafeToSpend,
+  computeSharedIousSummary,
   computeSmartAlerts,
+  computeSpendingAnomalies,
   computeTagSummaries,
+  computeTaxPrepSummaries,
   normalizeTagsList,
   parseTagsJson,
 } from "@/lib/analyticsCore";
@@ -113,6 +118,7 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     schedRes,
     invTxRes,
     rothSettingsRes,
+    iousRes,
   ] = await Promise.all([
     db.execute(`
       SELECT id, item_id, institution_id, institution_name, status, error_message, is_demo, last_synced_at, created_at
@@ -201,6 +207,11 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
       SELECT is_catch_up_50, prior_contributions_basis, expected_return_pct, years_to_retirement, updated_at
       FROM roth_settings WHERE id = 'default'
     `),
+    db.execute(`
+      SELECT id, transaction_id, owed_amount, person_name, status, settled_tx_id, notes, created_at, updated_at
+      FROM shared_ious
+      ORDER BY created_at DESC
+    `),
   ]);
 
   const items: PlaidItemRecord[] = itemsRes.rows.map((r) => ({
@@ -254,9 +265,23 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     splitsByTx.set(txId, list);
   }
 
+  const iouRowsRaw = iousRes.rows.map((r) => ({
+    id: String(r.id),
+    transactionId: String(r.transaction_id),
+    owedAmount: Number(r.owed_amount),
+    personName: r.person_name ? String(r.person_name) : null,
+    status: (String(r.status) === "settled" ? "settled" : "open") as "open" | "settled",
+    settledTxId: r.settled_tx_id ? String(r.settled_tx_id) : null,
+    notes: r.notes ? String(r.notes) : null,
+    createdAt: Number(r.created_at),
+    updatedAt: Number(r.updated_at),
+  }));
+  const iouByTx = new Map(iouRowsRaw.map((i) => [i.transactionId, i]));
+
   const transactions: TransactionRecord[] = txRes.rows.map((r) => {
     const id = String(r.id);
     const splits = splitsByTx.get(id);
+    const iou = iouByTx.get(id);
     return {
       id,
       accountId: String(r.account_id),
@@ -283,6 +308,16 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
       notes: r.notes ? String(r.notes) : null,
       source: String(r.source) as TransactionRecord["source"],
       splits: splits && splits.length > 0 ? splits : undefined,
+      iou: iou
+        ? {
+            id: iou.id,
+            owedAmount: iou.owedAmount,
+            personName: iou.personName,
+            status: iou.status,
+            settledTxId: iou.settledTxId,
+            notes: iou.notes,
+          }
+        : null,
     };
   });
 
@@ -534,6 +569,30 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     rothSettings,
     todayIso,
   });
+  const creditHealth = computeCreditHealth({
+    accounts,
+    liabilities,
+    transactions,
+    todayIso,
+  });
+  const taxPrep = computeTaxPrepSummaries({
+    accounts,
+    transactions,
+    investmentTransactions,
+    todayIso,
+  });
+  const spendingAnomalies = computeSpendingAnomalies({
+    transactions,
+    selectedMonth: analytics.selectedMonth,
+    categoryBreakdown: analytics.categoryBreakdown,
+  });
+  const fireProgress = computeFireProgress({
+    netWorth: analytics.netWorth,
+    emergencyRunway,
+    monthlyHistory: analytics.monthlyHistory,
+    todayYm: todayIso.slice(0, 7),
+  });
+  const sharedIous = computeSharedIousSummary(transactions, iouRowsRaw);
 
   const alerts = computeSmartAlerts({
     transactions,
@@ -544,6 +603,8 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     safeToSpend,
     cashYield,
     investmentInsights,
+    creditHealth,
+    spendingAnomalies,
     hasAccounts: accounts.some((a) => !a.hidden),
     largeTxThreshold: notificationSettings.largeTxThreshold,
   });
@@ -602,6 +663,11 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     emergencyRunway,
     needsWantsSavings,
     investmentInsights,
+    creditHealth,
+    taxPrep,
+    spendingAnomalies,
+    fireProgress,
+    sharedIous,
     items,
     accounts,
     manualAssets,

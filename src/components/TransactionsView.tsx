@@ -23,6 +23,7 @@ import {
   Sparkles,
   Tag,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
 import {
@@ -32,12 +33,14 @@ import {
   type CategoryName,
   type CategoryRule,
   type CustomCategoryRecord,
+  type SharedIouRecord,
   type TagSummaryRecord,
   type TransactionRecord,
 } from "@/types/finance";
 import { formatShortDate, getLocalIsoDate } from "@/lib/format";
 import { filterTransactions, getDatePresetRange } from "@/lib/transactionFilters";
 import { useMoney } from "@/components/PrivacyProvider";
+import { getEffectiveExpenseAmount } from "@/lib/analyticsCore";
 import {
   findMatchingTransactionsForMerchantKey,
   findMatchingTransactionsForRule,
@@ -51,6 +54,7 @@ interface TransactionsViewProps {
   allCategories: CategoryName[];
   customCategories: CustomCategoryRecord[];
   tagSummaries: TagSummaryRecord[];
+  sharedIous?: SharedIouRecord[];
   selectedMonth: string;
   initialCategoryFilter?: CategoryName | "ALL";
   initialTagFilter?: string | "ALL";
@@ -90,6 +94,7 @@ export default function TransactionsView({
   allCategories,
   customCategories,
   tagSummaries,
+  sharedIous = [],
   selectedMonth,
   initialCategoryFilter = "ALL",
   initialTagFilter = "ALL",
@@ -140,9 +145,14 @@ export default function TransactionsView({
   const [savingEdit, setSavingEdit] = useState(false);
   const [markingRecurring, setMarkingRecurring] = useState(false);
 
-  // Split transaction editor inside Edit Modal
+  // Split transaction editor & Shared IOU ("Owed to Me") inside Edit Modal
   const [splitMode, setSplitMode] = useState(false);
   const [splitLines, setSplitLines] = useState<Array<{ category: CategoryName; amount: string; notes: string }>>([]);
+  const [editIouOwed, setEditIouOwed] = useState("");
+  const [editIouPerson, setEditIouPerson] = useState("");
+  const [iousExpanded, setIousExpanded] = useState(false);
+  const [iouShowSettled, setIouShowSettled] = useState(false);
+  const [settlingIouId, setSettlingIouId] = useState<string | null>(null);
 
   // Manual Transaction Modal
   const [addOpen, setAddOpen] = useState(false);
@@ -259,7 +269,7 @@ export default function TransactionsView({
         if (tx.offsetCategory) spending -= Math.abs(tx.amount);
         else income += Math.abs(tx.amount);
       } else {
-        spending += tx.amount;
+        spending += getEffectiveExpenseAmount(tx);
       }
     }
     spending = Math.max(0, spending);
@@ -326,6 +336,8 @@ export default function TransactionsView({
     setEditIsTransfer(tx.isTransfer);
     setEditIsExcluded(tx.isExcluded);
     setEditNotes(tx.notes ?? "");
+    setEditIouOwed(tx.iou && tx.iou.owedAmount > 0 ? String(tx.iou.owedAmount) : "");
+    setEditIouPerson(tx.iou?.personName ?? "");
     setApplyRule(true);
 
     if (tx.splits && tx.splits.length >= 2) {
@@ -476,6 +488,33 @@ export default function TransactionsView({
         if (!splitRes.ok) throw new Error(splitBody.error || "Failed to save splits");
       } else if (editingTx.splits && editingTx.splits.length > 0) {
         await fetch(`/api/transactions/${editingTx.id}/splits`, { method: "DELETE" });
+      }
+
+      // Persist or clear Shared IOU ("Owed Back")
+      const parsedOwed = Number(editIouOwed);
+      const allowIou =
+        editingTx.amount > 0 && !(editIsTransfer || editCategory === "Transfer") && !editIsExcluded;
+      if (allowIou && Number.isFinite(parsedOwed) && parsedOwed > 0) {
+        if (parsedOwed > editingTx.amount + 0.01) {
+          throw new Error(
+            `Owed back amount cannot exceed transaction total (${formatCurrency(editingTx.amount)})`
+          );
+        }
+        const iouRes = await fetch("/api/ious", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            transactionId: editingTx.id,
+            owedAmount: Number(parsedOwed.toFixed(2)),
+            personName: editIouPerson.trim() || null,
+          }),
+        });
+        const iouBody = await iouRes.json();
+        if (!iouRes.ok) throw new Error(iouBody.error || "Failed to save Shared IOU");
+      } else if (editingTx.iou) {
+        await fetch(`/api/ious?transactionId=${encodeURIComponent(editingTx.id)}`, {
+          method: "DELETE",
+        });
       }
 
       setEditingTx(null);
@@ -1320,6 +1359,194 @@ export default function TransactionsView({
         </div>
       ) : null}
 
+      {/* Shared Expenses / "Owed to Me" IOUs Card */}
+      {sharedIous.length > 0
+        ? (() => {
+            const openIous = sharedIous.filter((i) => i.status === "open");
+            const settledIous = sharedIous.filter((i) => i.status === "settled");
+            const totalOwedOpen = openIous.reduce((s, i) => s + i.owedAmount, 0);
+            const displayedIous = iouShowSettled ? sharedIous : openIous;
+
+            const handleSettleIou = async (iouId: string, settledTxId?: string) => {
+              setSettlingIouId(iouId);
+              try {
+                const res = await fetch("/api/ious", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    id: iouId,
+                    action: "settle",
+                    settledTxId: settledTxId ?? null,
+                  }),
+                });
+                const body = await res.json();
+                if (!res.ok) throw new Error(body.error || "Failed to settle IOU");
+                await onRefresh();
+                onNotify(
+                  settledTxId
+                    ? "Settled IOU and marked incoming payment as Transfer"
+                    : "Marked IOU as settled",
+                  "success"
+                );
+              } catch (err) {
+                onNotify(err instanceof Error ? err.message : "Failed to settle IOU", "error");
+              } finally {
+                setSettlingIouId(null);
+              }
+            };
+
+            const handleReopenIou = async (iouId: string) => {
+              setSettlingIouId(iouId);
+              try {
+                const res = await fetch("/api/ious", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ id: iouId, action: "reopen" }),
+                });
+                if (!res.ok) throw new Error("Failed to reopen IOU");
+                await onRefresh();
+                onNotify("Reopened IOU", "info");
+              } catch (err) {
+                onNotify(err instanceof Error ? err.message : "Failed to reopen IOU", "error");
+              } finally {
+                setSettlingIouId(null);
+              }
+            };
+
+            return (
+              <div className="p-4 rounded-2xl bg-white border border-teal-200 shadow-xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIousExpanded((v) => !v)}
+                    className="flex items-center gap-2.5 text-left cursor-pointer"
+                  >
+                    <div className="w-8 h-8 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center shrink-0">
+                      <Users className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-xs font-bold text-slate-900">
+                          Owed to Me (Shared Expenses)
+                        </h3>
+                        <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 font-mono text-[11px] font-semibold">
+                          {formatCurrency(totalOwedOpen)} open ({openIous.length})
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Excluded from your net category spend until paid back via Zelle, Venmo, or Cash
+                      </p>
+                    </div>
+                  </button>
+
+                  <div className="flex items-center gap-2 text-xs">
+                    {settledIous.length > 0 && iousExpanded ? (
+                      <button
+                        type="button"
+                        onClick={() => setIouShowSettled((v) => !v)}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] text-slate-600 hover:bg-slate-50 cursor-pointer"
+                      >
+                        {iouShowSettled ? "Open Only" : `Show Settled (${settledIous.length})`}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => setIousExpanded((v) => !v)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200/70 text-[11px] font-medium text-slate-700 cursor-pointer"
+                    >
+                      {iousExpanded ? "Hide" : `Manage (${displayedIous.length})`}
+                    </button>
+                  </div>
+                </div>
+
+                {iousExpanded ? (
+                  <div className="space-y-2 pt-2 border-t border-slate-100 max-h-72 overflow-y-auto">
+                    {displayedIous.length === 0 ? (
+                      <p className="text-xs text-slate-500 py-2">
+                        All shared IOUs are settled!
+                      </p>
+                    ) : (
+                      displayedIous.map((iou) => {
+                        const isBusy = settlingIouId === iou.id;
+                        return (
+                          <div
+                            key={iou.id}
+                            className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 flex flex-wrap items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-semibold text-slate-900">
+                                  {iou.merchant}
+                                </span>
+                                {iou.personName ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-medium">
+                                    {iou.personName}
+                                  </span>
+                                ) : null}
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                    iou.status === "open"
+                                      ? "bg-amber-50 text-amber-800 border border-amber-200"
+                                      : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                  }`}
+                                >
+                                  {iou.status === "open" ? "Open IOU" : "Settled"}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-500 font-mono">
+                                {formatShortDate(iou.date)} • Charged {formatCurrency(iou.originalAmount)} • Your share{" "}
+                                {formatCurrency(iou.netUserCost)} • Owed{" "}
+                                <strong className="text-teal-700">
+                                  {formatCurrency(iou.owedAmount)}
+                                </strong>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {iou.status === "open" ? (
+                                <>
+                                  {iou.suggestedMatches.slice(0, 1).map((m) => (
+                                    <button
+                                      key={m.transactionId}
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => void handleSettleIou(iou.id, m.transactionId)}
+                                      className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                                    >
+                                      Settle w/ {m.merchant} ({formatCurrency(m.amount)})
+                                    </button>
+                                  ))}
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void handleSettleIou(iou.id)}
+                                    className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                                  >
+                                    Mark Paid
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleReopenIou(iou.id)}
+                                  className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-[11px] cursor-pointer disabled:opacity-50"
+                                >
+                                  Reopen
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })()
+        : null}
+
       {/* Transaction Table */}
       <div className="rounded-2xl bg-white shadow-xs border border-slate-200/90 overflow-hidden">
         {filtered.length === 0 ? (
@@ -1507,6 +1734,19 @@ export default function TransactionsView({
                               {tx.notes ? (
                                 <span className="text-[10px] text-sky-600 truncate">Note: {tx.notes}</span>
                               ) : null}
+                              {tx.iou ? (
+                                <span
+                                  className={`px-1.5 py-0.2 rounded font-mono text-[9px] border ${
+                                    tx.iou.status === "open"
+                                      ? "bg-teal-50 border-teal-200 text-teal-700"
+                                      : "bg-slate-100 border-slate-200 text-slate-600"
+                                  }`}
+                                >
+                                  {tx.iou.status === "open" ? "Owed" : "Settled"}{" "}
+                                  {formatCurrency(tx.iou.owedAmount, { decimals: 0 })}
+                                  {tx.iou.personName ? ` (${tx.iou.personName})` : ""}
+                                </span>
+                              ) : null}
                               {(tx.tags ?? []).map((t) => (
                                 <span
                                   key={t}
@@ -1572,6 +1812,11 @@ export default function TransactionsView({
                         {isIncome
                           ? `+${formatCurrency(Math.abs(tx.amount))}`
                           : `-${formatCurrency(tx.amount)}`}
+                        {tx.iou && tx.amount > 0 ? (
+                          <div className="text-[10px] font-normal text-teal-700">
+                            Net {formatCurrency(getEffectiveExpenseAmount(tx))}
+                          </div>
+                        ) : null}
                       </td>
                     </tr>
                   );
@@ -1918,6 +2163,79 @@ export default function TransactionsView({
                   className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 placeholder-slate-400 outline-none"
                 />
               </div>
+
+              {/* Shared Expense / "Owed Back" IOU editor for positive active charges */}
+              {editingTx.amount > 0 && !editIsTransfer && !editIsExcluded ? (
+                <div className="p-3 rounded-xl bg-teal-50/70 border border-teal-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-1.5 text-[11px] font-semibold text-teal-800">
+                      <Users className="w-3.5 h-3.5" />
+                      Split / Owed Back (IOU)
+                    </label>
+                    <div className="flex items-center gap-1">
+                      {[
+                        ["50%", 0.5],
+                        ["1/3", 1 / 3],
+                        ["1/4", 0.25],
+                        ["100%", 1],
+                      ].map(([label, mult]) => (
+                        <button
+                          key={String(label)}
+                          type="button"
+                          onClick={() =>
+                            setEditIouOwed(
+                              (editingTx.amount * Number(mult)).toFixed(2)
+                            )
+                          }
+                          className="px-1.5 py-0.5 rounded bg-white border border-teal-200 hover:bg-teal-100 text-[10px] font-mono text-teal-800 cursor-pointer"
+                        >
+                          {label}
+                        </button>
+                      ))}
+                      {editIouOwed ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditIouOwed("");
+                            setEditIouPerson("");
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] text-slate-500 hover:text-rose-600 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min="0"
+                      max={editingTx.amount}
+                      step="0.01"
+                      value={editIouOwed}
+                      onChange={(e) => setEditIouOwed(e.target.value)}
+                      placeholder="Amount owed ($)"
+                      className="px-2.5 py-1.5 rounded-lg bg-white border border-teal-200 font-mono text-slate-900 placeholder-slate-400 outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={editIouPerson}
+                      onChange={(e) => setEditIouPerson(e.target.value)}
+                      placeholder="From whom (e.g. Bryan)"
+                      className="px-2.5 py-1.5 rounded-lg bg-white border border-teal-200 text-slate-900 placeholder-slate-400 outline-none"
+                    />
+                  </div>
+                  <p className="text-[10px] text-teal-800/80">
+                    Nets your category &amp; monthly spend to{" "}
+                    <strong className="font-mono">
+                      {formatCurrency(
+                        Math.max(0, editingTx.amount - (Number(editIouOwed) || 0))
+                      )}
+                    </strong>{" "}
+                    while tracking what you&apos;re owed until Zelle/Venmo settles.
+                  </p>
+                </div>
+              ) : null}
 
               {/* One-click Track as Recurring */}
               {!editIsTransfer && !editIsExcluded ? (
