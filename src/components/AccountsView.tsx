@@ -7,6 +7,7 @@ import {
   Briefcase,
   Building2,
   Car,
+  Check,
   CheckCircle2,
   Coins,
   CreditCard,
@@ -20,6 +21,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Send,
   ShieldCheck,
   Trash2,
@@ -106,6 +108,9 @@ export default function AccountsView({
   const [syncingItemId, setSyncingItemId] = useState<string | null>(null);
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
   const [togglingAccId, setTogglingAccId] = useState<string | null>(null);
+  const [editingAccId, setEditingAccId] = useState<string | null>(null);
+  const [accNicknameInput, setAccNicknameInput] = useState("");
+  const [savingAccName, setSavingAccName] = useState(false);
 
   // Notification settings form state
   const [webhookInput, setWebhookInput] = useState(notificationSettings.webhookUrl ?? "");
@@ -275,6 +280,38 @@ export default function AccountsView({
       onNotify(err instanceof Error ? err.message : "Update failed", "error");
     } finally {
       setTogglingAccId(null);
+    }
+  };
+
+  const openRenameAccount = (acc: AccountRecord) => {
+    setEditingAccId(acc.id);
+    setAccNicknameInput(acc.customName ?? acc.name);
+  };
+
+  const handleSaveAccountNickname = async (acc: AccountRecord, nextNameOverride?: string | null) => {
+    const raw = nextNameOverride !== undefined ? nextNameOverride : accNicknameInput;
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    setSavingAccName(true);
+    try {
+      const res = await fetch(`/api/accounts/${acc.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customName: trimmed || null }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || "Failed to rename account");
+      setEditingAccId(null);
+      await onRefresh();
+      onNotify(
+        trimmed
+          ? `Renamed account to "${trimmed}"`
+          : `Restored default bank name "${acc.originalName || acc.name}"`,
+        "success"
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Rename failed", "error");
+    } finally {
+      setSavingAccName(false);
     }
   };
 
@@ -633,19 +670,77 @@ export default function AccountsView({
                                 <Wallet className="w-4 h-4" />
                               )}
                             </div>
-                            <div>
-                              <div className="font-medium text-slate-900 flex items-center gap-1.5">
-                                <span>{acc.name}</span>
-                                {acc.mask ? (
-                                  <span className="text-slate-500 font-mono">••{acc.mask}</span>
-                                ) : null}
-                                {acc.hidden ? (
-                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">
-                                    Hidden from Net Worth
-                                  </span>
-                                ) : null}
-                              </div>
-                              <div className="text-[11px] text-slate-500 capitalize">
+                            <div className="min-w-0">
+                              {editingAccId === acc.id ? (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    autoFocus
+                                    maxLength={80}
+                                    value={accNicknameInput}
+                                    onChange={(e) => setAccNicknameInput(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        void handleSaveAccountNickname(acc);
+                                      } else if (e.key === "Escape") {
+                                        setEditingAccId(null);
+                                      }
+                                    }}
+                                    placeholder={acc.originalName || acc.name}
+                                    className="px-2 py-1 rounded-lg bg-white border border-emerald-400 text-xs text-slate-900 outline-none w-48"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={savingAccName}
+                                    onClick={() => void handleSaveAccountNickname(acc)}
+                                    title="Save nickname"
+                                    className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                  </button>
+                                  {acc.customName ? (
+                                    <button
+                                      type="button"
+                                      disabled={savingAccName}
+                                      onClick={() => void handleSaveAccountNickname(acc, null)}
+                                      title="Reset to bank's original name"
+                                      className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer disabled:opacity-50"
+                                    >
+                                      <RotateCcw className="w-3.5 h-3.5" />
+                                    </button>
+                                  ) : null}
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingAccId(null)}
+                                    title="Cancel"
+                                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="font-medium text-slate-900 flex flex-wrap items-center gap-1.5">
+                                  <span>{acc.name}</span>
+                                  {acc.mask ? (
+                                    <span className="text-slate-500 font-mono">••{acc.mask}</span>
+                                  ) : null}
+                                  {acc.customName && acc.originalName && acc.customName !== acc.originalName ? (
+                                    <span
+                                      className="text-[10px] px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200/80"
+                                      title={`Bank name: ${acc.originalName}`}
+                                    >
+                                      {acc.originalName}
+                                    </span>
+                                  ) : null}
+                                  {acc.hidden ? (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">
+                                      Hidden from Net Worth
+                                    </span>
+                                  ) : null}
+                                </div>
+                              )}
+                              <div className="text-[11px] text-slate-500 capitalize mt-0.5">
                                 {acc.subtype || acc.type}
                                 {utilPct !== null ? (
                                   <span className="ml-2 font-mono text-slate-500">
@@ -669,8 +764,8 @@ export default function AccountsView({
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-3">
-                            <div className="text-right font-mono">
+                          <div className="flex items-center gap-2">
+                            <div className="text-right font-mono mr-1">
                               <div
                                 className={`text-sm font-bold ${
                                   isCredit ? "text-rose-700" : "text-slate-900"
@@ -684,6 +779,14 @@ export default function AccountsView({
                                 </div>
                               ) : null}
                             </div>
+                            <button
+                              type="button"
+                              onClick={() => openRenameAccount(acc)}
+                              title="Set custom nickname"
+                              className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
                             <button
                               type="button"
                               disabled={togglingAccId === acc.id}

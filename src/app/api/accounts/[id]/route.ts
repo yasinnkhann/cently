@@ -9,23 +9,58 @@ export async function PATCH(
 ) {
   try {
     const { id } = await context.params;
-    const body = (await request.json()) as { hidden?: boolean };
+    const body = (await request.json()) as {
+      hidden?: boolean;
+      customName?: string | null;
+    };
 
-    if (typeof body.hidden !== "boolean") {
-      return NextResponse.json({ error: "Provide boolean hidden flag" }, { status: 400 });
+    const hasHidden = typeof body.hidden === "boolean";
+    const hasCustomName = body.customName !== undefined;
+
+    if (!hasHidden && !hasCustomName) {
+      return NextResponse.json(
+        { error: "Provide hidden flag or customName" },
+        { status: 400 }
+      );
     }
 
     const db = await getDb();
+    const sets: string[] = [];
+    const args: Array<string | number | null> = [];
+
+    if (hasHidden) {
+      sets.push("hidden = ?");
+      args.push(body.hidden ? 1 : 0);
+    }
+
+    let normalizedCustomName: string | null | undefined;
+    if (hasCustomName) {
+      if (body.customName !== null && typeof body.customName !== "string") {
+        return NextResponse.json({ error: "Invalid customName" }, { status: 400 });
+      }
+      const trimmed = typeof body.customName === "string" ? body.customName.trim().slice(0, 80) : "";
+      normalizedCustomName = trimmed.length > 0 ? trimmed : null;
+      sets.push("custom_name = ?");
+      args.push(normalizedCustomName);
+    }
+
+    sets.push("updated_at = ?");
+    args.push(Date.now(), id);
+
     const res = await db.execute({
-      sql: "UPDATE accounts SET hidden = ?, updated_at = ? WHERE id = ?",
-      args: [body.hidden ? 1 : 0, Date.now(), id],
+      sql: `UPDATE accounts SET ${sets.join(", ")} WHERE id = ?`,
+      args,
     });
 
     if (res.rowsAffected === 0) {
       return NextResponse.json({ error: "Account not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ ok: true, hidden: body.hidden });
+    return NextResponse.json({
+      ok: true,
+      ...(hasHidden ? { hidden: body.hidden } : {}),
+      ...(hasCustomName ? { customName: normalizedCustomName ?? null } : {}),
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to update account" },

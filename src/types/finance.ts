@@ -84,6 +84,8 @@ export interface AccountRecord {
   institutionName: string;
   plaidAccountId: string | null;
   name: string;
+  originalName?: string;
+  customName?: string | null;
   officialName: string | null;
   mask: string | null;
   type: "depository" | "credit" | "loan" | "investment" | "other";
@@ -171,6 +173,16 @@ export interface ManualRecurringRecord {
   updatedAt: number;
 }
 
+export interface RecurringOverride {
+  merchantKey: string;
+  status: "active" | "canceled" | "dismissed";
+  customName: string | null;
+  customAmount?: number | null;
+  customCadence?: RecurringCadence | null;
+  customNextDueDate?: string | null;
+  customCategory?: CategoryName | null;
+}
+
 export interface RecurringStream {
   merchantKey: string;
   merchantName: string;
@@ -192,6 +204,12 @@ export interface RecurringStream {
   accountName: string;
   isManual?: boolean;
   manualId?: string;
+  isCustomized?: boolean;
+  detectedName?: string;
+  detectedAmount?: number;
+  detectedCadence?: RecurringCadence;
+  detectedNextExpectedDate?: string;
+  detectedCategory?: CategoryName;
   cancelUrl?: string | null;
   cancelUrlIsDirect?: boolean;
 }

@@ -10,6 +10,7 @@ import {
   ChevronRight,
   ExternalLink,
   ListFilter,
+  Pencil,
   Plus,
   Repeat,
   RotateCcw,
@@ -100,6 +101,16 @@ export default function RecurringView({
   const [addCancelUrl, setAddCancelUrl] = useState("");
   const [savingAdd, setSavingAdd] = useState(false);
 
+  // Unified Edit Recurring (auto-detected override OR manual stream) state
+  const [editingStream, setEditingStream] = useState<RecurringStream | null>(null);
+  const [editRecName, setEditRecName] = useState("");
+  const [editRecAmount, setEditRecAmount] = useState("");
+  const [editRecCadence, setEditRecCadence] = useState<RecurringCadence>("monthly");
+  const [editRecNextDue, setEditRecNextDue] = useState("");
+  const [editRecCategory, setEditRecCategory] = useState<CategoryName>("Subscriptions");
+  const [editRecCancelUrl, setEditRecCancelUrl] = useState("");
+  const [savingEditRec, setSavingEditRec] = useState(false);
+
   const activeExpenses = expenses.filter((e) => e.status === "active");
   const inactiveExpenses = expenses.filter((e) => e.status !== "active");
 
@@ -155,7 +166,7 @@ export default function RecurringView({
       monthBillsTotal,
       monthIncomeTotal,
     };
-  }, [calMonth, expenses, income]);
+  }, [calMonth, expenses, income, liabilityDueStreams]);
 
   const updateStatus = async (item: RecurringStream, status: "active" | "canceled" | "dismissed") => {
     setUpdatingKey(item.merchantKey);
@@ -229,6 +240,98 @@ export default function RecurringView({
       onNotify(err instanceof Error ? err.message : "Failed to add recurring item", "error");
     } finally {
       setSavingAdd(false);
+    }
+  };
+
+  const openEditRecurring = (item: RecurringStream) => {
+    setEditingStream(item);
+    setEditRecName(item.merchantName);
+    setEditRecAmount(String(item.lastAmount));
+    setEditRecCadence(item.cadence);
+    setEditRecNextDue(item.nextExpectedDate);
+    setEditRecCategory(item.category);
+    setEditRecCancelUrl(item.cancelUrlIsDirect && item.cancelUrl ? item.cancelUrl : "");
+  };
+
+  const handleSaveEditRecurring = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStream) return;
+
+    const amt = Number(editRecAmount);
+    if (!editRecName.trim() || !Number.isFinite(amt) || amt <= 0) {
+      onNotify("Enter a valid name and positive amount.", "error");
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(editRecNextDue)) {
+      onNotify("Provide a valid next due date.", "error");
+      return;
+    }
+
+    setSavingEditRec(true);
+    try {
+      const res =
+        editingStream.isManual && editingStream.manualId
+          ? await fetch(`/api/recurring/manual/${editingStream.manualId}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                name: editRecName.trim(),
+                amount: amt,
+                cadence: editRecCadence,
+                nextDueDate: editRecNextDue,
+                category: editingStream.direction === "income" ? "Income" : editRecCategory,
+                cancelUrl: editRecCancelUrl.trim() || null,
+              }),
+            })
+          : await fetch("/api/recurring", {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                merchantKey: editingStream.merchantKey,
+                status: editingStream.status,
+                customName: editRecName.trim(),
+                customAmount: amt,
+                customCadence: editRecCadence,
+                customNextDueDate: editRecNextDue,
+                customCategory: editingStream.direction === "income" ? "Income" : editRecCategory,
+              }),
+            });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || "Failed to update recurring stream");
+      const savedName = editRecName.trim();
+      setEditingStream(null);
+      await onRefresh();
+      onNotify(`Updated recurring schedule for "${savedName}"`, "success");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to update recurring stream", "error");
+    } finally {
+      setSavingEditRec(false);
+    }
+  };
+
+  const handleResetRecurringOverrides = async () => {
+    if (!editingStream || editingStream.isManual) return;
+    setSavingEditRec(true);
+    try {
+      const res = await fetch("/api/recurring", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          merchantKey: editingStream.merchantKey,
+          status: editingStream.status,
+          resetOverrides: true,
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || "Reset failed");
+      const resetName = editingStream.detectedName || editingStream.merchantName;
+      setEditingStream(null);
+      await onRefresh();
+      onNotify(`Restored auto-detected settings for "${resetName}"`, "info");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Reset failed", "error");
+    } finally {
+      setSavingEditRec(false);
     }
   };
 
@@ -676,6 +779,10 @@ export default function RecurringView({
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-50 text-sky-700">
                             Manual
                           </span>
+                        ) : item.isCustomized ? (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                            Customized
+                          </span>
                         ) : null}
                         {item.priceChangeAmount > 0 ? (
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 font-mono">
@@ -704,6 +811,16 @@ export default function RecurringView({
                     </div>
 
                     <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditRecurring(item)}
+                        title={`Edit ${item.merchantName} amount, cadence, or next due date`}
+                        className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-600 hover:text-slate-900 text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>Edit</span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={() => onInspectMerchant(item.merchantName)}
@@ -810,7 +927,12 @@ export default function RecurringView({
                 <div>
                   <div className="font-semibold text-slate-900 inline-flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                    {inc.merchantName}
+                    <span>{inc.merchantName}</span>
+                    {inc.isCustomized ? (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-normal">
+                        Customized
+                      </span>
+                    ) : null}
                   </div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
                     {inc.cadence} • Next expected {formatShortDate(inc.nextExpectedDate)} • {inc.accountName}
@@ -823,6 +945,14 @@ export default function RecurringView({
                       ~{formatCurrency(inc.monthlyEquivalent, { decimals: 0 })}/mo
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => openEditRecurring(inc)}
+                    className="p-1.5 rounded-lg text-slate-500 hover:bg-white hover:text-slate-900 cursor-pointer"
+                    title="Edit paycheck schedule or amount"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
                   {inc.isManual ? (
                     <button
                       type="button"
@@ -998,6 +1128,175 @@ export default function RecurringView({
                 className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 font-semibold cursor-pointer disabled:opacity-50"
               >
                 {savingAdd ? "Saving..." : "Add Recurring"}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+
+      {/* Edit Recurring Stream Modal (Auto-detected overrides OR Manual edit) */}
+      {editingStream ? (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setEditingStream(null)}
+        >
+          <form
+            onSubmit={handleSaveEditRecurring}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-white border border-slate-300 shadow-2xl p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Edit Recurring {editingStream.direction === "income" ? "Income" : "Bill"}
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {editingStream.isManual
+                    ? "Manual recurring schedule"
+                    : "Customize expected amount, cadence, or due date for forecasts & Bill Calendar"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingStream(null)}
+                className="p-1 rounded text-slate-500 hover:text-slate-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!editingStream.isManual && editingStream.detectedAmount !== undefined ? (
+              <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 flex items-center justify-between gap-2">
+                <span>
+                  Auto-detected:{" "}
+                  <strong className="text-slate-800">{editingStream.detectedName}</strong> •{" "}
+                  <span className="font-mono">{formatCurrency(editingStream.detectedAmount)}</span>{" "}
+                  / {editingStream.detectedCadence}
+                </span>
+                {editingStream.isCustomized ? (
+                  <button
+                    type="button"
+                    disabled={savingEditRec}
+                    onClick={() => void handleResetRecurringOverrides()}
+                    className="px-2 py-0.5 rounded bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reset
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div>
+              <label className="block text-[11px] text-slate-500 mb-1">Display Name</label>
+              <input
+                type="text"
+                required
+                maxLength={80}
+                value={editRecName}
+                onChange={(e) => setEditRecName(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">Expected Amount ($)</label>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  required
+                  value={editRecAmount}
+                  onChange={(e) => setEditRecAmount(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 font-mono outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">Cadence</label>
+                <select
+                  value={editRecCadence}
+                  onChange={(e) => setEditRecCadence(e.target.value as RecurringCadence)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none focus:border-emerald-500"
+                >
+                  <option value="weekly">Weekly</option>
+                  <option value="biweekly">Biweekly</option>
+                  <option value="monthly">Monthly</option>
+                  <option value="quarterly">Quarterly</option>
+                  <option value="annual">Annual</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">Next Due Date</label>
+                <input
+                  type="date"
+                  required
+                  value={editRecNextDue}
+                  onChange={(e) => setEditRecNextDue(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none focus:border-emerald-500"
+                />
+              </div>
+              {editingStream.direction === "expense" ? (
+                <div>
+                  <label className="block text-[11px] text-slate-500 mb-1">Category</label>
+                  <select
+                    value={editRecCategory}
+                    onChange={(e) => setEditRecCategory(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none focus:border-emerald-500"
+                  >
+                    {allCategories
+                      .filter((c) => c !== "Income" && c !== "Transfer")
+                      .map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[11px] text-slate-500 mb-1">Category</label>
+                  <input
+                    disabled
+                    value="Income"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-100 border border-slate-200 text-emerald-600"
+                  />
+                </div>
+              )}
+            </div>
+
+            {editingStream.isManual && editingStream.direction === "expense" ? (
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">
+                  Cancel / Billing URL (optional)
+                </label>
+                <input
+                  type="url"
+                  value={editRecCancelUrl}
+                  onChange={(e) => setEditRecCancelUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none focus:border-emerald-500"
+                />
+              </div>
+            ) : null}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setEditingStream(null)}
+                className="px-3 py-2 rounded-lg bg-slate-100 text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingEditRec}
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {savingEditRec ? "Saving..." : "Save Changes"}
               </button>
             </div>
           </form>

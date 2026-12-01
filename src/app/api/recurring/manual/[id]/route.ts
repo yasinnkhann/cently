@@ -1,7 +1,16 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import type { RecurringCadence } from "@/types/finance";
 
 export const dynamic = "force-dynamic";
+
+const VALID_CADENCES = new Set<RecurringCadence>([
+  "weekly",
+  "biweekly",
+  "monthly",
+  "quarterly",
+  "annual",
+]);
 
 export async function PATCH(
   request: Request,
@@ -10,6 +19,9 @@ export async function PATCH(
   try {
     const { id } = await context.params;
     const body = (await request.json()) as {
+      name?: string;
+      category?: string;
+      cadence?: RecurringCadence;
       status?: "active" | "canceled" | "dismissed";
       amount?: number;
       nextDueDate?: string;
@@ -18,7 +30,7 @@ export async function PATCH(
 
     const db = await getDb();
     const existing = await db.execute({
-      sql: "SELECT id, status, amount, next_due_date, cancel_url FROM manual_recurring WHERE id = ?",
+      sql: "SELECT id, name, category, cadence, status, amount, next_due_date, cancel_url FROM manual_recurring WHERE id = ?",
       args: [id],
     });
     if (existing.rows.length === 0) {
@@ -26,6 +38,18 @@ export async function PATCH(
     }
 
     const row = existing.rows[0];
+    const nextName =
+      body.name !== undefined && body.name.trim().length >= 2
+        ? body.name.trim().slice(0, 80)
+        : String(row.name);
+    const nextCategory =
+      body.category !== undefined && body.category.trim().length > 0
+        ? body.category.trim()
+        : String(row.category);
+    const nextCadence: RecurringCadence =
+      body.cadence && VALID_CADENCES.has(body.cadence)
+        ? body.cadence
+        : (String(row.cadence) as RecurringCadence);
     const nextStatus =
       body.status && ["active", "canceled", "dismissed"].includes(body.status)
         ? body.status
@@ -48,10 +72,10 @@ export async function PATCH(
     await db.execute({
       sql: `
         UPDATE manual_recurring
-        SET status = ?, amount = ?, next_due_date = ?, cancel_url = ?, updated_at = ?
+        SET name = ?, category = ?, cadence = ?, status = ?, amount = ?, next_due_date = ?, cancel_url = ?, updated_at = ?
         WHERE id = ?
       `,
-      args: [nextStatus, nextAmount, nextDue, nextUrl, Date.now(), id],
+      args: [nextName, nextCategory, nextCadence, nextStatus, nextAmount, nextDue, nextUrl, Date.now(), id],
     });
 
     return NextResponse.json({ ok: true });

@@ -23,14 +23,36 @@ export async function GET(request: Request) {
     const accountFilter = searchParams.get("accountId") || "ALL";
     const tagFilter = searchParams.get("tag")?.replace(/^#/, "").trim().toLowerCase() || "ALL";
     const search = searchParams.get("search")?.trim().toLowerCase() || "";
+    const dateFrom = searchParams.get("dateFrom")?.trim() || "";
+    const dateTo = searchParams.get("dateTo")?.trim() || "";
+    const minAmountRaw = searchParams.get("minAmount")?.trim() || "";
+    const maxAmountRaw = searchParams.get("maxAmount")?.trim() || "";
+    const minAmount = minAmountRaw !== "" && Number.isFinite(Number(minAmountRaw)) ? Number(minAmountRaw) : null;
+    const maxAmount = maxAmountRaw !== "" && Number.isFinite(Number(maxAmountRaw)) ? Number(maxAmountRaw) : null;
 
     const db = await getDb();
     const where: string[] = [];
     const args: Array<string | number> = [];
 
-    if (scope === "month" && /^\d{4}-\d{2}$/.test(month)) {
+    if (dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) {
+      where.push("t.date >= ?");
+      args.push(dateFrom);
+    }
+    if (dateTo && /^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+      where.push("t.date <= ?");
+      args.push(dateTo);
+    }
+    if (!dateFrom && !dateTo && scope === "month" && /^\d{4}-\d{2}$/.test(month)) {
       where.push("t.date LIKE ?");
       args.push(`${month}-%`);
+    }
+    if (minAmount !== null && minAmount >= 0) {
+      where.push("ABS(t.amount) >= ?");
+      args.push(minAmount);
+    }
+    if (maxAmount !== null && maxAmount >= 0) {
+      where.push("ABS(t.amount) <= ?");
+      args.push(maxAmount);
     }
     if (accountFilter !== "ALL") {
       where.push("t.account_id = ?");
@@ -79,7 +101,7 @@ export async function GET(request: Request) {
       }),
       db.execute({
         sql: `
-          SELECT t.id, t.account_id, a.name AS account_name, a.mask AS account_mask,
+          SELECT t.id, t.account_id, COALESCE(NULLIF(TRIM(a.custom_name), ''), a.name) AS account_name, a.mask AS account_mask,
                  p.institution_name, t.plaid_transaction_id, t.date, t.authorized_date,
                  t.name, t.merchant_name, t.normalized_merchant, t.amount, t.iso_currency_code,
                  t.category, t.plaid_primary_category, t.plaid_detailed_category,

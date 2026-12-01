@@ -78,6 +78,7 @@ async function initSchema(db: Client): Promise<void> {
       item_id TEXT NOT NULL REFERENCES plaid_items(id) ON DELETE CASCADE,
       plaid_account_id TEXT UNIQUE,
       name TEXT NOT NULL,
+      custom_name TEXT,
       official_name TEXT,
       mask TEXT,
       type TEXT NOT NULL DEFAULT 'depository',
@@ -137,6 +138,10 @@ async function initSchema(db: Client): Promise<void> {
       merchant_key TEXT PRIMARY KEY,
       status TEXT NOT NULL DEFAULT 'active',
       custom_name TEXT,
+      custom_amount REAL,
+      custom_cadence TEXT,
+      custom_next_due_date TEXT,
+      custom_category TEXT,
       updated_at INTEGER NOT NULL
     );
 
@@ -273,5 +278,24 @@ async function initSchema(db: Client): Promise<void> {
   }
   if (!txCols.rows.some((r) => String(r.name) === "tags")) {
     await db.execute("ALTER TABLE transactions ADD COLUMN tags TEXT");
+  }
+
+  const accCols = await db.execute("PRAGMA table_info(accounts)");
+  if (!accCols.rows.some((r) => String(r.name) === "custom_name")) {
+    await db.execute("ALTER TABLE accounts ADD COLUMN custom_name TEXT");
+  }
+
+  const recOverrideCols = await db.execute("PRAGMA table_info(recurring_overrides)");
+  if (!recOverrideCols.rows.some((r) => String(r.name) === "custom_amount")) {
+    await db.execute("ALTER TABLE recurring_overrides ADD COLUMN custom_amount REAL");
+  }
+  if (!recOverrideCols.rows.some((r) => String(r.name) === "custom_cadence")) {
+    await db.execute("ALTER TABLE recurring_overrides ADD COLUMN custom_cadence TEXT");
+  }
+  if (!recOverrideCols.rows.some((r) => String(r.name) === "custom_next_due_date")) {
+    await db.execute("ALTER TABLE recurring_overrides ADD COLUMN custom_next_due_date TEXT");
+  }
+  if (!recOverrideCols.rows.some((r) => String(r.name) === "custom_category")) {
+    await db.execute("ALTER TABLE recurring_overrides ADD COLUMN custom_category TEXT");
   }
 }

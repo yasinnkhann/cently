@@ -34,6 +34,7 @@ import {
   type NotificationSettingsRecord,
   type PlaidItemRecord,
   type RecurringCadence,
+  type RecurringOverride,
   type SystemStatusInfo,
   type TransactionRecord,
   type TransactionSplitRecord,
@@ -108,7 +109,7 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
       ORDER BY created_at DESC
     `),
     db.execute(`
-      SELECT a.id, a.item_id, p.institution_name, a.plaid_account_id, a.name, a.official_name,
+      SELECT a.id, a.item_id, p.institution_name, a.plaid_account_id, a.name, a.custom_name, a.official_name,
              a.mask, a.type, a.subtype, a.current_balance, a.available_balance, a.limit_amount,
              a.iso_currency_code, a.hidden, a.updated_at
       FROM accounts a
@@ -116,7 +117,7 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
       ORDER BY a.type ASC, a.current_balance DESC
     `),
     db.execute(`
-      SELECT t.id, t.account_id, a.name AS account_name, a.mask AS account_mask,
+      SELECT t.id, t.account_id, COALESCE(NULLIF(TRIM(a.custom_name), ''), a.name) AS account_name, a.mask AS account_mask,
              p.institution_name, t.plaid_transaction_id, t.date, t.authorized_date,
              t.name, t.merchant_name, t.normalized_merchant, t.amount, t.iso_currency_code,
              t.category, t.plaid_primary_category, t.plaid_detailed_category,
@@ -129,7 +130,7 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     `),
     db.execute("SELECT category, monthly_limit, rollover, updated_at FROM budgets ORDER BY category ASC"),
     db.execute("SELECT id, pattern, category, is_transfer, created_at FROM category_rules ORDER BY created_at DESC"),
-    db.execute("SELECT merchant_key, status, custom_name FROM recurring_overrides"),
+    db.execute("SELECT merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category FROM recurring_overrides"),
     db.execute("SELECT name, color, created_at FROM custom_categories ORDER BY name ASC"),
     db.execute("SELECT id, transaction_id, category, amount, notes FROM transaction_splits ORDER BY created_at ASC"),
     db.execute("SELECT id, name, kind, subtype, balance, notes, updated_at FROM manual_assets ORDER BY kind ASC, balance DESC"),
@@ -152,7 +153,7 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
       ORDER BY created_at DESC
     `),
     db.execute(`
-      SELECT h.id, h.account_id, a.name AS account_name, h.security_id, h.ticker, h.name,
+      SELECT h.id, h.account_id, COALESCE(NULLIF(TRIM(a.custom_name), ''), a.name) AS account_name, h.security_id, h.ticker, h.name,
              h.type, h.quantity, h.price, h.value, h.cost_basis, h.iso_currency_code, h.updated_at
       FROM investment_holdings h
       JOIN accounts a ON a.id = h.account_id
@@ -185,23 +186,29 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     createdAt: Number(r.created_at),
   }));
 
-  const accounts: AccountRecord[] = accountsRes.rows.map((r) => ({
-    id: String(r.id),
-    itemId: String(r.item_id),
-    institutionName: String(r.institution_name),
-    plaidAccountId: r.plaid_account_id ? String(r.plaid_account_id) : null,
-    name: String(r.name),
-    officialName: r.official_name ? String(r.official_name) : null,
-    mask: r.mask ? String(r.mask) : null,
-    type: String(r.type) as AccountRecord["type"],
-    subtype: r.subtype ? String(r.subtype) : null,
-    currentBalance: Number(r.current_balance),
-    availableBalance: r.available_balance !== null ? Number(r.available_balance) : null,
-    limitAmount: r.limit_amount !== null ? Number(r.limit_amount) : null,
-    isoCurrencyCode: String(r.iso_currency_code),
-    hidden: Number(r.hidden) === 1,
-    updatedAt: Number(r.updated_at),
-  }));
+  const accounts: AccountRecord[] = accountsRes.rows.map((r) => {
+    const rawName = String(r.name);
+    const customName = r.custom_name ? String(r.custom_name).trim() || null : null;
+    return {
+      id: String(r.id),
+      itemId: String(r.item_id),
+      institutionName: String(r.institution_name),
+      plaidAccountId: r.plaid_account_id ? String(r.plaid_account_id) : null,
+      name: customName || rawName,
+      originalName: rawName,
+      customName,
+      officialName: r.official_name ? String(r.official_name) : null,
+      mask: r.mask ? String(r.mask) : null,
+      type: String(r.type) as AccountRecord["type"],
+      subtype: r.subtype ? String(r.subtype) : null,
+      currentBalance: Number(r.current_balance),
+      availableBalance: r.available_balance !== null ? Number(r.available_balance) : null,
+      limitAmount: r.limit_amount !== null ? Number(r.limit_amount) : null,
+      isoCurrencyCode: String(r.iso_currency_code),
+      hidden: Number(r.hidden) === 1,
+      updatedAt: Number(r.updated_at),
+    };
+  });
 
   const splitsByTx = new Map<string, TransactionSplitRecord[]>();
   for (const r of splitsRes.rows) {
@@ -359,15 +366,19 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     updatedAt: Number(r.updated_at),
   }));
 
-  const overrides = new Map<
-    string,
-    { merchantKey: string; status: "active" | "canceled" | "dismissed"; customName: string | null }
-  >();
+  const overrides = new Map<string, RecurringOverride>();
   for (const r of overridesRes.rows) {
     overrides.set(String(r.merchant_key), {
       merchantKey: String(r.merchant_key),
       status: String(r.status) as "active" | "canceled" | "dismissed",
       customName: r.custom_name ? String(r.custom_name) : null,
+      customAmount:
+        r.custom_amount !== null && r.custom_amount !== undefined
+          ? Number(r.custom_amount)
+          : null,
+      customCadence: r.custom_cadence ? (String(r.custom_cadence) as RecurringCadence) : null,
+      customNextDueDate: r.custom_next_due_date ? String(r.custom_next_due_date) : null,
+      customCategory: r.custom_category ? String(r.custom_category) : null,
     });
   }
 

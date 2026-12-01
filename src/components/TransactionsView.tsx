@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Calendar,
   CalendarPlus,
   Check,
   ChevronLeft,
@@ -35,6 +36,7 @@ import {
   type TransactionRecord,
 } from "@/types/finance";
 import { formatCurrency, formatShortDate, getLocalIsoDate } from "@/lib/format";
+import { filterTransactions, getDatePresetRange } from "@/lib/transactionFilters";
 import {
   findMatchingTransactionsForMerchantKey,
   findMatchingTransactionsForRule,
@@ -109,6 +111,11 @@ export default function TransactionsView({
   const [categoryFilter, setCategoryFilter] = useState<CategoryName | "ALL">(initialCategoryFilter);
   const [accountFilter, setAccountFilter] = useState<string>("ALL");
   const [tagFilter, setTagFilter] = useState<string>(initialTagFilter);
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [minAmount, setMinAmount] = useState("");
+  const [maxAmount, setMaxAmount] = useState("");
+  const [rangeFiltersOpen, setRangeFiltersOpen] = useState(false);
   const [page, setPage] = useState(1);
   const pageSize = 50;
 
@@ -168,30 +175,54 @@ export default function TransactionsView({
   const [newRuleCategory, setNewRuleCategory] = useState<CategoryName>("Dining");
   const [savingRule, setSavingRule] = useState(false);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return transactions.filter((tx) => {
-      if (scope === "month" && !tx.date.startsWith(selectedMonth)) return false;
-      if (categoryFilter !== "ALL") {
-        const matchesMain = tx.category === categoryFilter;
-        const matchesOffset = tx.offsetCategory === categoryFilter;
-        const matchesSplit = tx.splits?.some((s) => s.category === categoryFilter) ?? false;
-        if (!matchesMain && !matchesOffset && !matchesSplit) return false;
-      }
-      if (accountFilter !== "ALL" && tx.accountId !== accountFilter) return false;
-      if (tagFilter !== "ALL" && !(tx.tags ?? []).includes(tagFilter)) return false;
-      if (typeFilter === "expense" && (tx.amount <= 0 || tx.isTransfer || tx.isExcluded)) return false;
-      if (typeFilter === "income" && (tx.amount >= 0 || tx.isTransfer || tx.isExcluded)) return false;
-      if (typeFilter === "transfer" && !tx.isTransfer && !tx.isExcluded) return false;
-      if (q) {
-        const splitCats = tx.splits?.map((s) => s.category).join(" ") ?? "";
-        const tagStr = (tx.tags ?? []).map((t) => `#${t}`).join(" ");
-        const hay = `${tx.name} ${tx.merchantName ?? ""} ${tx.category} ${tx.offsetCategory ?? ""} ${splitCats} ${tagStr} ${tx.accountName} ${tx.notes ?? ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [transactions, scope, selectedMonth, categoryFilter, accountFilter, tagFilter, typeFilter, search]);
+  const parsedMinAmount = useMemo(() => {
+    if (minAmount.trim() === "") return null;
+    const n = Number(minAmount);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }, [minAmount]);
+
+  const parsedMaxAmount = useMemo(() => {
+    if (maxAmount.trim() === "") return null;
+    const n = Number(maxAmount);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }, [maxAmount]);
+
+  const activeRangeCount =
+    (dateFrom.trim() ? 1 : 0) +
+    (dateTo.trim() ? 1 : 0) +
+    (parsedMinAmount !== null ? 1 : 0) +
+    (parsedMaxAmount !== null ? 1 : 0);
+
+  const filtered = useMemo(
+    () =>
+      filterTransactions(transactions, {
+        scope,
+        selectedMonth,
+        dateFrom,
+        dateTo,
+        minAmount: parsedMinAmount,
+        maxAmount: parsedMaxAmount,
+        categoryFilter,
+        accountFilter,
+        tagFilter,
+        typeFilter,
+        search,
+      }),
+    [
+      transactions,
+      scope,
+      selectedMonth,
+      dateFrom,
+      dateTo,
+      parsedMinAmount,
+      parsedMaxAmount,
+      categoryFilter,
+      accountFilter,
+      tagFilter,
+      typeFilter,
+      search,
+    ]
+  );
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -203,7 +234,19 @@ export default function TransactionsView({
   useEffect(() => {
     setPage(1);
     setSelectedIds(new Set());
-  }, [scope, selectedMonth, categoryFilter, accountFilter, tagFilter, typeFilter, search]);
+  }, [
+    scope,
+    selectedMonth,
+    dateFrom,
+    dateTo,
+    parsedMinAmount,
+    parsedMaxAmount,
+    categoryFilter,
+    accountFilter,
+    tagFilter,
+    typeFilter,
+    search,
+  ]);
 
   const totals = useMemo(() => {
     let income = 0;
@@ -608,7 +651,10 @@ export default function TransactionsView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `cently-transactions-${scope === "month" ? selectedMonth : "all"}.csv`;
+    a.download =
+      dateFrom || dateTo
+        ? `cently-transactions-${dateFrom || "start"}-to-${dateTo || "end"}.csv`
+        : `cently-transactions-${scope === "month" ? selectedMonth : "all"}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     onNotify(`Exported ${filtered.length} transactions to CSV`, "success");
@@ -790,9 +836,13 @@ export default function TransactionsView({
             <div className="inline-flex rounded-lg bg-slate-100 border border-slate-200 p-0.5 text-[11px]">
               <button
                 type="button"
-                onClick={() => setScope("month")}
+                onClick={() => {
+                  setScope("month");
+                  setDateFrom("");
+                  setDateTo("");
+                }}
                 className={`px-2.5 py-1 rounded-md cursor-pointer transition-all ${
-                  scope === "month"
+                  scope === "month" && !dateFrom && !dateTo
                     ? "bg-white text-slate-900 font-semibold shadow-2xs"
                     : "text-slate-500 hover:text-slate-900"
                 }`}
@@ -801,9 +851,13 @@ export default function TransactionsView({
               </button>
               <button
                 type="button"
-                onClick={() => setScope("all")}
+                onClick={() => {
+                  setScope("all");
+                  setDateFrom("");
+                  setDateTo("");
+                }}
                 className={`px-2.5 py-1 rounded-md cursor-pointer transition-all ${
-                  scope === "all"
+                  scope === "all" && !dateFrom && !dateTo
                     ? "bg-white text-slate-900 font-semibold shadow-2xs"
                     : "text-slate-500 hover:text-slate-900"
                 }`}
@@ -829,7 +883,7 @@ export default function TransactionsView({
               ))}
             </div>
 
-            <div className="inline-flex items-center gap-1.5 text-[11px]">
+            <div className="inline-flex flex-wrap items-center gap-1.5 text-[11px]">
               <Filter className="w-3 h-3 text-slate-500" />
               <select
                 value={categoryFilter}
@@ -872,11 +926,31 @@ export default function TransactionsView({
                 </select>
               ) : null}
 
+              <button
+                type="button"
+                onClick={() => setRangeFiltersOpen((v) => !v)}
+                className={`px-2 py-1 rounded-lg border inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                  rangeFiltersOpen || activeRangeCount > 0
+                    ? "bg-sky-50 border-sky-300 text-sky-700 font-medium"
+                    : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                }`}
+                title="Filter by exact date range and min/max dollar amount"
+              >
+                <Calendar className="w-3 h-3" />
+                <span>Date &amp; $</span>
+                {activeRangeCount > 0 ? (
+                  <span className="px-1.5 rounded-full bg-sky-200/80 text-sky-900 text-[10px] font-mono font-bold">
+                    {activeRangeCount}
+                  </span>
+                ) : null}
+              </button>
+
               {search ||
               categoryFilter !== "ALL" ||
               accountFilter !== "ALL" ||
               tagFilter !== "ALL" ||
-              typeFilter !== "all" ? (
+              typeFilter !== "all" ||
+              activeRangeCount > 0 ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -885,6 +959,10 @@ export default function TransactionsView({
                     setAccountFilter("ALL");
                     setTagFilter("ALL");
                     setTypeFilter("all");
+                    setDateFrom("");
+                    setDateTo("");
+                    setMinAmount("");
+                    setMaxAmount("");
                     setPage(1);
                   }}
                   className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] inline-flex items-center gap-1 cursor-pointer"
@@ -902,6 +980,106 @@ export default function TransactionsView({
             <span className="text-rose-600">-{formatCurrency(totals.spending, { decimals: 0 })}</span>
           </div>
         </div>
+
+        {/* Date Range & Min/Max Amount Filter Row */}
+        {rangeFiltersOpen || activeRangeCount > 0 ? (
+          <div className="pt-2.5 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-3 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                Date Range
+              </span>
+              <input
+                type="date"
+                aria-label="Start date"
+                value={dateFrom}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDateFrom(val);
+                  if (val) setScope("all");
+                }}
+                className="px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 font-mono outline-none focus:border-sky-400"
+              />
+              <span className="text-slate-400">to</span>
+              <input
+                type="date"
+                aria-label="End date"
+                value={dateTo}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDateTo(val);
+                  if (val) setScope("all");
+                }}
+                className="px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 font-mono outline-none focus:border-sky-400"
+              />
+
+              <div className="inline-flex items-center gap-1 pl-1">
+                {(
+                  [
+                    { id: "last_30", label: "30d" },
+                    { id: "last_90", label: "90d" },
+                    { id: "ytd", label: "YTD" },
+                    { id: "last_year", label: "Last Yr" },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      const range = getDatePresetRange(preset.id, getLocalIsoDate());
+                      setDateFrom(range.dateFrom);
+                      setDateTo(range.dateTo);
+                      setScope("all");
+                    }}
+                    className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-600 font-medium cursor-pointer"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                Amount ($)
+              </span>
+              <input
+                type="number"
+                aria-label="Minimum amount"
+                min="0"
+                step="0.01"
+                value={minAmount}
+                onChange={(e) => setMinAmount(e.target.value)}
+                placeholder="Min $"
+                className="w-24 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 font-mono outline-none focus:border-sky-400"
+              />
+              <span className="text-slate-400">–</span>
+              <input
+                type="number"
+                aria-label="Maximum amount"
+                min="0"
+                step="0.01"
+                value={maxAmount}
+                onChange={(e) => setMaxAmount(e.target.value)}
+                placeholder="Max $"
+                className="w-24 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 font-mono outline-none focus:border-sky-400"
+              />
+              {activeRangeCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDateFrom("");
+                    setDateTo("");
+                    setMinAmount("");
+                    setMaxAmount("");
+                  }}
+                  className="px-2 py-1 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                >
+                  Clear range
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
 
         {/* Bulk Action Bar when rows are selected */}
         {selectedIds.size > 0 ? (

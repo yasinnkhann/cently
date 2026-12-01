@@ -2,17 +2,12 @@ import type {
   CategoryName,
   ManualRecurringRecord,
   RecurringCadence,
+  RecurringOverride,
   RecurringStream,
   TransactionRecord,
 } from "@/types/finance";
 import { normalizeMerchant } from "@/lib/categorizer";
 import { getCancellationLink } from "@/lib/cancelLinks";
-
-interface RecurringOverride {
-  merchantKey: string;
-  status: "active" | "canceled" | "dismissed";
-  customName: string | null;
-}
 
 const MS_PER_DAY = 86_400_000;
 
@@ -229,23 +224,63 @@ export function detectRecurringStreams(
     const daysSinceLast = (refMs - lastMs) / MS_PER_DAY;
     if (daysSinceLast > cadenceInfo.intervalDays * 2.2) continue;
 
-    // Project next expected date forward until >= reference date (or within 2 days ago)
-    let nextDate = advanceDateByCadence(latestTx.date, cadenceInfo.cadence, 1);
+    const merchantKey = latestTx.normalizedMerchant;
+    const override = overrides.get(merchantKey);
+
+    const detectedName = normalizeMerchant(latestTx.name, latestTx.merchantName).display;
+    const detectedAmount = Number(lastAmount.toFixed(2));
+    const detectedCadence = cadenceInfo.cadence;
+    const detectedCategory = effectiveLatestCat;
+
+    // Project detected next expected date forward until >= reference date (or within 2 days ago)
+    let detectedNextDate = advanceDateByCadence(latestTx.date, detectedCadence, 1);
     let guard = 0;
-    while (parseDateUtc(nextDate) < refMs - 2 * MS_PER_DAY && guard < 60) {
-      nextDate = advanceDateByCadence(nextDate, cadenceInfo.cadence, 1);
+    while (parseDateUtc(detectedNextDate) < refMs - 2 * MS_PER_DAY && guard < 60) {
+      detectedNextDate = advanceDateByCadence(detectedNextDate, detectedCadence, 1);
       guard += 1;
     }
-    const daysUntilNext = Math.round((parseDateUtc(nextDate) - refMs) / MS_PER_DAY);
 
+    const effectiveCadence: RecurringCadence =
+      override?.customCadence && CADENCE_META[override.customCadence]
+        ? override.customCadence
+        : detectedCadence;
+    const effectiveMeta = CADENCE_META[effectiveCadence];
+
+    const hasCustomAmount =
+      override?.customAmount !== undefined &&
+      override?.customAmount !== null &&
+      Number.isFinite(override.customAmount) &&
+      override.customAmount > 0;
+    const effectiveAmount = hasCustomAmount ? Number(override!.customAmount) : lastAmount;
+
+    let effectiveNextDate: string;
+    if (override?.customNextDueDate && /^\d{4}-\d{2}-\d{2}$/.test(override.customNextDueDate)) {
+      effectiveNextDate = override.customNextDueDate;
+      let overrideGuard = 0;
+      while (parseDateUtc(effectiveNextDate) < refMs - 2 * MS_PER_DAY && overrideGuard < 120) {
+        effectiveNextDate = advanceDateByCadence(effectiveNextDate, effectiveCadence, 1);
+        overrideGuard += 1;
+      }
+    } else if (effectiveCadence !== detectedCadence) {
+      effectiveNextDate = advanceDateByCadence(latestTx.date, effectiveCadence, 1);
+      let cadenceGuard = 0;
+      while (parseDateUtc(effectiveNextDate) < refMs - 2 * MS_PER_DAY && cadenceGuard < 120) {
+        effectiveNextDate = advanceDateByCadence(effectiveNextDate, effectiveCadence, 1);
+        cadenceGuard += 1;
+      }
+    } else {
+      effectiveNextDate = detectedNextDate;
+    }
+
+    const daysUntilNext = Math.round((parseDateUtc(effectiveNextDate) - refMs) / MS_PER_DAY);
     const avgAmount = absAmounts.reduce((s, v) => s + v, 0) / absAmounts.length;
-    const monthlyEquivalent = lastAmount * cadenceInfo.monthlyMultiplier;
+    const monthlyEquivalent = effectiveAmount * effectiveMeta.monthlyMultiplier;
     const annualEquivalent = monthlyEquivalent * 12;
 
-    // Price hike detection: compare latest charge against median of prior charges
+    // Price hike detection: compare latest charge against median of prior charges (skip when amount is manually pinned)
     let priceChangeAmount = 0;
     let priceChangePct = 0;
-    if (direction === "expense" && deduped.length >= 3) {
+    if (!hasCustomAmount && direction === "expense" && deduped.length >= 3) {
       const priorAmounts = absAmounts.slice(0, -1);
       const priorMedian = median(priorAmounts);
       const diff = lastAmount - priorMedian;
@@ -255,28 +290,33 @@ export function detectRecurringStreams(
       }
     }
 
-    const merchantKey = latestTx.normalizedMerchant;
-    const override = overrides.get(merchantKey);
-    const displayMerchant =
-      override?.customName ||
-      normalizeMerchant(latestTx.name, latestTx.merchantName).display;
+    const displayMerchant = override?.customName || detectedName;
+    const effectiveCategory = (override?.customCategory || detectedCategory) as CategoryName;
     const status = override?.status ?? "active";
     const cancelInfo =
       direction === "expense" ? getCancellationLink(displayMerchant, merchantKey) : null;
+    const isCustomized = Boolean(
+      override &&
+        (override.customName ||
+          hasCustomAmount ||
+          override.customCadence ||
+          override.customNextDueDate ||
+          override.customCategory)
+    );
 
     const stream: RecurringStream = {
       merchantKey,
       merchantName: displayMerchant,
-      category: effectiveLatestCat,
+      category: effectiveCategory,
       direction,
-      cadence: cadenceInfo.cadence,
+      cadence: effectiveCadence,
       averageAmount: Number(avgAmount.toFixed(2)),
-      lastAmount: Number(lastAmount.toFixed(2)),
+      lastAmount: Number(effectiveAmount.toFixed(2)),
       previousAmount: prevAmount !== null ? Number(prevAmount.toFixed(2)) : null,
       monthlyEquivalent: Number(monthlyEquivalent.toFixed(2)),
       annualEquivalent: Number(annualEquivalent.toFixed(2)),
       lastDate: latestTx.date,
-      nextExpectedDate: nextDate,
+      nextExpectedDate: effectiveNextDate,
       daysUntilNext,
       occurrences: deduped.length,
       priceChangeAmount,
@@ -284,6 +324,12 @@ export function detectRecurringStreams(
       status,
       accountName: latestTx.accountName,
       isManual: false,
+      isCustomized,
+      detectedName,
+      detectedAmount,
+      detectedCadence,
+      detectedNextExpectedDate: detectedNextDate,
+      detectedCategory,
       cancelUrl: cancelInfo?.url ?? null,
       cancelUrlIsDirect: cancelInfo?.isDirect ?? false,
     };

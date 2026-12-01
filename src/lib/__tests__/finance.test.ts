@@ -47,7 +47,8 @@ import { getDb, resetDbForTests } from "@/lib/db";
 import { clearDemoData, seedDemoData } from "@/lib/demoData";
 import { getPlaidEnv, getPlaidSecret } from "@/lib/plaid";
 import { recategorizeAutoTransactions } from "@/lib/recategorize";
-import type { AccountRecord, TransactionRecord } from "@/types/finance";
+import { filterTransactions, getDatePresetRange } from "@/lib/transactionFilters";
+import type { AccountRecord, RecurringOverride, TransactionRecord } from "@/types/finance";
 
 function makeTx(partial: Partial<TransactionRecord>): TransactionRecord {
   const name = partial.name ?? "Sample Merchant";
@@ -1414,5 +1415,138 @@ describe("Rocket Money Parity Features (Splits, Rollover, Safe to Spend, Net Wor
     expect(avalanche!.totalInterest).toBeLessThan(snowball!.totalInterest);
     expect(avalanche!.interestSaved).toBeGreaterThan(0);
     expect(avalanche!.monthsSaved).toBeGreaterThan(0);
+  });
+});
+
+describe("Finer Control: Transaction Filters, Account Nicknames & Recurring Overrides", () => {
+  it("filters transactions by date range presets and min/max absolute dollar amount", () => {
+    const sample = [
+      makeTx({ id: "t1", date: "2025-12-20", name: "Flight Delta", amount: 420, category: "Travel", tags: ["tax"] }),
+      makeTx({ id: "t2", date: "2026-10-15", name: "PG&E Utility", amount: 185, category: "Utilities" }),
+      makeTx({ id: "t3", date: "2026-11-08", name: "Whole Foods", amount: 94.5, category: "Groceries" }),
+      makeTx({ id: "t4", date: "2026-11-28", name: "Refund Airline", amount: -250, category: "Travel" }),
+    ];
+
+    const byDateAndAmt = filterTransactions(sample, {
+      scope: "month",
+      selectedMonth: "2026-11",
+      dateFrom: "2026-10-01",
+      dateTo: "2026-11-30",
+      minAmount: 150,
+      maxAmount: 300,
+      categoryFilter: "ALL",
+      accountFilter: "ALL",
+      tagFilter: "ALL",
+      typeFilter: "all",
+      search: "",
+    });
+    expect(byDateAndAmt.map((t) => t.id)).toEqual(["t2", "t4"]);
+
+    const presets30 = getDatePresetRange("last_30", "2026-12-01");
+    expect(presets30).toEqual({ dateFrom: "2026-11-02", dateTo: "2026-12-01" });
+
+    const presetLastYr = getDatePresetRange("last_year", "2026-12-01");
+    expect(presetLastYr).toEqual({ dateFrom: "2025-01-01", dateTo: "2025-12-31" });
+
+    const priorYrTax = filterTransactions(sample, {
+      scope: "all",
+      selectedMonth: "2026-12",
+      dateFrom: presetLastYr.dateFrom,
+      dateTo: presetLastYr.dateTo,
+      minAmount: 200,
+      maxAmount: null,
+      categoryFilter: "ALL",
+      accountFilter: "ALL",
+      tagFilter: "tax",
+      typeFilter: "all",
+      search: "",
+    });
+    expect(priorYrTax.map((t) => t.id)).toEqual(["t1"]);
+  });
+
+  it("applies custom name, amount, cadence, category, and due-date overrides to auto-detected recurring streams", () => {
+    const txs = [
+      makeTx({ id: "p1", date: "2026-09-10", name: "PGE WEB ONLINE", amount: 110, category: "Utilities" }),
+      makeTx({ id: "p2", date: "2026-10-10", name: "PGE WEB ONLINE", amount: 115, category: "Utilities" }),
+      makeTx({ id: "p3", date: "2026-11-10", name: "PGE WEB ONLINE", amount: 210, category: "Utilities" }),
+    ];
+
+    const key = txs[0].normalizedMerchant;
+    const overrides = new Map<string, RecurringOverride>([
+      [
+        key,
+        {
+          merchantKey: key,
+          status: "active",
+          customName: "PG&E Electric & Gas",
+          customAmount: 145,
+          customCadence: "quarterly",
+          customNextDueDate: "2026-10-15",
+          customCategory: "Housing",
+        },
+      ],
+    ]);
+
+    const res = detectRecurringStreams(txs, overrides, "2026-12-01");
+    expect(res.expenses).toHaveLength(1);
+    const stream = res.expenses[0];
+    expect(stream.merchantName).toBe("PG&E Electric & Gas");
+    expect(stream.lastAmount).toBe(145);
+    expect(stream.cadence).toBe("quarterly");
+    expect(stream.category).toBe("Housing");
+    // 2026-10-15 + 3 months rolls forward past 2026-12-01 to 2027-01-15
+    expect(stream.nextExpectedDate).toBe("2027-01-15");
+    expect(stream.monthlyEquivalent).toBeCloseTo(145 / 3, 2);
+    expect(stream.isCustomized).toBe(true);
+    expect(stream.detectedAmount).toBe(210);
+    expect(stream.detectedCadence).toBe("monthly");
+    // Pinning an expected amount suppresses synthetic price-hike alerts
+    expect(stream.priceChangeAmount).toBe(0);
+  });
+
+  it("persists custom account nicknames and recurring overrides cleanly through SQLite loadDashboardPayload", async () => {
+    const mem = createClient({ url: ":memory:" });
+    resetDbForTests(mem);
+
+    const db = await getDb();
+    await seedDemoData();
+
+    const accRes = await db.execute("SELECT id, name FROM accounts ORDER BY name ASC LIMIT 1");
+    const accId = String(accRes.rows[0].id);
+    const origAccName = String(accRes.rows[0].name);
+
+    await db.execute({
+      sql: "UPDATE accounts SET custom_name = ? WHERE id = ?",
+      args: ["Daily Spending Card", accId],
+    });
+
+    await db.execute({
+      sql: `
+        INSERT INTO recurring_overrides (
+          merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, updated_at
+        ) VALUES ('netflix', 'active', 'Netflix 4K', 25.00, 'monthly', '2026-12-18', 'Entertainment', 123456)
+      `,
+      args: [],
+    });
+
+    const payload = await loadDashboardPayload();
+    const renamedAcc = payload.accounts.find((a) => a.id === accId);
+    expect(renamedAcc?.name).toBe("Daily Spending Card");
+    expect(renamedAcc?.originalName).toBe(origAccName);
+    expect(renamedAcc?.customName).toBe("Daily Spending Card");
+
+    const renamedTx = payload.transactions.find((t) => t.accountId === accId);
+    if (renamedTx) {
+      expect(renamedTx.accountName).toBe("Daily Spending Card");
+    }
+
+    const netflix = payload.recurringExpenses.find((r) => r.merchantKey === "netflix");
+    expect(netflix?.merchantName).toBe("Netflix 4K");
+    expect(netflix?.lastAmount).toBe(25);
+    expect(netflix?.category).toBe("Entertainment");
+    expect(netflix?.nextExpectedDate).toBe("2026-12-18");
+    expect(netflix?.isCustomized).toBe(true);
+
+    resetDbForTests();
   });
 });
