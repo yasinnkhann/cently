@@ -8,6 +8,7 @@ import {
   buildNetWorthHistory,
   computeAnalytics,
   computeAnnualReports,
+  computeCashYieldSummary,
   computeGoalsProgress,
   computeMerchantInsights,
   computeSafeToSpend,
@@ -48,6 +49,9 @@ import { clearDemoData, seedDemoData } from "@/lib/demoData";
 import { getPlaidEnv, getPlaidSecret } from "@/lib/plaid";
 import { recategorizeAutoTransactions } from "@/lib/recategorize";
 import { filterTransactions, getDatePresetRange } from "@/lib/transactionFilters";
+import { isSameOriginMutationRequest } from "@/lib/security";
+import { exportCentlyBackup, restoreCentlyBackup } from "@/lib/backup";
+import { maskCurrencyValue, redactDollarText } from "@/components/PrivacyProvider";
 import type { AccountRecord, RecurringOverride, TransactionRecord } from "@/types/finance";
 
 function makeTx(partial: Partial<TransactionRecord>): TransactionRecord {
@@ -1548,5 +1552,213 @@ describe("Finer Control: Transaction Filters, Account Nicknames & Recurring Over
     expect(netflix?.isCustomized).toBe(true);
 
     resetDbForTests();
+  });
+});
+
+describe("Cash Yield, Backup/Restore, Schedule History, Security & Privacy", () => {
+  it("computes Cash Yield APY, projected annual interest, and idle low-yield savings alert", () => {
+    const accounts: AccountRecord[] = [
+      {
+        id: "chk",
+        itemId: "i1",
+        institutionName: "Wells Fargo",
+        plaidAccountId: null,
+        name: "Everyday Checking",
+        officialName: null,
+        mask: "7897",
+        type: "depository",
+        subtype: "checking",
+        currentBalance: 4000,
+        availableBalance: 4000,
+        limitAmount: null,
+        isoCurrencyCode: "USD",
+        apy: 0.01,
+        hidden: false,
+        updatedAt: 0,
+      },
+      {
+        id: "sav_low",
+        itemId: "i1",
+        institutionName: "Wells Fargo",
+        plaidAccountId: null,
+        name: "Platinum Savings",
+        officialName: null,
+        mask: "0199",
+        type: "depository",
+        subtype: "savings",
+        currentBalance: 60000,
+        availableBalance: 60000,
+        limitAmount: null,
+        isoCurrencyCode: "USD",
+        apy: 0.01,
+        hidden: false,
+        updatedAt: 0,
+      },
+    ];
+
+    const idleSummary = computeCashYieldSummary(accounts);
+    expect(idleSummary.totalCash).toBe(64000);
+    expect(idleSummary.projectedAnnualInterest).toBeCloseTo(6.4, 2);
+    expect(idleSummary.idleSavingsBalance).toBe(60000);
+    expect(idleSummary.idleAccountNames).toEqual(["Platinum Savings"]);
+    expect(idleSummary.potentialExtraAnnualInterest).toBeGreaterThan(2500);
+
+    const net = computeAnalytics({ transactions: [], accounts, budgets: [] }).netWorth;
+    const sts = computeSafeToSpend({
+      netWorth: net,
+      accounts,
+      upcomingBills: [],
+      categoryBreakdown: [],
+      goals: [],
+    });
+    const alerts = computeSmartAlerts({
+      transactions: [],
+      selectedMonth: "2026-12",
+      categoryBreakdown: [],
+      upcomingBills: [],
+      priceHikes: [],
+      safeToSpend: sts,
+      cashYield: idleSummary,
+      hasAccounts: true,
+    });
+    expect(alerts.some((a) => a.kind === "low_yield_cash")).toBe(true);
+
+    // Moving to 4.20% APY EverBank clears the idle-cash alert and shows projected interest
+    const hysaSummary = computeCashYieldSummary([
+      accounts[0],
+      { ...accounts[1], name: "EverBank Performance Savings", apy: 4.2 },
+    ]);
+    expect(hysaSummary.projectedAnnualInterest).toBeCloseTo(2520.4, 2);
+    expect(hysaSummary.idleSavingsBalance).toBe(0);
+    expect(hysaSummary.weightedAvgApy).toBeCloseTo(3.94, 2);
+  });
+
+  it("enforces same-origin checks on mutating API requests", () => {
+    expect(
+      isSameOriginMutationRequest({
+        method: "GET",
+        originHeader: "https://evil.example",
+        hostHeader: "cently.vercel.app",
+      }).ok
+    ).toBe(true);
+
+    expect(
+      isSameOriginMutationRequest({
+        method: "POST",
+        originHeader: "https://cently.vercel.app",
+        hostHeader: "cently.vercel.app",
+        secFetchSiteHeader: "same-origin",
+      }).ok
+    ).toBe(true);
+
+    expect(
+      isSameOriginMutationRequest({
+        method: "PATCH",
+        originHeader: "https://attacker.test",
+        hostHeader: "cently.vercel.app",
+      }).ok
+    ).toBe(false);
+
+    expect(
+      isSameOriginMutationRequest({
+        method: "DELETE",
+        hostHeader: "cently.vercel.app",
+        secFetchSiteHeader: "cross-site",
+      }).ok
+    ).toBe(false);
+
+    // Non-browser curl/webhook style without Origin/Referer/Sec-Fetch-Site remains permitted
+    expect(
+      isSameOriginMutationRequest({
+        method: "POST",
+        hostHeader: "cently.vercel.app",
+      }).ok
+    ).toBe(true);
+  });
+
+  it("exports full JSON backup (excluding tokens) and restores onto a fresh database plus reads schedule runs", async () => {
+    const srcDb = createClient({ url: ":memory:" });
+    resetDbForTests(srcDb);
+
+    const db1 = await getDb();
+    await seedDemoData();
+
+    const accRes = await db1.execute("SELECT id, plaid_account_id FROM accounts LIMIT 1");
+    const accId = String(accRes.rows[0].id);
+    const plaidAccId = accRes.rows[0].plaid_account_id ? String(accRes.rows[0].plaid_account_id) : null;
+
+    await db1.execute({
+      sql: "UPDATE accounts SET custom_name = ?, apy = ? WHERE id = ?",
+      args: ["EverBank HYSA", 4.2, accId],
+    });
+    await db1.execute({
+      sql: `
+        INSERT INTO schedule_runs (execution_id, schedule_name, status, summary, ran_at)
+        VALUES ('exec_1', 'daily-sync', 'ok', ?, ?)
+      `,
+      args: [
+        JSON.stringify({ syncedItems: 2, totalAdded: 5, alertsDispatched: 1, errors: [] }),
+        1796140000000,
+      ],
+    });
+
+    const dash1 = await loadDashboardPayload();
+    expect(dash1.systemStatus.scheduleRuns?.[0]?.summary?.totalAdded).toBe(5);
+    expect(dash1.cashYield?.accounts.some((a) => a.apy === 4.2)).toBe(true);
+
+    const backup = await exportCentlyBackup(db1);
+    expect(backup.version).toBe(1);
+    const serialized = JSON.stringify(backup);
+    expect(serialized).not.toContain("access_token");
+    expect(serialized).not.toContain("demo-token");
+    expect(backup.accountCustomizations.some((a) => a.customName === "EverBank HYSA" && a.apy === 4.2)).toBe(
+      true
+    );
+
+    // Restore onto a brand-new database where the bank account has been re-linked
+    const dstDb = createClient({ url: ":memory:" });
+    resetDbForTests(dstDb);
+    const db2 = await getDb();
+    await db2.execute({
+      sql: `INSERT INTO plaid_items (id, item_id, institution_name, access_token_enc, status, is_demo, created_at)
+            VALUES ('item_new', 'plaid_item_new', 'EverBank', 'enc_secret', 'active', 0, 1)`,
+      args: [],
+    });
+    await db2.execute({
+      sql: `INSERT INTO accounts (id, item_id, plaid_account_id, name, type, subtype, current_balance, iso_currency_code, hidden, updated_at)
+            VALUES ('acc_new_internal', 'item_new', ?, 'Performance Savings', 'depository', 'savings', 60000, 'USD', 0, 1)`,
+      args: [plaidAccId ?? "plaid_acc_fallback"],
+    });
+
+    // If src demo account didn't have a plaid_account_id, insert exact id match to verify fallback too
+    if (!plaidAccId) {
+      await db2.execute({
+        sql: `INSERT OR IGNORE INTO accounts (id, item_id, name, type, subtype, current_balance, iso_currency_code, hidden, updated_at)
+              VALUES (?, 'item_new', 'Performance Savings', 'depository', 'savings', 60000, 'USD', 0, 1)`,
+        args: [accId],
+      });
+    }
+
+    const restored = await restoreCentlyBackup(db2, JSON.parse(serialized));
+    expect(restored.budgets).toBeGreaterThan(0);
+    expect(restored.accountsUpdated).toBe(1);
+
+    const dash2 = await loadDashboardPayload();
+    const restoredAcc = dash2.accounts.find((a) => a.customName === "EverBank HYSA");
+    expect(restoredAcc?.apy).toBe(4.2);
+
+    resetDbForTests();
+  });
+
+  it("masks dollar figures cleanly in Privacy Mode", () => {
+    expect(maskCurrencyValue(1234.56)).toBe("$••••");
+    expect(maskCurrencyValue(-50)).toBe("-$••••");
+    expect(maskCurrencyValue(200, { signed: true })).toBe("+$••••");
+    expect(redactDollarText("Dining is over budget by $192.50 (+$40)", true)).toBe(
+      "Dining is over budget by $•••• (+$••••)"
+    );
+    expect(redactDollarText("Dining is over budget by $192", false)).toBe(
+      "Dining is over budget by $192"
+    );
   });
 });

@@ -35,8 +35,9 @@ import {
   type TagSummaryRecord,
   type TransactionRecord,
 } from "@/types/finance";
-import { formatCurrency, formatShortDate, getLocalIsoDate } from "@/lib/format";
+import { formatShortDate, getLocalIsoDate } from "@/lib/format";
 import { filterTransactions, getDatePresetRange } from "@/lib/transactionFilters";
+import { useMoney } from "@/components/PrivacyProvider";
 import {
   findMatchingTransactionsForMerchantKey,
   findMatchingTransactionsForRule,
@@ -100,6 +101,7 @@ export default function TransactionsView({
   onRefresh,
   onNotify,
 }: TransactionsViewProps) {
+  const { formatMoney: formatCurrency } = useMoney();
   const [search, setSearch] = useState(initialSearchFilter);
   const [scope, setScope] = useState<"month" | "all">(
     initialScope ?? (initialTagFilter !== "ALL" ? "all" : "month")

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { AUTH_COOKIE_NAME, isAuthEnabled, verifySessionToken } from "@/lib/auth";
+import { isSameOriginMutationRequest } from "@/lib/security";
 
 const PUBLIC_PATHS = [
   "/login",
@@ -28,6 +29,19 @@ export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   if (isPublicPath(pathname)) {
     return NextResponse.next();
+  }
+
+  if (pathname.startsWith("/api/")) {
+    const originCheck = isSameOriginMutationRequest({
+      method: request.method,
+      originHeader: request.headers.get("origin"),
+      refererHeader: request.headers.get("referer"),
+      hostHeader: request.headers.get("x-forwarded-host") || request.headers.get("host"),
+      secFetchSiteHeader: request.headers.get("sec-fetch-site"),
+    });
+    if (!originCheck.ok) {
+      return NextResponse.json({ error: originCheck.reason || "Invalid origin" }, { status: 403 });
+    }
   }
 
   const token = request.cookies.get(AUTH_COOKIE_NAME)?.value;

@@ -30,7 +30,8 @@ import {
 } from "@/types/finance";
 import { getBudgetCategoryContributors } from "@/lib/categoryContributors";
 import { findMatchingTransactionsForMerchantKey } from "@/lib/rulePreview";
-import { formatCurrency, formatShortDate } from "@/lib/format";
+import { formatShortDate } from "@/lib/format";
+import { useMoney } from "@/components/PrivacyProvider";
 
 interface BudgetsViewProps {
   selectedMonth: string;
@@ -73,6 +74,7 @@ export default function BudgetsView({
   onRefresh,
   onNotify,
 }: BudgetsViewProps) {
+  const { formatMoney: formatCurrency } = useMoney();
   const [editingCat, setEditingCat] = useState<CategoryName | null>(null);
   const [inspectCat, setInspectCat] = useState<CategoryName | null>(initialInspectCategory);
   const [limitInput, setLimitInput] = useState("");

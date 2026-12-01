@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Bell,
@@ -12,6 +12,7 @@ import {
   Coins,
   CreditCard,
   Database,
+  Download,
   Eye,
   EyeOff,
   Home,
@@ -19,19 +20,23 @@ import {
   Landmark,
   Lock,
   Pencil,
+  Percent,
   Plus,
   RefreshCw,
   RotateCcw,
   Send,
   ShieldCheck,
+  Sparkles,
   Trash2,
   TrendingUp,
+  Upload,
   Wallet,
   X,
 } from "lucide-react";
 import type {
   AccountLiabilityRecord,
   AccountRecord,
+  CashYieldSummary,
   InvestmentHoldingRecord,
   ManualAssetKind,
   ManualAssetRecord,
@@ -46,7 +51,8 @@ import type {
 import PlaidLinkButton from "@/components/PlaidLinkButton";
 import { NetWorthHistoryChart } from "@/components/Charts";
 import { computeDebtPayoffPlan } from "@/lib/cashflowPlanner";
-import { formatCurrency, formatRelativeTime, formatShortDate } from "@/lib/format";
+import { formatRelativeTime, formatShortDate } from "@/lib/format";
+import { useMoney } from "@/components/PrivacyProvider";
 
 interface AccountsViewProps {
   plaidStatus: PlaidStatusInfo;
@@ -59,6 +65,7 @@ interface AccountsViewProps {
   notificationSettings: NotificationSettingsRecord;
   netWorth: NetWorthSummary;
   netWorthHistory: NetWorthSnapshotRecord[];
+  cashYield?: CashYieldSummary;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
 }
@@ -102,15 +109,21 @@ export default function AccountsView({
   notificationSettings,
   netWorth,
   netWorthHistory,
+  cashYield,
   onRefresh,
   onNotify,
 }: AccountsViewProps) {
+  const { formatMoney: formatCurrency } = useMoney();
   const [syncingItemId, setSyncingItemId] = useState<string | null>(null);
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
   const [togglingAccId, setTogglingAccId] = useState<string | null>(null);
   const [editingAccId, setEditingAccId] = useState<string | null>(null);
   const [accNicknameInput, setAccNicknameInput] = useState("");
+  const [accApyInput, setAccApyInput] = useState("");
   const [savingAccName, setSavingAccName] = useState(false);
+  const [downloadingBackup, setDownloadingBackup] = useState(false);
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Notification settings form state
   const [webhookInput, setWebhookInput] = useState(notificationSettings.webhookUrl ?? "");
@@ -286,32 +299,120 @@ export default function AccountsView({
   const openRenameAccount = (acc: AccountRecord) => {
     setEditingAccId(acc.id);
     setAccNicknameInput(acc.customName ?? acc.name);
+    setAccApyInput(acc.apy !== null && acc.apy !== undefined ? String(acc.apy) : "");
   };
 
-  const handleSaveAccountNickname = async (acc: AccountRecord, nextNameOverride?: string | null) => {
-    const raw = nextNameOverride !== undefined ? nextNameOverride : accNicknameInput;
-    const trimmed = typeof raw === "string" ? raw.trim() : "";
+  const handleSaveAccountChanges = async (
+    acc: AccountRecord,
+    opts?: { resetName?: boolean }
+  ) => {
+    const trimmed = opts?.resetName ? "" : accNicknameInput.trim();
+    const apyStr = accApyInput.trim();
+    let apyPayload: number | null | undefined;
+    if (acc.type === "depository") {
+      if (apyStr === "") {
+        apyPayload = null;
+      } else {
+        const parsed = Number(apyStr);
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 50) {
+          onNotify("APY must be between 0% and 50%", "error");
+          return;
+        }
+        apyPayload = parsed;
+      }
+    }
+
     setSavingAccName(true);
     try {
       const res = await fetch(`/api/accounts/${acc.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ customName: trimmed || null }),
+        body: JSON.stringify({
+          customName: trimmed || null,
+          ...(acc.type === "depository" ? { apy: apyPayload } : {}),
+        }),
       });
       const body = await res.json();
-      if (!res.ok) throw new Error(body.error || "Failed to rename account");
+      if (!res.ok) throw new Error(body.error || "Failed to update account");
       setEditingAccId(null);
       await onRefresh();
       onNotify(
-        trimmed
-          ? `Renamed account to "${trimmed}"`
-          : `Restored default bank name "${acc.originalName || acc.name}"`,
+        opts?.resetName
+          ? `Restored bank name "${acc.originalName || acc.name}"`
+          : `Saved updates for "${trimmed || acc.originalName || acc.name}"`,
         "success"
       );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Rename failed", "error");
+      onNotify(err instanceof Error ? err.message : "Update failed", "error");
     } finally {
       setSavingAccName(false);
+    }
+  };
+
+  const handleDownloadBackup = async () => {
+    setDownloadingBackup(true);
+    try {
+      const res = await fetch("/api/backup", { cache: "no-store" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || "Failed to export backup");
+      }
+      const text = await res.text();
+      const disp = res.headers.get("Content-Disposition") ?? "";
+      const match = disp.match(/filename="([^"]+)"/);
+      const filename = match?.[1] || `cently-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      const blob = new Blob([text], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      onNotify("Downloaded full JSON backup", "success");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Backup export failed", "error");
+    } finally {
+      setDownloadingBackup(false);
+    }
+  };
+
+  const handleRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    try {
+      const rawText = await file.text();
+      const parsed = JSON.parse(rawText);
+      if (parsed?.version !== 1) {
+        throw new Error("Unrecognized backup file (expected Cently backup v1 JSON).");
+      }
+      if (
+        !window.confirm(
+          "Restore budgets, category rules, custom categories, account nicknames/APYs, tags, splits, goals & manual items from this backup?"
+        )
+      ) {
+        return;
+      }
+
+      setRestoringBackup(true);
+      const res = await fetch("/api/backup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: rawText,
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || "Restore failed");
+      await onRefresh();
+      const r = body.restored || {};
+      onNotify(
+        `Restored backup (${r.budgets ?? 0} budgets, ${r.categoryRules ?? 0} rules, ${r.accountsUpdated ?? 0} accounts, ${r.transactionOverridesApplied ?? 0} tx overrides)`,
+        "success"
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Could not restore backup file", "error");
+    } finally {
+      setRestoringBackup(false);
     }
   };
 
@@ -682,19 +783,42 @@ export default function AccountsView({
                                     onKeyDown={(e) => {
                                       if (e.key === "Enter") {
                                         e.preventDefault();
-                                        void handleSaveAccountNickname(acc);
+                                        void handleSaveAccountChanges(acc);
                                       } else if (e.key === "Escape") {
                                         setEditingAccId(null);
                                       }
                                     }}
                                     placeholder={acc.originalName || acc.name}
-                                    className="px-2 py-1 rounded-lg bg-white border border-emerald-400 text-xs text-slate-900 outline-none w-48"
+                                    className="px-2 py-1 rounded-lg bg-white border border-emerald-400 text-xs text-slate-900 outline-none w-44"
                                   />
+                                  {acc.type === "depository" ? (
+                                    <div className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-sky-300 text-xs">
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        max="50"
+                                        step="0.01"
+                                        value={accApyInput}
+                                        onChange={(e) => setAccApyInput(e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === "Enter") {
+                                            e.preventDefault();
+                                            void handleSaveAccountChanges(acc);
+                                          } else if (e.key === "Escape") {
+                                            setEditingAccId(null);
+                                          }
+                                        }}
+                                        placeholder="APY"
+                                        className="w-14 bg-transparent font-mono text-slate-900 outline-none text-right"
+                                      />
+                                      <span className="text-[10px] text-slate-500">% APY</span>
+                                    </div>
+                                  ) : null}
                                   <button
                                     type="button"
                                     disabled={savingAccName}
-                                    onClick={() => void handleSaveAccountNickname(acc)}
-                                    title="Save nickname"
+                                    onClick={() => void handleSaveAccountChanges(acc)}
+                                    title="Save changes"
                                     className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer disabled:opacity-50"
                                   >
                                     <Check className="w-3.5 h-3.5" />
@@ -703,7 +827,7 @@ export default function AccountsView({
                                     <button
                                       type="button"
                                       disabled={savingAccName}
-                                      onClick={() => void handleSaveAccountNickname(acc, null)}
+                                      onClick={() => void handleSaveAccountChanges(acc, { resetName: true })}
                                       title="Reset to bank's original name"
                                       className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer disabled:opacity-50"
                                     >
@@ -732,6 +856,27 @@ export default function AccountsView({
                                     >
                                       {acc.originalName}
                                     </span>
+                                  ) : null}
+                                  {acc.type === "depository" && acc.apy !== null && acc.apy !== undefined ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openRenameAccount(acc)}
+                                      className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono cursor-pointer hover:bg-emerald-100"
+                                      title="Edit APY"
+                                    >
+                                      {acc.apy.toFixed(2)}% APY (~{formatCurrency(acc.currentBalance * (acc.apy / 100), { decimals: 0 })}/yr)
+                                    </button>
+                                  ) : acc.type === "depository" &&
+                                    acc.subtype === "savings" &&
+                                    acc.currentBalance >= 5000 ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openRenameAccount(acc)}
+                                      className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 cursor-pointer hover:bg-amber-100"
+                                      title="Set APY to track annual interest"
+                                    >
+                                      + Set APY
+                                    </button>
                                   ) : null}
                                   {acc.hidden ? (
                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">
@@ -879,6 +1024,55 @@ export default function AccountsView({
               </tbody>
             </table>
           </div>
+        </div>
+      ) : null}
+
+      {/* Cash Yield & APY Interest Tracker */}
+      {cashYield && cashYield.totalCash > 0 ? (
+        <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
+                <Percent className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">Cash Yield &amp; Interest Tracker</h3>
+                <p className="text-[11px] text-slate-500">
+                  Set each account’s APY% above to track projected annual interest and idle low-yield savings
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs font-mono">
+              <div>
+                <span className="text-[10px] font-sans uppercase text-slate-500 block">Weighted APY</span>
+                <span className="text-base font-bold text-slate-900">
+                  {cashYield.weightedAvgApy.toFixed(2)}%
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] font-sans uppercase text-slate-500 block">Projected Interest</span>
+                <span className="text-base font-bold text-emerald-600">
+                  +{formatCurrency(cashYield.projectedAnnualInterest, { decimals: 0 })}/yr
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {cashYield.idleSavingsBalance >= 5000 && cashYield.potentialExtraAnnualInterest >= 100 ? (
+            <div className="p-3 rounded-xl bg-sky-50/80 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-sky-900">
+                <Sparkles className="w-4 h-4 text-sky-600 shrink-0" />
+                <span>
+                  <strong>{cashYield.idleAccountNames.join(", ")}</strong> ({formatCurrency(cashYield.idleSavingsBalance, { decimals: 0 })}): earning at a ~{cashYield.benchmarkApy.toFixed(1)}% HYSA could generate{" "}
+                  <strong className="font-mono text-emerald-700">
+                    ~+{formatCurrency(cashYield.potentialExtraAnnualInterest, { decimals: 0 })}/yr
+                  </strong>{" "}
+                  (click <em>+ Set APY</em> on any cash account if already earning high yield).
+                </span>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -1072,6 +1266,83 @@ export default function AccountsView({
                   ? `Ran ${formatRelativeTime(systemStatus.lastScheduledSyncAt)}`
                   : "08:00 PT (Vercel Schedule)"}
               </span>
+            </div>
+          </div>
+
+          {/* Recent Scheduled Sync History */}
+          {systemStatus.scheduleRuns && systemStatus.scheduleRuns.length > 0 ? (
+            <div className="pt-2 border-t border-slate-200/80 space-y-1.5">
+              <div className="text-[10px] uppercase tracking-wider font-semibold text-slate-500">
+                Recent Daily Sync Runs
+              </div>
+              <div className="space-y-1 max-h-36 overflow-y-auto">
+                {systemStatus.scheduleRuns.map((run) => {
+                  const errCount = run.summary?.errors?.length ?? 0;
+                  return (
+                    <div
+                      key={run.executionId}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200/70 text-[11px]"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase ${
+                            run.status === "ok" && errCount === 0
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {run.status}
+                        </span>
+                        <span className="text-slate-600 truncate">
+                          {run.summary
+                            ? `${run.summary.syncedItems ?? 0} bank(s) • +${run.summary.totalAdded ?? 0} tx • ${run.summary.alertsDispatched ?? 0} alerts`
+                            : run.scheduleName}
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                        {formatRelativeTime(run.ranAt)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          {/* Full JSON Backup & Restore */}
+          <div className="pt-2 border-t border-slate-200/80 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-slate-800">
+                Full Data Backup &amp; Restore (JSON)
+              </span>
+              <span className="text-[10px] text-slate-400">Excludes Plaid tokens</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={downloadingBackup}
+                onClick={() => void handleDownloadBackup()}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{downloadingBackup ? "Exporting..." : "Download Backup"}</span>
+              </button>
+              <button
+                type="button"
+                disabled={restoringBackup}
+                onClick={() => backupFileInputRef.current?.click()}
+                className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Upload className="w-3.5 h-3.5 text-sky-600" />
+                <span>{restoringBackup ? "Restoring..." : "Restore Backup"}</span>
+              </button>
+              <input
+                ref={backupFileInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={(e) => void handleRestoreFile(e)}
+                className="hidden"
+              />
             </div>
           </div>
 

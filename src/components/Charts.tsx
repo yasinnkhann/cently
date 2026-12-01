@@ -9,7 +9,8 @@ import type {
   MonthlySummary,
   NetWorthSnapshotRecord,
 } from "@/types/finance";
-import { formatCompactCurrency, formatCurrency, formatShortDate } from "@/lib/format";
+import { formatShortDate } from "@/lib/format";
+import { useMoney } from "@/components/PrivacyProvider";
 
 // ==========================================
 // 1. Monthly Income vs Spending + Gain/Loss Bar Chart
@@ -27,6 +28,7 @@ export function CashFlowBarChart({
   onSelectMonth,
 }: CashFlowBarChartProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const { formatMoney: formatCurrency, formatCompactMoney: formatCompactCurrency } = useMoney();
 
   if (history.length === 0) {
     return (
@@ -194,6 +196,7 @@ export function SpendingPaceChart({
   previousMonthLabel,
 }: SpendingPaceChartProps) {
   const [hoverDay, setHoverDay] = useState<number | null>(null);
+  const { formatMoney: formatCurrency, formatCompactMoney: formatCompactCurrency } = useMoney();
 
   if (pace.length === 0) {
     return (
@@ -432,6 +435,7 @@ export function CategoryDonutChart({
   onSelectCategory,
 }: CategoryDonutChartProps) {
   const [hovered, setHovered] = useState<CategoryName | null>(null);
+  const { formatMoney: formatCurrency } = useMoney();
   const nonZero = categories.filter((c) => c.spent > 0);
 
   if (nonZero.length === 0 || totalSpending <= 0) {
@@ -561,6 +565,7 @@ interface NetWorthHistoryChartProps {
 
 export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const { formatMoney: formatCurrency, formatCompactMoney: formatCompactCurrency } = useMoney();
 
   if (history.length === 0) {
     return (
@@ -797,6 +802,7 @@ interface CashRunwayChartProps {
 
 export function CashRunwayChart({ points, mode }: CashRunwayChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const { formatMoney: formatCurrency, formatCompactMoney: formatCompactCurrency } = useMoney();
 
   if (points.length === 0) {
     return (

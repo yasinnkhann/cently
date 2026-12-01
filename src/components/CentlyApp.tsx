@@ -11,6 +11,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Database,
+  Eye,
+  EyeOff,
   Landmark,
   LayoutDashboard,
   ListFilter,
@@ -19,6 +21,7 @@ import {
   PiggyBank,
   RefreshCw,
   Repeat,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -36,12 +39,14 @@ import {
   computeSmartAlerts,
   getCurrentMonthKey,
 } from "@/lib/analyticsCore";
-import { formatCurrency, formatShortDate } from "@/lib/format";
+import { formatShortDate } from "@/lib/format";
 import {
   CashFlowBarChart,
   CategoryDonutChart,
   SpendingPaceChart,
 } from "@/components/Charts";
+import CommandPalette from "@/components/CommandPalette";
+import { useMoney, usePrivacy } from "@/components/PrivacyProvider";
 import PlaidLinkButton from "@/components/PlaidLinkButton";
 import TransactionsView from "@/components/TransactionsView";
 import RecurringView from "@/components/RecurringView";
@@ -58,7 +63,13 @@ interface ToastMsg {
   type: "success" | "error" | "info";
 }
 
-export default function CentlyApp({ initialData }: { initialData: DashboardPayload }) {
+export default function CentlyApp({
+  initialData,
+  userEmail = null,
+}: {
+  initialData: DashboardPayload;
+  userEmail?: string | null;
+}) {
   const [data, setData] = useState<DashboardPayload>(initialData);
   const [activeTab, setActiveTab] = useState<TabId>("overview");
   const [selectedMonth, setSelectedMonth] = useState<string>(initialData.selectedMonth);
@@ -74,6 +85,20 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
   const [demoLoading, setDemoLoading] = useState(false);
   const [toast, setToast] = useState<ToastMsg | null>(null);
   const [stsMode, setStsMode] = useState<"all" | "checking">("checking");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const { privacyMode, togglePrivacyMode } = usePrivacy();
+  const { formatMoney, redactText } = useMoney();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   useEffect(() => {
     try {
@@ -143,6 +168,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
           upcomingBills: prev.upcomingBills,
           priceHikes: prev.priceHikes,
           safeToSpend: nextSafeToSpend,
+          cashYield: prev.cashYield,
           hasAccounts: prev.accounts.some((a) => !a.hidden),
           largeTxThreshold: prev.notificationSettings.largeTxThreshold,
         });
@@ -381,7 +407,27 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
             </div>
           </div>
 
-          <div className="flex items-center gap-2 lg:hidden">
+          <div className="flex items-center gap-1.5 lg:hidden">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+              title="Command Palette (Cmd+K)"
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={togglePrivacyMode}
+              className={`p-2 rounded-lg cursor-pointer transition-colors ${
+                privacyMode
+                  ? "bg-indigo-100 text-indigo-700"
+                  : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+              }`}
+              title={privacyMode ? "Show Balances (Shift+P)" : "Hide Balances (Shift+P)"}
+            >
+              {privacyMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            </button>
             {liveItemsCount > 0 ? (
               <button
                 type="button"
@@ -470,11 +516,11 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
               <Wallet className="w-3.5 h-3.5 text-emerald-600" />
             </div>
             <div className="text-lg font-bold font-mono text-slate-900">
-              {formatCurrency(netWorth.netWorth, { decimals: 0 })}
+              {formatMoney(netWorth.netWorth, { decimals: 0 })}
             </div>
             <div className="flex items-center justify-between text-[10px] font-mono text-slate-500">
-              <span>Assets {formatCurrency(netWorth.totalAssets, { decimals: 0 })}</span>
-              <span>Debt {formatCurrency(netWorth.totalLiabilities, { decimals: 0 })}</span>
+              <span>Assets {formatMoney(netWorth.totalAssets, { decimals: 0 })}</span>
+              <span>Debt {formatMoney(netWorth.totalLiabilities, { decimals: 0 })}</span>
             </div>
           </button>
 
@@ -493,6 +539,18 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                   : "Local SQLite"}
             </span>
           </div>
+
+          {userEmail ? (
+            <div
+              className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center gap-2 text-[11px] text-slate-600"
+              title={`Signed in as ${userEmail}`}
+            >
+              <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 font-bold text-[10px] flex items-center justify-center uppercase shrink-0">
+                {userEmail.slice(0, 1)}
+              </span>
+              <span className="truncate font-medium">{userEmail}</span>
+            </div>
+          ) : null}
 
           {data.systemStatus.authEnabled ? (
             <button
@@ -555,6 +613,33 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
 
           {/* Right Action Buttons */}
           <div className="hidden sm:flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="px-2.5 py-2 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-500 hover:text-slate-800 text-xs inline-flex items-center gap-2 cursor-pointer transition-colors"
+              title="Open Command Palette (Cmd+K)"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Jump...</span>
+              <kbd className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-mono text-slate-500">
+                ⌘K
+              </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={togglePrivacyMode}
+              className={`px-2.5 py-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                privacyMode
+                  ? "bg-indigo-50 hover:bg-indigo-100 border-indigo-300 text-indigo-700"
+                  : "bg-white shadow-2xs hover:bg-slate-50 border-slate-200 text-slate-700"
+              }`}
+              title={privacyMode ? "Show Dollar Balances (Shift+P)" : "Hide Dollar Balances (Shift+P)"}
+            >
+              {privacyMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              <span className="hidden lg:inline">{privacyMode ? "Hidden" : "Privacy"}</span>
+            </button>
+
             {!data.hasDemoData && !hasAnyData ? (
               <button
                 type="button"
@@ -645,7 +730,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
           {isEarlyMonthBanner && previousMonth && activeTab === "overview" ? (
             <div className="px-4 py-2.5 rounded-2xl bg-sky-50/80 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-sky-900">
-                Early in <strong>{currentMonth.label}</strong> ({formatCurrency(currentMonth.spending, { decimals: 0 })} cleared so far) — jump to full <strong>{previousMonth.label}</strong> numbers anytime.
+                Early in <strong>{currentMonth.label}</strong> ({formatMoney(currentMonth.spending, { decimals: 0 })} cleared so far) — jump to full <strong>{previousMonth.label}</strong> numbers anytime.
               </span>
               <button
                 type="button"
@@ -771,7 +856,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                       currentMonth.net >= 0 ? "text-emerald-600" : "text-rose-600"
                     }`}
                   >
-                    {formatCurrency(currentMonth.net, { signed: true })}
+                    {formatMoney(currentMonth.net, { signed: true })}
                   </div>
                   <div className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1.5">
                     {currentMonth.net >= 0 ? (
@@ -781,7 +866,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                     )}
                     <span>
                       {previousMonth
-                        ? `Prev (${previousMonth.shortLabel}): ${formatCurrency(previousMonth.net, {
+                        ? `Prev (${previousMonth.shortLabel}): ${formatMoney(previousMonth.net, {
                             signed: true,
                             decimals: 0,
                           })}`
@@ -799,7 +884,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                     <ArrowDownLeft className="w-4 h-4 text-emerald-600" />
                   </div>
                   <div className="text-2xl font-bold font-mono text-slate-900 mt-2">
-                    {formatCurrency(currentMonth.income)}
+                    {formatMoney(currentMonth.income)}
                   </div>
                   <div className="text-[11px] text-slate-500 mt-1.5">
                     {incomeDeltaPct !== null && Math.abs(incomeDeltaPct) <= 500 ? (
@@ -808,7 +893,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                       </span>
                     ) : incomeDeltaAmt !== null && previousMonth ? (
                       <span className={incomeDeltaAmt >= 0 ? "text-emerald-600" : "text-rose-600"}>
-                        {formatCurrency(incomeDeltaAmt, { signed: true, decimals: 0 })} vs {previousMonth.shortLabel}
+                        {formatMoney(incomeDeltaAmt, { signed: true, decimals: 0 })} vs {previousMonth.shortLabel}
                       </span>
                     ) : (
                       <span>Paychecks, interest &amp; deposits</span>
@@ -825,7 +910,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                     <ArrowUpRight className="w-4 h-4 text-rose-600" />
                   </div>
                   <div className="text-2xl font-bold font-mono text-slate-900 mt-2">
-                    {formatCurrency(currentMonth.spending)}
+                    {formatMoney(currentMonth.spending)}
                   </div>
                   <div className="text-[11px] text-slate-500 mt-1.5">
                     {spendingDeltaPct !== null && Math.abs(spendingDeltaPct) <= 500 ? (
@@ -834,7 +919,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                       </span>
                     ) : spendingDeltaAmt !== null && previousMonth ? (
                       <span className={spendingDeltaAmt <= 0 ? "text-emerald-600" : "text-rose-600"}>
-                        {formatCurrency(spendingDeltaAmt, { signed: true, decimals: 0 })} vs {previousMonth.shortLabel}
+                        {formatMoney(spendingDeltaAmt, { signed: true, decimals: 0 })} vs {previousMonth.shortLabel}
                       </span>
                     ) : (
                       <span>Excludes internal CC transfers</span>
@@ -884,20 +969,20 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                           displaySts >= 0 ? "text-sky-700" : "text-rose-600"
                         }`}
                       >
-                        {formatCurrency(displaySts, { decimals: 0 })}
+                        {formatMoney(displaySts, { decimals: 0 })}
                       </div>
                       <div
                         className="text-[11px] text-slate-500 mt-1.5 truncate"
                         title="Checking or All Liquid Cash minus Credit Card balances, Upcoming 30-day Bills, and Monthly Goal Contributions"
                       >
                         {stsMode === "checking" ? "Checking" : "Cash"}{" "}
-                        {formatCurrency(displayCash, { decimals: 0 })} − Cards{" "}
-                        {formatCurrency(safeToSpend.creditCardDebt, { decimals: 0 })}
+                        {formatMoney(displayCash, { decimals: 0 })} − Cards{" "}
+                        {formatMoney(safeToSpend.creditCardDebt, { decimals: 0 })}
                         {safeToSpend.upcomingBills30d > 0
-                          ? ` − Bills ${formatCurrency(safeToSpend.upcomingBills30d, { decimals: 0 })}`
+                          ? ` − Bills ${formatMoney(safeToSpend.upcomingBills30d, { decimals: 0 })}`
                           : ""}
                         {safeToSpend.monthlyGoalSavings > 0
-                          ? ` − Goals ${formatCurrency(safeToSpend.monthlyGoalSavings, { decimals: 0 })}`
+                          ? ` − Goals ${formatMoney(safeToSpend.monthlyGoalSavings, { decimals: 0 })}`
                           : ""}
                       </div>
                     </div>
@@ -963,9 +1048,11 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                                     : "text-sky-600"
                               }`}
                             />
-                            <span className="truncate">{al.title}</span>
+                            <span className="truncate">{redactText(al.title)}</span>
                           </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5 truncate">{al.detail}</div>
+                          <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                            {redactText(al.detail)}
+                          </div>
                         </button>
                       ))}
                     </div>
@@ -1067,8 +1154,8 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                             <div className="flex items-center justify-between text-xs">
                               <span className="font-medium text-slate-700 truncate">{g.name}</span>
                               <span className="font-mono text-slate-600 shrink-0">
-                                {formatCurrency(g.effectiveCurrentAmount, { decimals: 0 })} /{" "}
-                                {formatCurrency(g.targetAmount, { decimals: 0 })}{" "}
+                                {formatMoney(g.effectiveCurrentAmount, { decimals: 0 })} /{" "}
+                                {formatMoney(g.targetAmount, { decimals: 0 })}{" "}
                                 <span className="text-slate-500">({g.progressPct}%)</span>
                               </span>
                             </div>
@@ -1095,7 +1182,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                         <h2 className="text-sm font-semibold text-slate-900">Upcoming Bills</h2>
                         {data.monthlyRecurringTotal > 0 ? (
                           <span className="text-[11px] font-mono text-slate-500">
-                            • {formatCurrency(data.monthlyRecurringTotal, { decimals: 0 })}/mo recurring
+                            • {formatMoney(data.monthlyRecurringTotal, { decimals: 0 })}/mo recurring
                           </span>
                         ) : null}
                       </div>
@@ -1146,7 +1233,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                               </div>
                             </div>
                             <span className="font-mono font-semibold text-slate-900 shrink-0">
-                              {formatCurrency(bill.lastAmount)}
+                              {formatMoney(bill.lastAmount)}
                             </span>
                           </button>
                         ))}
@@ -1202,8 +1289,8 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                               }`}
                             >
                               {isInc
-                                ? `+${formatCurrency(Math.abs(tx.amount))}`
-                                : `-${formatCurrency(tx.amount)}`}
+                                ? `+${formatMoney(Math.abs(tx.amount))}`
+                                : `-${formatMoney(tx.amount)}`}
                             </span>
                           </div>
                         );
@@ -1327,12 +1414,35 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
               notificationSettings={data.notificationSettings}
               netWorth={data.netWorth}
               netWorthHistory={data.netWorthHistory}
+              cashYield={data.cashYield}
               onRefresh={() => refreshData()}
               onNotify={notify}
             />
           ) : null}
         </main>
       </div>
+
+      {/* Command Palette (Cmd+K) */}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        data={data}
+        privacyMode={privacyMode}
+        reviewCount={reviewCount}
+        liveItemsCount={liveItemsCount}
+        onTogglePrivacy={togglePrivacyMode}
+        onSyncAll={() => void handleSyncAll()}
+        onNavigateTab={(tab) => setActiveTab(tab)}
+        onInspectBudget={(cat) => {
+          setBudgetInspectJump(cat);
+          setActiveTab("budgets");
+        }}
+        onJumpTransactions={(opts) => jumpToTransactions(opts)}
+        onJumpRecurring={(merchantKey) => {
+          setRecurringHighlightKey(merchantKey);
+          setActiveTab("recurring");
+        }}
+      />
 
       {/* Mobile Sticky Bottom PWA Nav Bar */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/90 px-1 py-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] grid grid-cols-7 gap-0.5 shadow-lg shadow-slate-900/5">

@@ -1,0 +1,404 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  BarChart3,
+  Download,
+  Eye,
+  EyeOff,
+  Landmark,
+  LayoutDashboard,
+  ListFilter,
+  PiggyBank,
+  RefreshCw,
+  Repeat,
+  Search,
+  Sparkles,
+  Target,
+  X,
+} from "lucide-react";
+import type { CategoryName, DashboardPayload } from "@/types/finance";
+import { formatShortDate } from "@/lib/format";
+import { useMoney } from "@/components/PrivacyProvider";
+
+export type CommandTabId =
+  | "overview"
+  | "transactions"
+  | "recurring"
+  | "budgets"
+  | "goals"
+  | "reports"
+  | "accounts";
+
+interface CommandItem {
+  id: string;
+  section: string;
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  keywords?: string;
+  icon: "nav" | "action" | "account" | "category" | "merchant" | "tx" | "goal" | "bill";
+  run: () => void;
+}
+
+interface CommandPaletteProps {
+  open: boolean;
+  onClose: () => void;
+  data: DashboardPayload;
+  privacyMode: boolean;
+  reviewCount: number;
+  liveItemsCount: number;
+  onTogglePrivacy: () => void;
+  onSyncAll: () => void;
+  onNavigateTab: (tab: CommandTabId) => void;
+  onInspectBudget: (category: CategoryName) => void;
+  onJumpTransactions: (opts: {
+    category?: CategoryName;
+    search?: string;
+    scope?: "month" | "all";
+    openTxId?: string;
+    openReview?: boolean;
+  }) => void;
+  onJumpRecurring: (merchantKey: string) => void;
+}
+
+export default function CommandPalette({
+  open,
+  onClose,
+  data,
+  privacyMode,
+  reviewCount,
+  liveItemsCount,
+  onTogglePrivacy,
+  onSyncAll,
+  onNavigateTab,
+  onInspectBudget,
+  onJumpTransactions,
+  onJumpRecurring,
+}: CommandPaletteProps) {
+  const [query, setQuery] = useState("");
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const { formatMoney } = useMoney();
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setSelectedIdx(0);
+    const id = setTimeout(() => inputRef.current?.focus(), 20);
+    return () => clearTimeout(id);
+  }, [open]);
+
+  const allItems = useMemo<CommandItem[]>(() => {
+    const list: CommandItem[] = [
+      {
+        id: "action-privacy",
+        section: "Quick Actions",
+        title: privacyMode ? "Show Balances (Disable Privacy Mode)" : "Hide Balances (Privacy Mode)",
+        subtitle: "Shortcut: Shift+P",
+        badge: "Action",
+        keywords: "privacy blur hide mask dollars",
+        icon: "action",
+        run: () => onTogglePrivacy(),
+      },
+      {
+        id: "action-backup",
+        section: "Quick Actions",
+        title: "Download Full JSON Backup",
+        subtitle: "Export budgets, rules, nicknames, splits, goals & snapshots",
+        badge: "Export",
+        keywords: "backup json export restore data",
+        icon: "action",
+        run: () => {
+          window.location.href = "/api/backup";
+        },
+      },
+    ];
+
+    if (liveItemsCount > 0) {
+      list.push({
+        id: "action-sync",
+        section: "Quick Actions",
+        title: "Sync Connected Banks Now",
+        subtitle: "Refresh balances & transactions via Plaid",
+        badge: "Plaid",
+        keywords: "refresh pull sync banks",
+        icon: "action",
+        run: () => onSyncAll(),
+      });
+    }
+
+    if (reviewCount > 0) {
+      list.push({
+        id: "action-review",
+        section: "Quick Actions",
+        title: `Open Needs Review Queue (${reviewCount})`,
+        subtitle: "Match P2P paybacks & categorize Other items",
+        badge: "Queue",
+        keywords: "needs review p2p venmo zelle refund other",
+        icon: "action",
+        run: () => onJumpTransactions({ openReview: true }),
+      });
+    }
+
+    const tabs: Array<{ id: CommandTabId; title: string; subtitle: string }> = [
+      { id: "overview", title: "Overview", subtitle: "KPIs, Net Worth, Safe to Spend, Alerts" },
+      { id: "transactions", title: "Transactions", subtitle: "Search, filter date/$, rules & splits" },
+      { id: "recurring", title: "Recurring & Bills", subtitle: "Cash runway, Bill Calendar, subscriptions" },
+      { id: "budgets", title: "Budgets", subtitle: "Monthly limits, rollover & spend breakdown" },
+      { id: "goals", title: "Goals", subtitle: "Savings & debt payoff targets" },
+      { id: "reports", title: "Reports & Insights", subtitle: "Annual reports, merchants & #tags" },
+      { id: "accounts", title: "Accounts & Net Worth", subtitle: "Connected banks, APY yield, Debt Simulator & Backup" },
+    ];
+    for (const t of tabs) {
+      list.push({
+        id: `nav-${t.id}`,
+        section: "Views",
+        title: t.title,
+        subtitle: t.subtitle,
+        badge: "Tab",
+        icon: "nav",
+        run: () => onNavigateTab(t.id),
+      });
+    }
+
+    for (const acc of data.accounts) {
+      list.push({
+        id: `acc-${acc.id}`,
+        section: "Accounts",
+        title: `${acc.name}${acc.mask ? ` ••${acc.mask}` : ""}`,
+        subtitle: `${acc.institutionName} • ${formatMoney(acc.currentBalance)}${
+          acc.apy !== null && acc.apy !== undefined ? ` • ${acc.apy.toFixed(2)}% APY` : ""
+        }`,
+        badge: acc.type,
+        keywords: `${acc.originalName ?? ""} ${acc.officialName ?? ""} account`,
+        icon: "account",
+        run: () => onNavigateTab("accounts"),
+      });
+    }
+
+    for (const cat of data.categoryBreakdown) {
+      list.push({
+        id: `cat-${cat.category}`,
+        section: "Categories",
+        title: cat.category,
+        subtitle: `${formatMoney(cat.spent, { decimals: 0 })} spent this month (${cat.transactionCount} items)`,
+        badge: "Budget",
+        keywords: "budget spend category",
+        icon: "category",
+        run: () => onInspectBudget(cat.category),
+      });
+    }
+
+    for (const bill of [...data.recurringExpenses, ...data.recurringIncome].slice(0, 20)) {
+      list.push({
+        id: `rec-${bill.direction}-${bill.merchantKey}`,
+        section: "Recurring",
+        title: bill.merchantName,
+        subtitle: `${formatMoney(bill.lastAmount)}/${bill.cadence} • Next ${formatShortDate(bill.nextExpectedDate)}`,
+        badge: bill.direction,
+        keywords: bill.category,
+        icon: "bill",
+        run: () => onJumpRecurring(bill.merchantKey),
+      });
+    }
+
+    for (const g of data.goals) {
+      list.push({
+        id: `goal-${g.id}`,
+        section: "Goals",
+        title: g.name,
+        subtitle: `${formatMoney(g.effectiveCurrentAmount, { decimals: 0 })} of ${formatMoney(g.targetAmount, { decimals: 0 })} (${Math.round(g.progressPct)}%)`,
+        badge: "Goal",
+        icon: "goal",
+        run: () => onNavigateTab("goals"),
+      });
+    }
+
+    for (const m of data.merchantInsights.slice(0, 25)) {
+      list.push({
+        id: `merch-${m.merchantKey}`,
+        section: "Top Merchants",
+        title: m.merchantName,
+        subtitle: `${formatMoney(m.totalSpent, { decimals: 0 })} across ${m.transactionCount} charges • ${m.category}`,
+        badge: "Merchant",
+        icon: "merchant",
+        run: () => onJumpTransactions({ search: m.merchantName, scope: "all" }),
+      });
+    }
+
+    for (const tx of data.transactions.slice(0, 40)) {
+      list.push({
+        id: `tx-${tx.id}`,
+        section: "Recent Transactions",
+        title: tx.merchantName || tx.name,
+        subtitle: `${formatShortDate(tx.date)} • ${tx.accountName} • ${tx.category} • ${formatMoney(Math.abs(tx.amount))}`,
+        badge: tx.amount < 0 ? "Credit" : "Charge",
+        keywords: `${tx.name} ${(tx.tags ?? []).join(" ")} ${tx.notes ?? ""}`,
+        icon: "tx",
+        run: () => onJumpTransactions({ openTxId: tx.id, scope: "all" }),
+      });
+    }
+
+    return list;
+  }, [
+    data,
+    privacyMode,
+    reviewCount,
+    liveItemsCount,
+    formatMoney,
+    onTogglePrivacy,
+    onSyncAll,
+    onNavigateTab,
+    onInspectBudget,
+    onJumpTransactions,
+    onJumpRecurring,
+  ]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) {
+      // Show compact curated defaults when empty
+      return allItems
+        .filter((i) => i.section === "Quick Actions" || i.section === "Views")
+        .slice(0, 12);
+    }
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return allItems
+      .filter((item) => {
+        const hay = `${item.section} ${item.title} ${item.subtitle ?? ""} ${item.keywords ?? ""}`.toLowerCase();
+        return tokens.every((tok) => hay.includes(tok));
+      })
+      .slice(0, 14);
+  }, [allItems, query]);
+
+  useEffect(() => {
+    setSelectedIdx(0);
+  }, [query]);
+
+  if (!open) return null;
+
+  const renderIcon = (item: CommandItem) => {
+    if (item.id === "action-privacy") {
+      return privacyMode ? <Eye className="w-4 h-4 text-emerald-600" /> : <EyeOff className="w-4 h-4 text-slate-500" />;
+    }
+    if (item.id === "action-sync") return <RefreshCw className="w-4 h-4 text-sky-600" />;
+    if (item.id === "action-backup") return <Download className="w-4 h-4 text-indigo-600" />;
+    if (item.id === "action-review") return <Sparkles className="w-4 h-4 text-amber-600" />;
+    switch (item.icon) {
+      case "nav":
+        return <LayoutDashboard className="w-4 h-4 text-emerald-600" />;
+      case "account":
+        return <Landmark className="w-4 h-4 text-sky-600" />;
+      case "category":
+        return <PiggyBank className="w-4 h-4 text-indigo-600" />;
+      case "bill":
+        return <Repeat className="w-4 h-4 text-pink-600" />;
+      case "goal":
+        return <Target className="w-4 h-4 text-emerald-600" />;
+      case "merchant":
+        return <BarChart3 className="w-4 h-4 text-violet-600" />;
+      default:
+        return <ListFilter className="w-4 h-4 text-slate-500" />;
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-start justify-center pt-16 sm:pt-24 px-4"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setSelectedIdx((i) => (filtered.length > 0 ? (i + 1) % filtered.length : 0));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setSelectedIdx((i) =>
+              filtered.length > 0 ? (i - 1 + filtered.length) % filtered.length : 0
+            );
+          } else if (e.key === "Enter" && filtered[selectedIdx]) {
+            e.preventDefault();
+            filtered[selectedIdx].run();
+            onClose();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+          }
+        }}
+        className="w-full max-w-xl rounded-2xl bg-white border border-slate-300 shadow-2xl overflow-hidden"
+      >
+        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200">
+          <Search className="w-4 h-4 text-slate-400 shrink-0" />
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Jump to merchant, transaction, budget, account, or action..."
+            className="flex-1 text-sm text-slate-900 placeholder-slate-400 outline-none bg-transparent"
+          />
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded text-slate-400 hover:text-slate-800 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+          {filtered.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-500">
+              No matches for &ldquo;{query}&rdquo;.
+            </div>
+          ) : (
+            filtered.map((item, idx) => {
+              const selected = idx === selectedIdx;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onMouseEnter={() => setSelectedIdx(idx)}
+                  onClick={() => {
+                    item.run();
+                    onClose();
+                  }}
+                  className={`w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                    selected ? "bg-emerald-50/90" : "hover:bg-slate-50"
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center shrink-0">
+                      {renderIcon(item)}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 truncate">
+                        {item.title}
+                      </div>
+                      {item.subtitle ? (
+                        <div className="text-[11px] text-slate-500 truncate">{item.subtitle}</div>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium capitalize">
+                      {item.badge || item.section}
+                    </span>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        <div className="px-4 py-2 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-500">
+          <span>↑↓ Navigate • ↵ Select • Esc Close</span>
+          <span>⌘K Palette • Shift+P Privacy Mode</span>
+        </div>
+      </div>
+    </div>
+  );
+}

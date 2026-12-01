@@ -29,10 +29,11 @@ import {
   type RecurringStream,
   type SafeToSpendSummary,
 } from "@/types/finance";
-import { formatCurrency, formatShortDate, getLocalIsoDate } from "@/lib/format";
+import { formatShortDate, getLocalIsoDate } from "@/lib/format";
 import { projectRecurringEventsForMonth } from "@/lib/recurring";
 import { buildLiabilityDueStreams, computeCashRunway } from "@/lib/cashflowPlanner";
 import { CashRunwayChart } from "@/components/Charts";
+import { useMoney } from "@/components/PrivacyProvider";
 
 interface RecurringViewProps {
   expenses: RecurringStream[];
@@ -81,6 +82,7 @@ export default function RecurringView({
   onRefresh,
   onNotify,
 }: RecurringViewProps) {
+  const { formatMoney: formatCurrency } = useMoney();
   const [showInactive, setShowInactive] = useState(false);
   const [updatingKey, setUpdatingKey] = useState<string | null>(null);
   const [runwayMode, setRunwayMode] = useState<"checking" | "all">("checking");

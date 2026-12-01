@@ -94,6 +94,7 @@ export interface AccountRecord {
   availableBalance: number | null;
   limitAmount: number | null;
   isoCurrencyCode: string;
+  apy?: number | null;
   hidden: boolean;
   updatedAt: number;
 }
@@ -375,7 +376,8 @@ export type AlertKind =
   | "bill_due"
   | "duplicate"
   | "large_tx"
-  | "low_safe_to_spend";
+  | "low_safe_to_spend"
+  | "low_yield_cash";
 
 export interface SmartAlertRecord {
   id: string;
@@ -409,6 +411,46 @@ export interface PlaidStatusInfo {
   hasRedirectUri: boolean;
 }
 
+export interface ScheduleRunSummary {
+  syncedItems?: number;
+  totalAdded?: number;
+  alertsDispatched?: number;
+  sentWebhook?: boolean;
+  sentEmail?: boolean;
+  errors?: string[];
+}
+
+export interface ScheduleRunRecord {
+  executionId: string;
+  scheduleName: string;
+  status: string;
+  ranAt: number;
+  summary: ScheduleRunSummary | null;
+}
+
+export interface CashYieldAccountItem {
+  accountId: string;
+  name: string;
+  subtype: string | null;
+  balance: number;
+  apy: number | null;
+  annualInterest: number;
+  potentialAnnualInterest: number;
+  isIdleSavings: boolean;
+}
+
+export interface CashYieldSummary {
+  totalCash: number;
+  trackedYieldCash: number;
+  weightedAvgApy: number;
+  projectedAnnualInterest: number;
+  idleSavingsBalance: number;
+  idleAccountNames: string[];
+  potentialExtraAnnualInterest: number;
+  benchmarkApy: number;
+  accounts: CashYieldAccountItem[];
+}
+
 export interface SystemStatusInfo {
   authEnabled: boolean;
   authMode: "google" | "password" | "both" | "none";
@@ -417,6 +459,7 @@ export interface SystemStatusInfo {
   hasWebhookUrl: boolean;
   hasAlertChannel: boolean;
   lastScheduledSyncAt: number | null;
+  scheduleRuns?: ScheduleRunRecord[];
 }
 
 export interface InvestmentHoldingRecord {
@@ -519,6 +562,7 @@ export interface DashboardPayload {
   netWorth: NetWorthSummary;
   netWorthHistory: NetWorthSnapshotRecord[];
   safeToSpend: SafeToSpendSummary;
+  cashYield?: CashYieldSummary;
   items: PlaidItemRecord[];
   accounts: AccountRecord[];
   manualAssets: ManualAssetRecord[];

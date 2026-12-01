@@ -7,6 +7,7 @@ import {
   buildNetWorthHistory,
   computeAnalytics,
   computeAnnualReports,
+  computeCashYieldSummary,
   computeGoalsProgress,
   computeMerchantInsights,
   computeSafeToSpend,
@@ -35,6 +36,8 @@ import {
   type PlaidItemRecord,
   type RecurringCadence,
   type RecurringOverride,
+  type ScheduleRunRecord,
+  type ScheduleRunSummary,
   type SystemStatusInfo,
   type TransactionRecord,
   type TransactionSplitRecord,
@@ -111,7 +114,7 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     db.execute(`
       SELECT a.id, a.item_id, p.institution_name, a.plaid_account_id, a.name, a.custom_name, a.official_name,
              a.mask, a.type, a.subtype, a.current_balance, a.available_balance, a.limit_amount,
-             a.iso_currency_code, a.hidden, a.updated_at
+             a.iso_currency_code, a.apy, a.hidden, a.updated_at
       FROM accounts a
       JOIN plaid_items p ON p.id = a.item_id
       ORDER BY a.type ASC, a.current_balance DESC
@@ -170,7 +173,10 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
       FROM notification_settings WHERE id = 'default'
     `),
     db.execute(`
-      SELECT ran_at FROM schedule_runs ORDER BY ran_at DESC LIMIT 1
+      SELECT execution_id, schedule_name, status, summary, ran_at
+      FROM schedule_runs
+      ORDER BY ran_at DESC
+      LIMIT 7
     `),
   ]);
 
@@ -205,6 +211,7 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
       availableBalance: r.available_balance !== null ? Number(r.available_balance) : null,
       limitAmount: r.limit_amount !== null ? Number(r.limit_amount) : null,
       isoCurrencyCode: String(r.iso_currency_code),
+      apy: r.apy !== null && r.apy !== undefined ? Number(r.apy) : null,
       hidden: Number(r.hidden) === 1,
       updatedAt: Number(r.updated_at),
     };
@@ -441,6 +448,8 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     goals,
   });
 
+  const cashYield = computeCashYieldSummary(accounts);
+
   const alerts = computeSmartAlerts({
     transactions,
     selectedMonth: analytics.selectedMonth,
@@ -448,6 +457,7 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     upcomingBills: recurring.upcomingBills,
     priceHikes: recurring.priceHikes,
     safeToSpend,
+    cashYield,
     hasAccounts: accounts.some((a) => !a.hidden),
     largeTxThreshold: notificationSettings.largeTxThreshold,
   });
@@ -463,6 +473,24 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
   const allCategories = Array.from(allCategorySet);
   const expenseCategories = allCategories.filter((c) => c !== "Income" && c !== "Transfer");
 
+  const scheduleRuns: ScheduleRunRecord[] = schedRes.rows.map((r) => {
+    let parsedSummary: ScheduleRunSummary | null = null;
+    if (r.summary && typeof r.summary === "string") {
+      try {
+        parsedSummary = JSON.parse(r.summary) as ScheduleRunSummary;
+      } catch {
+        parsedSummary = null;
+      }
+    }
+    return {
+      executionId: String(r.execution_id),
+      scheduleName: String(r.schedule_name),
+      status: String(r.status),
+      ranAt: Number(r.ran_at),
+      summary: parsedSummary,
+    };
+  });
+
   const systemStatus: SystemStatusInfo = {
     authEnabled: isAuthEnabled(),
     authMode: getAuthMode(),
@@ -473,7 +501,8 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
       notificationSettings.webhookUrl ||
         (process.env.RESEND_API_KEY?.trim() && notificationSettings.emailTo)
     ),
-    lastScheduledSyncAt: schedRes.rows[0]?.ran_at ? Number(schedRes.rows[0].ran_at) : null,
+    lastScheduledSyncAt: scheduleRuns[0]?.ranAt ?? null,
+    scheduleRuns,
   };
 
   return {
@@ -483,6 +512,7 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     ...analytics,
     netWorthHistory,
     safeToSpend,
+    cashYield,
     items,
     accounts,
     manualAssets,

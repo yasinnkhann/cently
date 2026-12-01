@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { PrivacyProvider } from "@/components/PrivacyProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -34,7 +35,7 @@ export default function RootLayout({
         suppressHydrationWarning
         className="bg-[#f6f8fc] text-slate-900 antialiased selection:bg-emerald-500/20 selection:text-emerald-900"
       >
-        {children}
+        <PrivacyProvider>{children}</PrivacyProvider>
       </body>
     </html>
   );

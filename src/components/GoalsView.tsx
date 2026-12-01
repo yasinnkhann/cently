@@ -14,7 +14,8 @@ import {
   X,
 } from "lucide-react";
 import type { AccountRecord, FinancialGoalRecord, GoalType } from "@/types/finance";
-import { formatCurrency, formatShortDate } from "@/lib/format";
+import { formatShortDate } from "@/lib/format";
+import { useMoney } from "@/components/PrivacyProvider";
 
 interface GoalsViewProps {
   goals: FinancialGoalRecord[];
@@ -40,6 +41,7 @@ export default function GoalsView({
   onRefresh,
   onNotify,
 }: GoalsViewProps) {
+  const { formatMoney: formatCurrency } = useMoney();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<FinancialGoalRecord | null>(null);
   const [name, setName] = useState("");

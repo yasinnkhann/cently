@@ -20,7 +20,8 @@ import {
   type MerchantInsightRecord,
   type TransactionRecord,
 } from "@/types/finance";
-import { formatCurrency, formatShortDate } from "@/lib/format";
+import { formatShortDate } from "@/lib/format";
+import { useMoney } from "@/components/PrivacyProvider";
 
 interface ReportsViewProps {
   annualReports: AnnualReportSummary[];
@@ -39,6 +40,7 @@ export default function ReportsView({
   onJumpToTag,
   onInspectMerchant,
 }: ReportsViewProps) {
+  const { formatMoney: formatCurrency } = useMoney();
   const [selectedYear, setSelectedYear] = useState<string>(
     annualReports[0]?.year ?? String(new Date().getFullYear())
   );

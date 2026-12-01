@@ -4,6 +4,8 @@ import {
   type AccountRecord,
   type AnnualReportSummary,
   type BudgetRecord,
+  type CashYieldAccountItem,
+  type CashYieldSummary,
   type CategoryBreakdown,
   type CategoryName,
   type CustomCategoryRecord,
@@ -841,6 +843,74 @@ export function buildNetWorthHistory(input: {
   return estimated.sort((a, b) => a.date.localeCompare(b.date));
 }
 
+export function computeCashYieldSummary(
+  accounts: AccountRecord[],
+  benchmarkApy = 4.2
+): CashYieldSummary {
+  const depository = accounts.filter(
+    (a) => !a.hidden && a.type === "depository" && a.currentBalance > 0
+  );
+
+  let totalCash = 0;
+  let trackedYieldCash = 0;
+  let projectedAnnualInterest = 0;
+  let idleSavingsBalance = 0;
+  let potentialExtraAnnualInterest = 0;
+  const idleAccountNames: string[] = [];
+
+  const items: CashYieldAccountItem[] = depository.map((acc) => {
+    const bal = acc.currentBalance;
+    const apy = acc.apy !== undefined && acc.apy !== null && Number.isFinite(acc.apy) ? acc.apy : null;
+    const annualInterest = apy !== null ? Number((bal * (apy / 100)).toFixed(2)) : 0;
+    const potentialAnnualInterest = Number((bal * (benchmarkApy / 100)).toFixed(2));
+
+    totalCash += bal;
+    if (apy !== null) {
+      trackedYieldCash += bal;
+      projectedAnnualInterest += annualInterest;
+    }
+
+    const sub = (acc.subtype ?? "").toLowerCase();
+    const isSavingsLike = sub === "savings" || sub === "money market" || sub === "cd";
+    const assumedBaseline = apy ?? 0.05;
+    const isIdleSavings = isSavingsLike && bal >= 5000 && (apy === null || apy < 2.0);
+    if (isIdleSavings) {
+      idleSavingsBalance += bal;
+      idleAccountNames.push(acc.name);
+      potentialExtraAnnualInterest += Math.max(
+        0,
+        bal * ((benchmarkApy - assumedBaseline) / 100)
+      );
+    }
+
+    return {
+      accountId: acc.id,
+      name: acc.name,
+      subtype: acc.subtype,
+      balance: Number(bal.toFixed(2)),
+      apy,
+      annualInterest,
+      potentialAnnualInterest,
+      isIdleSavings,
+    };
+  });
+
+  const weightedAvgApy =
+    totalCash > 0 ? Number(((projectedAnnualInterest / totalCash) * 100).toFixed(2)) : 0;
+
+  return {
+    totalCash: Number(totalCash.toFixed(2)),
+    trackedYieldCash: Number(trackedYieldCash.toFixed(2)),
+    weightedAvgApy,
+    projectedAnnualInterest: Number(projectedAnnualInterest.toFixed(2)),
+    idleSavingsBalance: Number(idleSavingsBalance.toFixed(2)),
+    idleAccountNames,
+    potentialExtraAnnualInterest: Number(potentialExtraAnnualInterest.toFixed(2)),
+    benchmarkApy,
+    accounts: items,
+  };
+}
+
 export function computeSmartAlerts(input: {
   transactions: TransactionRecord[];
   selectedMonth: string;
@@ -848,6 +918,7 @@ export function computeSmartAlerts(input: {
   upcomingBills: RecurringStream[];
   priceHikes: RecurringStream[];
   safeToSpend: SafeToSpendSummary;
+  cashYield?: CashYieldSummary;
   hasAccounts: boolean;
   largeTxThreshold?: number;
 }): SmartAlertRecord[] {
@@ -965,6 +1036,25 @@ export function computeSmartAlerts(input: {
       kind: "low_safe_to_spend",
       title: `Safe to Spend is negative (-$${Math.abs(Math.round(input.safeToSpend.safeToSpend))})`,
       detail: "Credit card balances, upcoming bills, and goal contributions exceed liquid cash.",
+      targetTab: "accounts",
+    });
+  }
+
+  if (
+    input.cashYield &&
+    input.cashYield.idleSavingsBalance >= 5000 &&
+    input.cashYield.potentialExtraAnnualInterest >= 100
+  ) {
+    alerts.push({
+      id: "low-yield-cash",
+      severity: "info",
+      kind: "low_yield_cash",
+      title: `~$${Math.round(input.cashYield.potentialExtraAnnualInterest).toLocaleString()}/yr idle savings opportunity`,
+      detail: `${input.cashYield.idleAccountNames.join(", ")} ($${Math.round(
+        input.cashYield.idleSavingsBalance
+      ).toLocaleString()}): set your APY in Accounts or consider a ~${input.cashYield.benchmarkApy.toFixed(
+        1
+      )}% HYSA.`,
       targetTab: "accounts",
     });
   }

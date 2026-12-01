@@ -87,6 +87,7 @@ async function initSchema(db: Client): Promise<void> {
       available_balance REAL,
       limit_amount REAL,
       iso_currency_code TEXT NOT NULL DEFAULT 'USD',
+      apy REAL,
       hidden INTEGER NOT NULL DEFAULT 0,
       updated_at INTEGER NOT NULL
     );
@@ -118,6 +119,9 @@ async function initSchema(db: Client): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date DESC);
     CREATE INDEX IF NOT EXISTS idx_tx_account ON transactions(account_id);
     CREATE INDEX IF NOT EXISTS idx_tx_merchant ON transactions(normalized_merchant);
+    CREATE INDEX IF NOT EXISTS idx_tx_active_date ON transactions(is_transfer, is_excluded, date DESC);
+    CREATE INDEX IF NOT EXISTS idx_tx_category_date ON transactions(category, date DESC);
+    CREATE INDEX IF NOT EXISTS idx_tx_user_category_date ON transactions(user_category, date DESC);
 
     CREATE TABLE IF NOT EXISTS category_rules (
       id TEXT PRIMARY KEY,
@@ -283,6 +287,9 @@ async function initSchema(db: Client): Promise<void> {
   const accCols = await db.execute("PRAGMA table_info(accounts)");
   if (!accCols.rows.some((r) => String(r.name) === "custom_name")) {
     await db.execute("ALTER TABLE accounts ADD COLUMN custom_name TEXT");
+  }
+  if (!accCols.rows.some((r) => String(r.name) === "apy")) {
+    await db.execute("ALTER TABLE accounts ADD COLUMN apy REAL");
   }
 
   const recOverrideCols = await db.execute("PRAGMA table_info(recurring_overrides)");
