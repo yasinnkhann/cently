@@ -198,9 +198,9 @@ export default function RecurringView({
     <div className="space-y-5">
       {/* Top KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Monthly Recurring</div>
-          <div className="text-2xl font-bold font-mono text-white mt-1">
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Monthly Recurring</div>
+          <div className="text-2xl font-bold font-mono text-slate-900 mt-1">
             {formatCurrency(monthlyTotal)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
@@ -208,17 +208,17 @@ export default function RecurringView({
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Annualized Cost</div>
-          <div className="text-2xl font-bold font-mono text-rose-400 mt-1">
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Annualized Cost</div>
+          <div className="text-2xl font-bold font-mono text-rose-600 mt-1">
             {formatCurrency(annualTotal, { decimals: 0 })}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">Projected 12-month fixed spend</div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Due Next 30 Days</div>
-          <div className="text-2xl font-bold font-mono text-sky-400 mt-1">
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Due Next 30 Days</div>
+          <div className="text-2xl font-bold font-mono text-sky-600 mt-1">
             {formatCurrency(
               upcomingBills.reduce((s, b) => s + b.lastAmount, 0),
               { decimals: 0 }
@@ -229,11 +229,11 @@ export default function RecurringView({
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Price Hikes Spotted</div>
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Price Hikes Spotted</div>
           <div
             className={`text-2xl font-bold font-mono mt-1 ${
-              priceHikes.length > 0 ? "text-amber-400" : "text-emerald-400"
+              priceHikes.length > 0 ? "text-amber-600" : "text-emerald-600"
             }`}
           >
             {priceHikes.length}
@@ -246,8 +246,8 @@ export default function RecurringView({
 
       {/* Price Hike Alert Banner */}
       {priceHikes.length > 0 ? (
-        <div className="p-4 rounded-2xl bg-amber-950/35 border border-amber-500/35 space-y-2.5">
-          <div className="flex items-center gap-2 text-amber-300 text-xs font-semibold uppercase tracking-wider">
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 space-y-2.5">
+          <div className="flex items-center gap-2 text-amber-700 text-xs font-semibold uppercase tracking-wider">
             <AlertTriangle className="w-4 h-4" />
             Subscription Price Increases Detected
           </div>
@@ -255,13 +255,13 @@ export default function RecurringView({
             {priceHikes.map((hike) => (
               <div
                 key={hike.merchantKey}
-                className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#0e141f] border border-amber-500/20 text-xs"
+                className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white border border-amber-200 text-xs"
               >
                 <div>
-                  <div className="font-semibold text-white">{hike.merchantName}</div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
+                  <div className="font-semibold text-slate-900">{hike.merchantName}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
                     Increased by{" "}
-                    <span className="text-amber-300 font-mono font-semibold">
+                    <span className="text-amber-700 font-mono font-semibold">
                       +{formatCurrency(hike.priceChangeAmount)} (+{hike.priceChangePct}%)
                     </span>{" "}
                     on {formatShortDate(hike.lastDate)}
@@ -271,7 +271,7 @@ export default function RecurringView({
                   <div className="text-slate-500 line-through text-[10px]">
                     {formatCurrency(hike.lastAmount - hike.priceChangeAmount)}
                   </div>
-                  <div className="text-amber-300 font-bold">{formatCurrency(hike.lastAmount)}</div>
+                  <div className="text-amber-700 font-bold">{formatCurrency(hike.lastAmount)}</div>
                 </div>
               </div>
             ))}
@@ -280,13 +280,13 @@ export default function RecurringView({
       ) : null}
 
       {/* Monthly Bill Calendar */}
-      <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-4">
+      <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-sky-400" />
+            <Calendar className="w-4 h-4 text-sky-600" />
             <div>
-              <h3 className="text-sm font-semibold text-white">Bill &amp; Paycheck Calendar</h3>
-              <p className="text-[11px] text-slate-400">
+              <h3 className="text-sm font-semibold text-slate-900">Bill &amp; Paycheck Calendar</h3>
+              <p className="text-[11px] text-slate-500">
                 Click any date to inspect bills or paychecks expected that day
               </p>
             </div>
@@ -294,29 +294,29 @@ export default function RecurringView({
 
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-3 text-[11px] font-mono">
-              <span className="text-rose-300">
+              <span className="text-rose-700">
                 Bills: <strong>{formatCurrency(calendarData.monthBillsTotal, { decimals: 0 })}</strong>
               </span>
               {calendarData.monthIncomeTotal > 0 ? (
-                <span className="text-emerald-300">
+                <span className="text-emerald-700">
                   Income: <strong>+{formatCurrency(calendarData.monthIncomeTotal, { decimals: 0 })}</strong>
                 </span>
               ) : null}
             </div>
 
-            <div className="inline-flex items-center rounded-lg bg-[#0c121d] border border-slate-800 p-0.5">
+            <div className="inline-flex items-center rounded-lg bg-slate-50 border border-slate-200 p-0.5">
               <button
                 type="button"
                 onClick={() => {
                   setCalMonth((m) => shiftYearMonth(m, -1));
                   setSelectedDay(null);
                 }}
-                className="p-1.5 rounded text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                className="p-1.5 rounded text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
                 title="Previous month"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
-              <span className="px-2.5 text-xs font-semibold text-white min-w-[110px] text-center">
+              <span className="px-2.5 text-xs font-semibold text-slate-900 min-w-[110px] text-center">
                 {calendarData.monthLabel}
               </span>
               <button
@@ -325,7 +325,7 @@ export default function RecurringView({
                   setCalMonth((m) => shiftYearMonth(m, 1));
                   setSelectedDay(null);
                 }}
-                className="p-1.5 rounded text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                className="p-1.5 rounded text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
                 title="Next month"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -335,7 +335,7 @@ export default function RecurringView({
             <button
               type="button"
               onClick={() => setAddOpen(true)}
-              className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07110d] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Add Recurring
@@ -353,7 +353,7 @@ export default function RecurringView({
 
         <div className="grid grid-cols-7 gap-1.5">
           {Array.from({ length: calendarData.firstWeekday }).map((_, i) => (
-            <div key={`pad-${i}`} className="min-h-[68px] rounded-lg bg-[#090d14]/40" />
+            <div key={`pad-${i}`} className="min-h-[68px] rounded-lg bg-slate-100/60" />
           ))}
 
           {Array.from({ length: calendarData.daysInMonth }).map((_, idx) => {
@@ -370,18 +370,18 @@ export default function RecurringView({
                 onClick={() => setSelectedDay(isSelected ? null : day)}
                 className={`min-h-[68px] p-1.5 rounded-lg border text-left flex flex-col justify-between transition-colors cursor-pointer ${
                   isSelected
-                    ? "bg-sky-500/15 border-sky-400/50"
+                    ? "bg-sky-50 border-sky-400"
                     : isToday
-                      ? "bg-emerald-500/10 border-emerald-500/40"
+                      ? "bg-emerald-50/70 border-emerald-300"
                       : dayEvents.length > 0
-                        ? "bg-[#0d1422] border-slate-800 hover:border-slate-700"
-                        : "bg-[#0a0f18] border-slate-800/50 hover:border-slate-800"
+                        ? "bg-white border-slate-200 hover:border-slate-300"
+                        : "bg-slate-50 border-slate-200/70 hover:border-slate-200"
                 }`}
               >
                 <div className="flex items-center justify-between">
                   <span
                     className={`text-[11px] font-mono ${
-                      isToday ? "text-emerald-400 font-bold" : "text-slate-400"
+                      isToday ? "text-emerald-600 font-bold" : "text-slate-500"
                     }`}
                   >
                     {day}
@@ -399,8 +399,8 @@ export default function RecurringView({
                         key={`${ev.stream.direction}-${ev.stream.merchantKey}`}
                         className={`px-1 py-0.5 rounded text-[9px] font-mono truncate ${
                           isInc
-                            ? "bg-emerald-500/15 text-emerald-300"
-                            : "bg-rose-500/15 text-rose-200"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-rose-50 text-rose-800"
                         }`}
                         title={`${ev.stream.merchantName}: ${formatCurrency(ev.stream.lastAmount)}`}
                       >
@@ -410,7 +410,7 @@ export default function RecurringView({
                     );
                   })}
                   {dayEvents.length > 2 ? (
-                    <div className="text-[9px] text-slate-400 pl-0.5">
+                    <div className="text-[9px] text-slate-500 pl-0.5">
                       +{dayEvents.length - 2} more
                     </div>
                   ) : null}
@@ -422,15 +422,15 @@ export default function RecurringView({
 
         {/* Selected day detail drawer */}
         {selectedDay !== null ? (
-          <div className="p-3.5 rounded-xl bg-[#0c121d] border border-slate-800 space-y-2 text-xs">
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
             <div className="flex items-center justify-between">
-              <span className="font-semibold text-white">
+              <span className="font-semibold text-slate-900">
                 Scheduled on {calendarData.monthLabel.split(" ")[0]} {selectedDay}, {calendarData.year}
               </span>
               <button
                 type="button"
                 onClick={() => setSelectedDay(null)}
-                className="text-slate-400 hover:text-white cursor-pointer"
+                className="text-slate-500 hover:text-slate-900 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -447,14 +447,14 @@ export default function RecurringView({
                       className="flex items-center justify-between py-1"
                     >
                       <div>
-                        <span className="font-medium text-slate-100">{ev.stream.merchantName}</span>
+                        <span className="font-medium text-slate-900">{ev.stream.merchantName}</span>
                         <span className="ml-2 text-[10px] text-slate-500">
                           {ev.stream.category} • {ev.stream.cadence}
                         </span>
                       </div>
                       <span
                         className={`font-mono font-semibold ${
-                          isInc ? "text-emerald-400" : "text-white"
+                          isInc ? "text-emerald-600" : "text-slate-900"
                         }`}
                       >
                         {isInc
@@ -472,22 +472,22 @@ export default function RecurringView({
 
       {/* Upcoming Bills Timeline */}
       {upcomingBills.length > 0 ? (
-        <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3">
+        <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3">
           <div className="flex items-center gap-2">
-            <CalendarClock className="w-4 h-4 text-sky-400" />
-            <h3 className="text-sm font-semibold text-white">Upcoming Bills (Next 30 Days)</h3>
+            <CalendarClock className="w-4 h-4 text-sky-600" />
+            <h3 className="text-sm font-semibold text-slate-900">Upcoming Bills (Next 30 Days)</h3>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {upcomingBills.map((bill) => (
               <div
                 key={`up-${bill.merchantKey}`}
-                className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#0c121d] border border-slate-800/80 text-xs"
+                className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/90 text-xs"
               >
                 <div className="min-w-0">
-                  <div className="font-medium text-slate-100 truncate">{bill.merchantName}</div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
+                  <div className="font-medium text-slate-900 truncate">{bill.merchantName}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
                     {formatShortDate(bill.nextExpectedDate)} •{" "}
-                    <span className={bill.daysUntilNext <= 3 ? "text-amber-300 font-medium" : "text-slate-400"}>
+                    <span className={bill.daysUntilNext <= 3 ? "text-amber-700 font-medium" : "text-slate-500"}>
                       {bill.daysUntilNext <= 0
                         ? "Due today"
                         : bill.daysUntilNext === 1
@@ -496,7 +496,7 @@ export default function RecurringView({
                     </span>
                   </div>
                 </div>
-                <span className="font-mono font-semibold text-white shrink-0">
+                <span className="font-mono font-semibold text-slate-900 shrink-0">
                   {formatCurrency(bill.lastAmount)}
                 </span>
               </div>
@@ -506,18 +506,18 @@ export default function RecurringView({
       ) : null}
 
       {/* Active Subscriptions & Bills List */}
-      <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-4">
+      <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Repeat className="w-4 h-4 text-pink-400" />
-            <h3 className="text-sm font-semibold text-white">Active Recurring Bills &amp; Subscriptions</h3>
+            <Repeat className="w-4 h-4 text-pink-600" />
+            <h3 className="text-sm font-semibold text-slate-900">Active Recurring Bills &amp; Subscriptions</h3>
           </div>
           <div className="flex items-center gap-3">
             {inactiveExpenses.length > 0 ? (
               <button
                 type="button"
                 onClick={() => setShowInactive((v) => !v)}
-                className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
               >
                 {showInactive ? "Hide" : "Show"} {inactiveExpenses.length} canceled/dismissed
               </button>
@@ -532,7 +532,7 @@ export default function RecurringView({
               <button
                 type="button"
                 onClick={() => setAddOpen(true)}
-                className="text-emerald-400 hover:underline font-medium cursor-pointer"
+                className="text-emerald-600 hover:underline font-medium cursor-pointer"
               >
                 Add Recurring
               </button>{" "}
@@ -540,7 +540,7 @@ export default function RecurringView({
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-slate-800/70">
+          <div className="divide-y divide-slate-200/80">
             {activeExpenses.map((item) => {
               const catColor = getCategoryColor(item.category, customCategories);
               return (
@@ -560,22 +560,22 @@ export default function RecurringView({
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-semibold text-slate-100">{item.merchantName}</span>
-                        <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                        <span className="font-semibold text-slate-900">{item.merchantName}</span>
+                        <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
                           {item.cadence}
                         </span>
                         {item.isManual ? (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-50 text-sky-700">
                             Manual
                           </span>
                         ) : null}
                         {item.priceChangeAmount > 0 ? (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 font-mono">
                             +{formatCurrency(item.priceChangeAmount)} hike
                           </span>
                         ) : null}
                       </div>
-                      <div className="text-[11px] text-slate-400 mt-0.5">
+                      <div className="text-[11px] text-slate-500 mt-0.5">
                         {item.category} • {item.accountName} • Next {formatShortDate(item.nextExpectedDate)}
                         {!item.isManual ? ` (${item.occurrences}x seen)` : ""}
                       </div>
@@ -584,7 +584,7 @@ export default function RecurringView({
 
                   <div className="flex items-center gap-3 ml-auto">
                     <div className="text-right font-mono">
-                      <div className="text-sm font-bold text-white">
+                      <div className="text-sm font-bold text-slate-900">
                         {formatCurrency(item.lastAmount)}
                         <span className="text-[10px] font-normal text-slate-500">
                           /{item.cadence === "monthly" ? "mo" : item.cadence}
@@ -606,7 +606,7 @@ export default function RecurringView({
                               ? `Open ${item.merchantName}'s cancellation/billing page`
                               : `Search cancellation instructions for ${item.merchantName}`
                           }
-                          className="px-2 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-[11px] inline-flex items-center gap-1 transition-colors"
+                          className="px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-700 text-[11px] inline-flex items-center gap-1 transition-colors"
                         >
                           <span>{item.cancelUrlIsDirect ? "Manage" : "How to Cancel"}</span>
                           <ExternalLink className="w-3 h-3" />
@@ -618,7 +618,7 @@ export default function RecurringView({
                         disabled={updatingKey === item.merchantKey}
                         onClick={() => void updateStatus(item, "canceled")}
                         title="Mark canceled locally (removes from active recurring totals)"
-                        className="px-2 py-1 rounded-lg bg-slate-800/80 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                        className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-700 text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors"
                       >
                         <XCircle className="w-3 h-3" />
                         <span>Mark Canceled</span>
@@ -629,7 +629,7 @@ export default function RecurringView({
                           type="button"
                           onClick={() => void handleDeleteManual(item)}
                           title="Delete manual recurring bill"
-                          className="p-1 rounded-lg text-slate-500 hover:bg-rose-500/15 hover:text-rose-400 cursor-pointer"
+                          className="p-1 rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -644,23 +644,23 @@ export default function RecurringView({
 
         {/* Canceled / Dismissed list */}
         {showInactive && inactiveExpenses.length > 0 ? (
-          <div className="pt-4 border-t border-slate-800 space-y-2">
+          <div className="pt-4 border-t border-slate-200 space-y-2">
             <div className="text-[11px] uppercase tracking-wider text-slate-500">
               Canceled / Dismissed Subscriptions
             </div>
             {inactiveExpenses.map((item) => (
               <div
                 key={`inact-${item.merchantKey}`}
-                className="flex items-center justify-between p-2.5 rounded-xl bg-[#0c121d] border border-slate-800/70 text-xs opacity-70"
+                className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs opacity-70"
               >
                 <div>
-                  <span className="font-medium text-slate-300 line-through">{item.merchantName}</span>
+                  <span className="font-medium text-slate-600 line-through">{item.merchantName}</span>
                   <span className="ml-2 text-[10px] uppercase text-slate-500">{item.status}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => void updateStatus(item, "active")}
-                  className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                  className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-[11px] inline-flex items-center gap-1 cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
                   Restore
@@ -673,13 +673,13 @@ export default function RecurringView({
 
       {/* Detected Recurring Income (Paychecks) */}
       {income.length > 0 ? (
-        <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3">
+        <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-emerald-400" />
-              <h3 className="text-sm font-semibold text-white">Recurring Income (Paychecks &amp; Deposits)</h3>
+              <TrendingUp className="w-4 h-4 text-emerald-600" />
+              <h3 className="text-sm font-semibold text-slate-900">Recurring Income (Paychecks &amp; Deposits)</h3>
             </div>
-            <span className="text-xs font-mono text-emerald-400 font-semibold">
+            <span className="text-xs font-mono text-emerald-600 font-semibold">
               ~{formatCurrency(income.reduce((s, i) => s + i.monthlyEquivalent, 0), { decimals: 0 })}/mo
             </span>
           </div>
@@ -687,20 +687,20 @@ export default function RecurringView({
             {income.map((inc) => (
               <div
                 key={`${inc.isManual ? "m-" : ""}${inc.merchantKey}`}
-                className="flex items-center justify-between p-3.5 rounded-xl bg-emerald-950/20 border border-emerald-500/20 text-xs"
+                className="flex items-center justify-between p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs"
               >
                 <div>
-                  <div className="font-semibold text-white inline-flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                  <div className="font-semibold text-slate-900 inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                     {inc.merchantName}
                   </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
+                  <div className="text-[11px] text-slate-500 mt-0.5">
                     {inc.cadence} • Next expected {formatShortDate(inc.nextExpectedDate)} • {inc.accountName}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="text-right font-mono">
-                    <div className="text-emerald-400 font-bold">+{formatCurrency(inc.lastAmount)}</div>
+                    <div className="text-emerald-600 font-bold">+{formatCurrency(inc.lastAmount)}</div>
                     <div className="text-[10px] text-slate-500">
                       ~{formatCurrency(inc.monthlyEquivalent, { decimals: 0 })}/mo
                     </div>
@@ -709,7 +709,7 @@ export default function RecurringView({
                     <button
                       type="button"
                       onClick={() => void handleDeleteManual(inc)}
-                      className="p-1 rounded text-slate-500 hover:text-rose-400 cursor-pointer"
+                      className="p-1 rounded text-slate-500 hover:text-rose-700 cursor-pointer"
                       title="Delete manual recurring income"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -725,33 +725,33 @@ export default function RecurringView({
       {/* Add Manual Recurring Modal */}
       {addOpen ? (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setAddOpen(false)}
         >
           <form
             onSubmit={handleAddManual}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl bg-[#111722] border border-slate-700/80 shadow-2xl p-5 space-y-4 text-xs"
+            className="w-full max-w-md rounded-2xl bg-white shadow-xs border border-slate-300 shadow-2xl p-5 space-y-4 text-xs"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-white">Add Manual Recurring Bill / Income</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Add Manual Recurring Bill / Income</h3>
               <button
                 type="button"
                 onClick={() => setAddOpen(false)}
-                className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+                className="p-1 rounded text-slate-500 hover:text-slate-900 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-[#0a0f18] border border-slate-800">
+            <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-slate-50 border border-slate-200">
               <button
                 type="button"
                 onClick={() => setAddDirection("expense")}
                 className={`py-1.5 rounded-md font-medium cursor-pointer ${
                   addDirection === "expense"
-                    ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
-                    : "text-slate-400"
+                    ? "bg-rose-100 text-rose-700 border border-rose-300"
+                    : "text-slate-500"
                 }`}
               >
                 Bill / Subscription
@@ -761,8 +761,8 @@ export default function RecurringView({
                 onClick={() => setAddDirection("income")}
                 className={`py-1.5 rounded-md font-medium cursor-pointer ${
                   addDirection === "income"
-                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                    : "text-slate-400"
+                    ? "bg-emerald-100 text-emerald-700 border border-emerald-300"
+                    : "text-slate-500"
                 }`}
               >
                 Recurring Income
@@ -770,20 +770,20 @@ export default function RecurringView({
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Name</label>
+              <label className="block text-[11px] text-slate-500 mb-1">Name</label>
               <input
                 type="text"
                 required
                 value={addName}
                 onChange={(e) => setAddName(e.target.value)}
                 placeholder={addDirection === "income" ? "Employer Payroll" : "Spotify, Rent, or Car Insurance"}
-                className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Amount ($)</label>
+                <label className="block text-[11px] text-slate-500 mb-1">Amount ($)</label>
                 <input
                   type="number"
                   min="0.01"
@@ -792,15 +792,15 @@ export default function RecurringView({
                   value={addAmount}
                   onChange={(e) => setAddAmount(e.target.value)}
                   placeholder="12.99"
-                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white font-mono outline-none"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 font-mono outline-none"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Cadence</label>
+                <label className="block text-[11px] text-slate-500 mb-1">Cadence</label>
                 <select
                   value={addCadence}
                   onChange={(e) => setAddCadence(e.target.value as RecurringCadence)}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
                 >
                   <option value="weekly">Weekly</option>
                   <option value="biweekly">Biweekly</option>
@@ -813,22 +813,22 @@ export default function RecurringView({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Next Due Date</label>
+                <label className="block text-[11px] text-slate-500 mb-1">Next Due Date</label>
                 <input
                   type="date"
                   required
                   value={addNextDue}
                   onChange={(e) => setAddNextDue(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
                 />
               </div>
               {addDirection === "expense" ? (
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Category</label>
+                  <label className="block text-[11px] text-slate-500 mb-1">Category</label>
                   <select
                     value={addCategory}
                     onChange={(e) => setAddCategory(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
                   >
                     {allCategories
                       .filter((c) => c !== "Income" && c !== "Transfer")
@@ -841,11 +841,11 @@ export default function RecurringView({
                 </div>
               ) : (
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Category</label>
+                  <label className="block text-[11px] text-slate-500 mb-1">Category</label>
                   <input
                     disabled
                     value="Income"
-                    className="w-full px-3 py-2 rounded-lg bg-[#0a0f18]/50 border border-slate-800 text-emerald-400"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-100 border border-slate-200 text-emerald-600"
                   />
                 </div>
               )}
@@ -853,7 +853,7 @@ export default function RecurringView({
 
             {addDirection === "expense" ? (
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">
+                <label className="block text-[11px] text-slate-500 mb-1">
                   Custom Cancel / Billing URL (optional)
                 </label>
                 <input
@@ -861,23 +861,23 @@ export default function RecurringView({
                   value={addCancelUrl}
                   onChange={(e) => setAddCancelUrl(e.target.value)}
                   placeholder="https://..."
-                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
                 />
               </div>
             ) : null}
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
               <button
                 type="button"
                 onClick={() => setAddOpen(false)}
-                className="px-3 py-2 rounded-lg bg-slate-800 text-slate-200 cursor-pointer"
+                className="px-3 py-2 rounded-lg bg-slate-100 text-slate-700 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingAdd}
-                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07110d] font-semibold cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 font-semibold cursor-pointer disabled:opacity-50"
               >
                 {savingAdd ? "Saving..." : "Add Recurring"}
               </button>

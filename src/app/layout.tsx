@@ -12,13 +12,13 @@ export const metadata: Metadata = {
   },
   appleWebApp: {
     capable: true,
-    statusBarStyle: "black-translucent",
+    statusBarStyle: "default",
     title: "Cently",
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#080c14",
+  themeColor: "#f6f8fc",
   width: "device-width",
   initialScale: 1,
 };
@@ -29,10 +29,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <body
         suppressHydrationWarning
-        className="bg-[#080c14] text-slate-100 antialiased selection:bg-emerald-500/30 selection:text-emerald-200"
+        className="bg-[#f6f8fc] text-slate-900 antialiased selection:bg-emerald-500/20 selection:text-emerald-900"
       >
         {children}
       </body>

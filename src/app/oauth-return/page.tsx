@@ -66,23 +66,23 @@ export default function OAuthReturnPage() {
   }, [linkToken, ready, open]);
 
   return (
-    <div className="min-h-screen bg-[#080c14] text-slate-100 flex items-center justify-center p-6">
-      <div className="max-w-sm w-full p-6 rounded-2xl bg-[#111722] border border-slate-800 text-center space-y-3">
+    <div className="min-h-screen bg-[#f6f8fc] text-slate-900 flex items-center justify-center p-6">
+      <div className="max-w-sm w-full p-6 rounded-2xl bg-white border border-slate-200 shadow-lg text-center space-y-3">
         {error ? (
           <>
-            <p className="text-sm text-rose-300">{error}</p>
+            <p className="text-sm text-rose-600">{error}</p>
             <button
               type="button"
               onClick={() => router.replace("/")}
-              className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-white cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs text-slate-800 font-medium cursor-pointer"
             >
               Return to Dashboard
             </button>
           </>
         ) : (
           <>
-            <Loader2 className="w-6 h-6 animate-spin text-emerald-400 mx-auto" />
-            <p className="text-sm text-slate-300">{status}</p>
+            <Loader2 className="w-6 h-6 animate-spin text-emerald-600 mx-auto" />
+            <p className="text-sm text-slate-600">{status}</p>
           </>
         )}
       </div>

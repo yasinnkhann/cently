@@ -79,10 +79,10 @@ export default function ReportsView({
 
   if (!report) {
     return (
-      <div className="p-10 rounded-2xl bg-[#111722] border border-slate-800/80 text-center space-y-2">
+      <div className="p-10 rounded-2xl bg-white shadow-xs border border-slate-200/90 text-center space-y-2">
         <BarChart3 className="w-8 h-8 text-slate-500 mx-auto" />
-        <h3 className="text-sm font-semibold text-white">No Annual Data Yet</h3>
-        <p className="text-xs text-slate-400">
+        <h3 className="text-sm font-semibold text-slate-900">No Annual Data Yet</h3>
+        <p className="text-xs text-slate-500">
           Connect a bank, import a CSV, or load Demo Data to unlock Year-to-Date reports and merchant deep-dives.
         </p>
       </div>
@@ -92,16 +92,16 @@ export default function ReportsView({
   return (
     <div className="space-y-5">
       {/* Year Selector Header */}
-      <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+      <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-indigo-500/15 text-indigo-400 flex items-center justify-center">
+          <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
             <BarChart3 className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-sm font-semibold text-white">
+            <h2 className="text-sm font-semibold text-slate-900">
               {report.year} Annual / YTD Financial Report
             </h2>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-500">
               Netted for reimbursements &amp; internal transfers across {report.monthsActive} active month
               {report.monthsActive === 1 ? "" : "s"}
             </p>
@@ -116,8 +116,8 @@ export default function ReportsView({
               onClick={() => setSelectedYear(r.year)}
               className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold cursor-pointer ${
                 r.year === report.year
-                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                  : "bg-[#0a0f18] text-slate-400 border border-slate-800 hover:text-white"
+                  ? "bg-emerald-100 text-emerald-700 border border-emerald-300"
+                  : "bg-slate-50 text-slate-500 border border-slate-200 hover:text-slate-900"
               }`}
             >
               {r.year}
@@ -128,13 +128,13 @@ export default function ReportsView({
 
       {/* Annual KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">
             Total Saved ({report.year})
           </div>
           <div
             className={`text-2xl font-bold font-mono mt-1 ${
-              report.netSaved >= 0 ? "text-emerald-400" : "text-rose-400"
+              report.netSaved >= 0 ? "text-emerald-600" : "text-rose-600"
             }`}
           >
             {formatCurrency(report.netSaved, { signed: true, decimals: 0 })}
@@ -144,9 +144,9 @@ export default function ReportsView({
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Total Earned</div>
-          <div className="text-2xl font-bold font-mono text-white mt-1">
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Total Earned</div>
+          <div className="text-2xl font-bold font-mono text-slate-900 mt-1">
             {formatCurrency(report.totalIncome, { decimals: 0 })}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
@@ -156,9 +156,9 @@ export default function ReportsView({
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Total Net Spend</div>
-          <div className="text-2xl font-bold font-mono text-rose-400 mt-1">
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Total Net Spend</div>
+          <div className="text-2xl font-bold font-mono text-rose-600 mt-1">
             {formatCurrency(report.totalSpending, { decimals: 0 })}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
@@ -166,9 +166,9 @@ export default function ReportsView({
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Peak Spend Month</div>
-          <div className="text-xl font-bold font-mono text-white mt-1">
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Peak Spend Month</div>
+          <div className="text-xl font-bold font-mono text-slate-900 mt-1">
             {report.highestSpendMonth
               ? formatCurrency(report.highestSpendMonth.spending, { decimals: 0 })
               : "$0"}
@@ -181,9 +181,9 @@ export default function ReportsView({
 
       {/* Category Breakdown + Top Tags Row */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        <div className="xl:col-span-7 p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3">
+        <div className="xl:col-span-7 p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-white">
+            <h3 className="text-sm font-semibold text-slate-900">
               {report.year} Spending by Category
             </h3>
             <span className="text-[11px] text-slate-500">YTD total &amp; monthly average</span>
@@ -193,21 +193,21 @@ export default function ReportsView({
             {report.categoryTotals.map((cat) => (
               <div key={cat.category} className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="inline-flex items-center gap-2 text-slate-200 font-medium">
+                  <span className="inline-flex items-center gap-2 text-slate-700 font-medium">
                     <span
                       className="w-2.5 h-2.5 rounded-full shrink-0"
                       style={{ backgroundColor: cat.color }}
                     />
                     {cat.category}
                   </span>
-                  <span className="font-mono text-slate-200">
+                  <span className="font-mono text-slate-700">
                     {formatCurrency(cat.spent, { decimals: 0 })}{" "}
                     <span className="text-[10px] text-slate-500">
                       ({formatCurrency(cat.monthlyAvg, { decimals: 0 })}/mo • {cat.pct}%)
                     </span>
                   </span>
                 </div>
-                <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+                <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
                   <div
                     className="h-full rounded-full"
                     style={{ width: `${Math.min(100, cat.pct)}%`, backgroundColor: cat.color }}
@@ -220,33 +220,33 @@ export default function ReportsView({
 
         {/* Top Annual Merchants + Custom Tags */}
         <div className="xl:col-span-5 space-y-5">
-          <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3">
+          <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3">
             <div className="flex items-center gap-2">
-              <Award className="w-4 h-4 text-amber-400" />
-              <h3 className="text-sm font-semibold text-white">
+              <Award className="w-4 h-4 text-amber-600" />
+              <h3 className="text-sm font-semibold text-slate-900">
                 Top Merchants ({report.year})
               </h3>
             </div>
-            <div className="divide-y divide-slate-800/60 text-xs">
+            <div className="divide-y divide-slate-200/70 text-xs">
               {report.topMerchants.slice(0, 8).map((m, idx) => (
                 <button
                   key={m.merchantKey}
                   type="button"
                   onClick={() => setInspectedMerchantKey(m.merchantKey)}
-                  className="w-full py-2 flex items-center justify-between gap-2 text-left hover:bg-slate-800/30 rounded-lg px-1.5 -mx-1.5 cursor-pointer"
+                  className="w-full py-2 flex items-center justify-between gap-2 text-left hover:bg-slate-100 rounded-lg px-1.5 -mx-1.5 cursor-pointer"
                 >
                   <div className="min-w-0 flex items-center gap-2">
                     <span className="text-[10px] font-mono text-slate-500 w-4">
                       {idx + 1}.
                     </span>
                     <div className="min-w-0">
-                      <div className="font-medium text-slate-100 truncate">{m.merchantName}</div>
+                      <div className="font-medium text-slate-900 truncate">{m.merchantName}</div>
                       <div className="text-[10px] text-slate-500">
                         {m.count}x • avg {formatCurrency(m.avgTicket, { decimals: 0 })}
                       </div>
                     </div>
                   </div>
-                  <span className="font-mono font-semibold text-white shrink-0">
+                  <span className="font-mono font-semibold text-slate-900 shrink-0">
                     {formatCurrency(m.spent, { decimals: 0 })}
                   </span>
                 </button>
@@ -254,15 +254,15 @@ export default function ReportsView({
             </div>
           </div>
 
-          <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3">
+          <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3">
             <div className="flex items-center gap-2">
-              <Hash className="w-4 h-4 text-sky-400" />
-              <h3 className="text-sm font-semibold text-white">Tag Rollups ({report.year})</h3>
+              <Hash className="w-4 h-4 text-sky-600" />
+              <h3 className="text-sm font-semibold text-slate-900">Tag Rollups ({report.year})</h3>
             </div>
             {report.topTags.length === 0 ? (
               <p className="text-xs text-slate-500">
-                Add #tags like <span className="font-mono text-slate-300">#trip</span> or{" "}
-                <span className="font-mono text-slate-300">#tax-deductible</span> to any transaction to track cross-category totals here.
+                Add #tags like <span className="font-mono text-slate-600">#trip</span> or{" "}
+                <span className="font-mono text-slate-600">#tax-deductible</span> to any transaction to track cross-category totals here.
               </p>
             ) : (
               <div className="flex flex-wrap gap-2">
@@ -271,10 +271,10 @@ export default function ReportsView({
                     key={t.tag}
                     type="button"
                     onClick={() => onJumpToTag(t.tag)}
-                    className="px-3 py-1.5 rounded-xl bg-[#0c121d] hover:bg-sky-500/15 border border-slate-800 hover:border-sky-500/40 text-xs inline-flex items-center gap-2 cursor-pointer transition-colors"
+                    className="px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-sky-50 border border-slate-200 hover:border-sky-300 text-xs inline-flex items-center gap-2 cursor-pointer transition-colors"
                   >
-                    <span className="text-sky-300 font-mono">#{t.tag}</span>
-                    <span className="font-mono font-semibold text-white">
+                    <span className="text-sky-700 font-mono">#{t.tag}</span>
+                    <span className="font-mono font-semibold text-slate-900">
                       {formatCurrency(t.totalSpent, { decimals: 0 })}
                     </span>
                     <span className="text-[10px] text-slate-500">({t.transactionCount})</span>
@@ -287,13 +287,13 @@ export default function ReportsView({
       </div>
 
       {/* All-Time Merchant Explorer */}
-      <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-4">
+      <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Store className="w-4 h-4 text-emerald-400" />
+            <Store className="w-4 h-4 text-emerald-600" />
             <div>
-              <h3 className="text-sm font-semibold text-white">Merchant Deep-Dive Explorer</h3>
-              <p className="text-[11px] text-slate-400">
+              <h3 className="text-sm font-semibold text-slate-900">Merchant Deep-Dive Explorer</h3>
+              <p className="text-[11px] text-slate-500">
                 Click any merchant to inspect lifetime spend, monthly trend, and full transaction history
               </p>
             </div>
@@ -306,7 +306,7 @@ export default function ReportsView({
               value={merchantSearch}
               onChange={(e) => setMerchantSearch(e.target.value)}
               placeholder="Filter merchants..."
-              className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-[#0a0f18] border border-slate-800 text-xs text-white placeholder-slate-500 outline-none"
+              className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-900 placeholder-slate-400 outline-none"
             />
           </div>
         </div>
@@ -319,11 +319,11 @@ export default function ReportsView({
                 key={m.merchantKey}
                 type="button"
                 onClick={() => setInspectedMerchantKey(m.merchantKey)}
-                className="p-3 rounded-xl bg-[#0c121d] hover:bg-[#101829] border border-slate-800/80 hover:border-slate-700 text-left flex items-center justify-between gap-2 text-xs cursor-pointer transition-colors"
+                className="p-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 hover:border-slate-300 text-left flex items-center justify-between gap-2 text-xs cursor-pointer transition-colors"
               >
                 <div className="min-w-0">
-                  <div className="font-semibold text-slate-100 truncate">{m.merchantName}</div>
-                  <div className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1.5">
+                  <div className="font-semibold text-slate-900 truncate">{m.merchantName}</div>
+                  <div className="text-[10px] text-slate-500 mt-0.5 flex items-center gap-1.5">
                     <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: color }} />
                     <span>{m.category}</span>
                     <span>•</span>
@@ -331,7 +331,7 @@ export default function ReportsView({
                   </div>
                 </div>
                 <div className="text-right font-mono shrink-0">
-                  <div className="font-bold text-white">
+                  <div className="font-bold text-slate-900">
                     {formatCurrency(m.totalSpent, { decimals: 0 })}
                   </div>
                   <div className="text-[10px] text-slate-500">
@@ -347,17 +347,17 @@ export default function ReportsView({
       {/* Merchant Deep-Dive Modal */}
       {inspectedMerchant ? (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setInspectedMerchantKey(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl bg-[#111722] border border-slate-700/80 shadow-2xl p-5 space-y-4 text-xs"
+            className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl bg-white shadow-xs border border-slate-300 shadow-2xl p-5 space-y-4 text-xs"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="text-base font-bold text-white">{inspectedMerchant.merchantName}</h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">
+                <h3 className="text-base font-bold text-slate-900">{inspectedMerchant.merchantName}</h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
                   {inspectedMerchant.category} • {inspectedMerchant.transactionCount} charges (
                   {formatShortDate(inspectedMerchant.firstDate)} – {formatShortDate(inspectedMerchant.lastDate)})
                 </p>
@@ -365,28 +365,28 @@ export default function ReportsView({
               <button
                 type="button"
                 onClick={() => setInspectedMerchantKey(null)}
-                className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+                className="p-1 rounded text-slate-500 hover:text-slate-900 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="grid grid-cols-3 gap-2.5 font-mono">
-              <div className="p-3 rounded-xl bg-[#0c121d] border border-slate-800">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="text-[10px] font-sans text-slate-500 uppercase">Lifetime Total</div>
-                <div className="text-base font-bold text-white mt-0.5">
+                <div className="text-base font-bold text-slate-900 mt-0.5">
                   {formatCurrency(inspectedMerchant.totalSpent)}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-[#0c121d] border border-slate-800">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="text-[10px] font-sans text-slate-500 uppercase">Avg Charge</div>
-                <div className="text-base font-bold text-sky-300 mt-0.5">
+                <div className="text-base font-bold text-sky-700 mt-0.5">
                   {formatCurrency(inspectedMerchant.averageAmount)}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-[#0c121d] border border-slate-800">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="text-[10px] font-sans text-slate-500 uppercase">Transactions</div>
-                <div className="text-base font-bold text-emerald-300 mt-0.5">
+                <div className="text-base font-bold text-emerald-700 mt-0.5">
                   {inspectedMerchant.transactionCount}
                 </div>
               </div>
@@ -394,7 +394,7 @@ export default function ReportsView({
 
             {/* Monthly Sparkline Bars */}
             {inspectedMerchant.monthlySeries.length > 1 ? (
-              <div className="p-3 rounded-xl bg-[#0c121d] border border-slate-800 space-y-2">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
                 <div className="text-[10px] uppercase tracking-wider text-slate-500">Monthly Spend Trend</div>
                 <div className="flex items-end gap-2 h-20 pt-2">
                   {(() => {
@@ -417,16 +417,16 @@ export default function ReportsView({
             {/* Recent Charges */}
             <div className="space-y-1.5">
               <div className="text-[10px] uppercase tracking-wider text-slate-500">Recent Charges</div>
-              <div className="divide-y divide-slate-800/70 max-h-56 overflow-y-auto">
+              <div className="divide-y divide-slate-200/80 max-h-56 overflow-y-auto">
                 {inspectedMerchantTxs.map((tx) => (
                   <div key={tx.id} className="py-2 flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-slate-200 truncate">{tx.name}</div>
+                      <div className="text-slate-700 truncate">{tx.name}</div>
                       <div className="text-[10px] text-slate-500">
                         {tx.date} • {tx.accountName}
                       </div>
                     </div>
-                    <span className="font-mono font-semibold text-white shrink-0">
+                    <span className="font-mono font-semibold text-slate-900 shrink-0">
                       -{formatCurrency(tx.amount)}
                     </span>
                   </div>

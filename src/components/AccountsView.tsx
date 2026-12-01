@@ -318,11 +318,11 @@ export default function AccountsView({
     <div className="space-y-5">
       {/* Net Worth Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Net Worth</div>
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Net Worth</div>
           <div
             className={`text-2xl font-bold font-mono mt-1 ${
-              netWorth.netWorth >= 0 ? "text-emerald-400" : "text-rose-400"
+              netWorth.netWorth >= 0 ? "text-emerald-600" : "text-rose-600"
             }`}
           >
             {formatCurrency(netWorth.netWorth)}
@@ -333,9 +333,9 @@ export default function AccountsView({
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Liquid Cash</div>
-          <div className="text-2xl font-bold font-mono text-white mt-1">
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Liquid Cash</div>
+          <div className="text-2xl font-bold font-mono text-slate-900 mt-1">
             {formatCurrency(netWorth.liquidCash)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
@@ -345,9 +345,9 @@ export default function AccountsView({
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Total Liabilities</div>
-          <div className="text-2xl font-bold font-mono text-rose-400 mt-1">
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Total Liabilities</div>
+          <div className="text-2xl font-bold font-mono text-rose-600 mt-1">
             {formatCurrency(netWorth.totalLiabilities)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
@@ -358,16 +358,16 @@ export default function AccountsView({
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Plaid Environment</div>
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Plaid Environment</div>
           <div className="flex items-center gap-2 mt-1.5">
             {plaidStatus.configured ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 uppercase">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 {plaidStatus.env} Ready
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
                 <KeyRound className="w-3.5 h-3.5" />
                 Keys Needed
               </span>
@@ -380,13 +380,13 @@ export default function AccountsView({
       </div>
 
       {/* Historical Net Worth Chart */}
-      <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3">
+      <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <TrendingUp className="w-4 h-4 text-emerald-400" />
+            <TrendingUp className="w-4 h-4 text-emerald-600" />
             <div>
-              <h3 className="text-sm font-semibold text-white">Net Worth Over Time</h3>
-              <p className="text-[11px] text-slate-400">
+              <h3 className="text-sm font-semibold text-slate-900">Net Worth Over Time</h3>
+              <p className="text-[11px] text-slate-500">
                 Tracks linked accounts plus manual assets &amp; liabilities across snapshots
               </p>
             </div>
@@ -396,13 +396,13 @@ export default function AccountsView({
       </div>
 
       {/* Manual Assets & Liabilities (401k, Home, Car, Student Loans, Crypto) */}
-      <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-4">
+      <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Home className="w-4 h-4 text-indigo-400" />
+            <Home className="w-4 h-4 text-indigo-600" />
             <div>
-              <h3 className="text-sm font-semibold text-white">Manual Assets &amp; Liabilities</h3>
-              <p className="text-[11px] text-slate-400">
+              <h3 className="text-sm font-semibold text-slate-900">Manual Assets &amp; Liabilities</h3>
+              <p className="text-[11px] text-slate-500">
                 Track 401(k)s, home equity, vehicles, crypto, or loans not linked through Plaid
               </p>
             </div>
@@ -411,7 +411,7 @@ export default function AccountsView({
             <button
               type="button"
               onClick={() => openAddAsset("asset")}
-              className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-700 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Add Asset
@@ -419,7 +419,7 @@ export default function AccountsView({
             <button
               type="button"
               onClick={() => openAddAsset("liability")}
-              className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-700 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Add Liability
@@ -428,7 +428,7 @@ export default function AccountsView({
         </div>
 
         {manualAssets.length === 0 ? (
-          <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl">
+          <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl">
             No manual assets or liabilities added yet. Add a 401(k), vehicle, home value, or loan to get a complete Net Worth picture.
           </div>
         ) : (
@@ -438,18 +438,18 @@ export default function AccountsView({
               return (
                 <div
                   key={item.id}
-                  className="p-3.5 rounded-xl bg-[#0c121d] border border-slate-800/80 flex items-center justify-between gap-3 text-xs"
+                  className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/90 flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div
                       className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                        isDebt ? "bg-rose-500/15 text-rose-400" : "bg-indigo-500/15 text-indigo-400"
+                        isDebt ? "bg-rose-50 text-rose-600" : "bg-indigo-50 text-indigo-600"
                       }`}
                     >
                       {renderAssetIcon(item.subtype, item.kind)}
                     </div>
                     <div className="min-w-0">
-                      <div className="font-semibold text-slate-100 truncate">{item.name}</div>
+                      <div className="font-semibold text-slate-900 truncate">{item.name}</div>
                       <div className="text-[11px] text-slate-500 truncate">
                         {SUBTYPE_LABELS[item.subtype] ?? item.subtype}
                         {item.notes ? ` • ${item.notes}` : ""}
@@ -460,7 +460,7 @@ export default function AccountsView({
                   <div className="flex items-center gap-2 shrink-0">
                     <span
                       className={`font-mono font-bold text-sm ${
-                        isDebt ? "text-rose-300" : "text-emerald-300"
+                        isDebt ? "text-rose-700" : "text-emerald-700"
                       }`}
                     >
                       {isDebt ? "-" : "+"}
@@ -469,7 +469,7 @@ export default function AccountsView({
                     <button
                       type="button"
                       onClick={() => openEditAsset(item)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                      className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
                       title="Edit balance"
                     >
                       <Pencil className="w-3.5 h-3.5" />
@@ -477,7 +477,7 @@ export default function AccountsView({
                     <button
                       type="button"
                       onClick={() => void handleDeleteManualAsset(item)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-500/15 hover:text-rose-400 cursor-pointer"
+                      className="p-1.5 rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                       title="Delete"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -491,11 +491,11 @@ export default function AccountsView({
       </div>
 
       {/* Connected Institutions & Accounts */}
-      <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-4">
+      <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Landmark className="w-4 h-4 text-emerald-400" />
-            <h3 className="text-sm font-semibold text-white">Connected Banks &amp; Accounts</h3>
+            <Landmark className="w-4 h-4 text-emerald-600" />
+            <h3 className="text-sm font-semibold text-slate-900">Connected Banks &amp; Accounts</h3>
           </div>
           <PlaidLinkButton
             configured={plaidStatus.configured}
@@ -519,21 +519,21 @@ export default function AccountsView({
               return (
                 <div
                   key={item.id}
-                  className="rounded-xl bg-[#0c121d] border border-slate-800/80 overflow-hidden"
+                  className="rounded-xl bg-slate-50 border border-slate-200/90 overflow-hidden"
                 >
-                  <div className="px-4 py-3 bg-[#0f1623] border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+                  <div className="px-4 py-3 bg-slate-50 border-b border-slate-200/90 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
-                      <span className="font-semibold text-sm text-white">{item.institutionName}</span>
+                      <span className="font-semibold text-sm text-slate-900">{item.institutionName}</span>
                       {item.isDemo ? (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200">
                           DEMO
                         </span>
                       ) : item.status === "active" ? (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
                           Connected
                         </span>
                       ) : (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 inline-flex items-center gap-1">
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 inline-flex items-center gap-1">
                           <AlertCircle className="w-3 h-3" />
                           {item.status === "needs_reauth" ? "Reconnect Needed" : "Sync Error"}
                         </span>
@@ -562,7 +562,7 @@ export default function AccountsView({
                             type="button"
                             disabled={syncingItemId === item.id}
                             onClick={() => void handleSyncItem(item.id)}
-                            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                           >
                             <RefreshCw
                               className={`w-3.5 h-3.5 ${syncingItemId === item.id ? "animate-spin" : ""}`}
@@ -576,7 +576,7 @@ export default function AccountsView({
                         type="button"
                         disabled={deletingItemId === item.id}
                         onClick={() => void handleDisconnect(item)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-500/15 hover:text-rose-400 cursor-pointer"
+                        className="p-1.5 rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                         title="Disconnect & delete local data"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -585,12 +585,12 @@ export default function AccountsView({
                   </div>
 
                   {item.errorMessage ? (
-                    <div className="px-4 py-2 bg-rose-950/30 border-b border-rose-500/20 text-xs text-rose-300">
+                    <div className="px-4 py-2 bg-rose-50 border-b border-rose-200 text-xs text-rose-700">
                       {item.errorMessage}
                     </div>
                   ) : null}
 
-                  <div className="divide-y divide-slate-800/60">
+                  <div className="divide-y divide-slate-200/70">
                     {itemAccounts.map((acc) => {
                       const isCredit = acc.type === "credit";
                       const utilPct =
@@ -608,8 +608,8 @@ export default function AccountsView({
                             <div
                               className={`w-8 h-8 rounded-lg flex items-center justify-center ${
                                 isCredit
-                                  ? "bg-rose-500/15 text-rose-400"
-                                  : "bg-emerald-500/15 text-emerald-400"
+                                  ? "bg-rose-50 text-rose-600"
+                                  : "bg-emerald-50 text-emerald-600"
                               }`}
                             >
                               {isCredit ? (
@@ -619,13 +619,13 @@ export default function AccountsView({
                               )}
                             </div>
                             <div>
-                              <div className="font-medium text-slate-100 flex items-center gap-1.5">
+                              <div className="font-medium text-slate-900 flex items-center gap-1.5">
                                 <span>{acc.name}</span>
                                 {acc.mask ? (
                                   <span className="text-slate-500 font-mono">••{acc.mask}</span>
                                 ) : null}
                                 {acc.hidden ? (
-                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">
                                     Hidden from Net Worth
                                   </span>
                                 ) : null}
@@ -633,7 +633,7 @@ export default function AccountsView({
                               <div className="text-[11px] text-slate-500 capitalize">
                                 {acc.subtype || acc.type}
                                 {utilPct !== null ? (
-                                  <span className="ml-2 font-mono text-slate-400">
+                                  <span className="ml-2 font-mono text-slate-500">
                                     • {Math.round(utilPct)}% of {formatCurrency(acc.limitAmount!, { decimals: 0 })} limit
                                   </span>
                                 ) : null}
@@ -641,7 +641,7 @@ export default function AccountsView({
                                   const liab = liabilityByAcc.get(acc.id);
                                   if (!liab) return null;
                                   return (
-                                    <span className="ml-2 font-mono text-amber-300/90 normal-case">
+                                    <span className="ml-2 font-mono text-amber-700 normal-case">
                                       {liab.apr !== null ? `• ${liab.apr.toFixed(2)}% APR` : ""}
                                       {liab.minimumPayment !== null
                                         ? ` • Min ${formatCurrency(liab.minimumPayment, { decimals: 0 })}`
@@ -658,7 +658,7 @@ export default function AccountsView({
                             <div className="text-right font-mono">
                               <div
                                 className={`text-sm font-bold ${
-                                  isCredit ? "text-rose-300" : "text-white"
+                                  isCredit ? "text-rose-700" : "text-slate-900"
                                 }`}
                               >
                                 {formatCurrency(acc.currentBalance)}
@@ -674,7 +674,7 @@ export default function AccountsView({
                               disabled={togglingAccId === acc.id}
                               onClick={() => void handleToggleAccountHidden(acc)}
                               title={acc.hidden ? "Include in Net Worth" : "Hide from Net Worth"}
-                              className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer disabled:opacity-50"
+                              className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer disabled:opacity-50"
                             >
                               {acc.hidden ? (
                                 <EyeOff className="w-3.5 h-3.5" />
@@ -696,18 +696,18 @@ export default function AccountsView({
 
       {/* Investment Holdings (Plaid Investments) */}
       {holdings.length > 0 ? (
-        <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3">
+        <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Briefcase className="w-4 h-4 text-sky-400" />
+              <Briefcase className="w-4 h-4 text-sky-600" />
               <div>
-                <h3 className="text-sm font-semibold text-white">Investment Holdings</h3>
-                <p className="text-[11px] text-slate-400">
+                <h3 className="text-sm font-semibold text-slate-900">Investment Holdings</h3>
+                <p className="text-[11px] text-slate-500">
                   Synced automatically from connected brokerage &amp; retirement accounts
                 </p>
               </div>
             </div>
-            <span className="font-mono text-sm font-bold text-white">
+            <span className="font-mono text-sm font-bold text-slate-900">
               {formatCurrency(totalHoldingsValue)}
             </span>
           </div>
@@ -715,7 +715,7 @@ export default function AccountsView({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-500">
+                <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-500">
                   <th className="py-2 pr-3 font-medium">Security</th>
                   <th className="py-2 px-3 font-medium">Account</th>
                   <th className="py-2 px-3 font-medium text-right">Shares</th>
@@ -723,13 +723,13 @@ export default function AccountsView({
                   <th className="py-2 pl-3 font-medium text-right">Market Value</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody className="divide-y divide-slate-200/70">
                 {holdings.map((h) => (
                   <tr key={h.id}>
                     <td className="py-2.5 pr-3">
-                      <div className="font-semibold text-slate-100">
+                      <div className="font-semibold text-slate-900">
                         {h.ticker ? (
-                          <span className="font-mono text-sky-300 mr-1.5">{h.ticker}</span>
+                          <span className="font-mono text-sky-700 mr-1.5">{h.ticker}</span>
                         ) : null}
                         {h.name}
                       </div>
@@ -737,19 +737,19 @@ export default function AccountsView({
                         <div className="text-[10px] text-slate-500 capitalize">{h.type}</div>
                       ) : null}
                     </td>
-                    <td className="py-2.5 px-3 text-slate-400">{h.accountName}</td>
-                    <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                    <td className="py-2.5 px-3 text-slate-500">{h.accountName}</td>
+                    <td className="py-2.5 px-3 text-right font-mono text-slate-600">
                       {h.quantity.toLocaleString("en-US", { maximumFractionDigits: 4 })}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                    <td className="py-2.5 px-3 text-right font-mono text-slate-600">
                       {formatCurrency(h.price)}
                     </td>
                     <td className="py-2.5 pl-3 text-right font-mono">
-                      <div className="font-semibold text-white">{formatCurrency(h.value)}</div>
+                      <div className="font-semibold text-slate-900">{formatCurrency(h.value)}</div>
                       {h.gainLoss !== null ? (
                         <div
                           className={`text-[10px] ${
-                            h.gainLoss >= 0 ? "text-emerald-400" : "text-rose-400"
+                            h.gainLoss >= 0 ? "text-emerald-600" : "text-rose-600"
                           }`}
                         >
                           {formatCurrency(h.gainLoss, { signed: true, decimals: 0 })} vs basis
@@ -766,24 +766,24 @@ export default function AccountsView({
 
       {/* Cloud Security, Persistence & Proactive Alerts Settings */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        <div className="xl:col-span-5 p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3 text-xs">
+        <div className="xl:col-span-5 p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3 text-xs">
           <div className="flex items-center gap-2">
-            <Lock className="w-4 h-4 text-emerald-400" />
-            <h3 className="text-sm font-semibold text-white">Security, Sync &amp; Storage Status</h3>
+            <Lock className="w-4 h-4 text-emerald-600" />
+            <h3 className="text-sm font-semibold text-slate-900">Security, Sync &amp; Storage Status</h3>
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#0c121d] border border-slate-800">
-              <span className="text-slate-300 inline-flex items-center gap-2">
-                <Lock className="w-3.5 h-3.5 text-slate-400" /> Passcode Protection
+            <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <span className="text-slate-600 inline-flex items-center gap-2">
+                <Lock className="w-3.5 h-3.5 text-slate-500" /> Passcode Protection
               </span>
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                   systemStatus.authEnabled
-                    ? "bg-emerald-500/15 text-emerald-300"
+                    ? "bg-emerald-50 text-emerald-700"
                     : systemStatus.isVercel
-                      ? "bg-amber-500/20 text-amber-300"
-                      : "bg-slate-800 text-slate-400"
+                      ? "bg-amber-100 text-amber-700"
+                      : "bg-slate-100 text-slate-500"
                 }`}
               >
                 {systemStatus.authEnabled
@@ -794,15 +794,15 @@ export default function AccountsView({
               </span>
             </div>
 
-            <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#0c121d] border border-slate-800">
-              <span className="text-slate-300 inline-flex items-center gap-2">
-                <Database className="w-3.5 h-3.5 text-slate-400" /> Database Persistence
+            <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <span className="text-slate-600 inline-flex items-center gap-2">
+                <Database className="w-3.5 h-3.5 text-slate-500" /> Database Persistence
               </span>
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                   systemStatus.storageMode === "ephemeral"
-                    ? "bg-amber-500/20 text-amber-300"
-                    : "bg-emerald-500/15 text-emerald-300"
+                    ? "bg-amber-100 text-amber-700"
+                    : "bg-emerald-50 text-emerald-700"
                 }`}
               >
                 {systemStatus.storageMode === "cloud"
@@ -813,11 +813,11 @@ export default function AccountsView({
               </span>
             </div>
 
-            <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#0c121d] border border-slate-800">
-              <span className="text-slate-300 inline-flex items-center gap-2">
-                <RefreshCw className="w-3.5 h-3.5 text-slate-400" /> Auto Daily Sync Schedule
+            <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <span className="text-slate-600 inline-flex items-center gap-2">
+                <RefreshCw className="w-3.5 h-3.5 text-slate-500" /> Auto Daily Sync Schedule
               </span>
-              <span className="text-[10px] text-sky-300 font-mono">
+              <span className="text-[10px] text-sky-700 font-mono">
                 {systemStatus.lastScheduledSyncAt
                   ? `Ran ${formatRelativeTime(systemStatus.lastScheduledSyncAt)}`
                   : "08:00 PT (Vercel Schedule)"}
@@ -826,21 +826,21 @@ export default function AccountsView({
           </div>
 
           <p className="text-[11px] text-slate-500 leading-relaxed">
-            Set <code className="px-1 py-0.5 rounded bg-slate-800 text-slate-300">CENTLY_PASSWORD</code> and Turso{" "}
-            <code className="px-1 py-0.5 rounded bg-slate-800 text-slate-300">DATABASE_URL</code> in Vercel env for private, persistent cloud hosting.
+            Set <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">CENTLY_PASSWORD</code> and Turso{" "}
+            <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">DATABASE_URL</code> in Vercel env for private, persistent cloud hosting.
           </p>
         </div>
 
         <form
           onSubmit={handleSaveNotifSettings}
-          className="xl:col-span-7 p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3 text-xs"
+          className="xl:col-span-7 p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3 text-xs"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Bell className="w-4 h-4 text-amber-400" />
+              <Bell className="w-4 h-4 text-amber-600" />
               <div>
-                <h3 className="text-sm font-semibold text-white">Proactive Alert Digests</h3>
-                <p className="text-[11px] text-slate-400">
+                <h3 className="text-sm font-semibold text-slate-900">Proactive Alert Digests</h3>
+                <p className="text-[11px] text-slate-500">
                   Delivered automatically during daily sync via Discord/Slack webhook or Resend email
                 </p>
               </div>
@@ -849,16 +849,16 @@ export default function AccountsView({
               type="button"
               disabled={testingNotif}
               onClick={() => void handleSendTestAlert()}
-              className="px-2.5 py-1.5 rounded-lg bg-[#192231] hover:bg-[#222e42] border border-slate-700/70 text-slate-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="px-2.5 py-1.5 rounded-lg bg-white shadow-2xs hover:bg-slate-50 border border-slate-200 text-slate-700 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
-              <Send className="w-3 h-3 text-sky-400" />
+              <Send className="w-3 h-3 text-sky-600" />
               <span>{testingNotif ? "Sending..." : "Send Test"}</span>
             </button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">
+              <label className="block text-[11px] text-slate-500 mb-1">
                 Discord / Slack Webhook URL
               </label>
               <input
@@ -866,11 +866,11 @@ export default function AccountsView({
                 value={webhookInput}
                 onChange={(e) => setWebhookInput(e.target.value)}
                 placeholder="https://discord.com/api/webhooks/..."
-                className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">
+              <label className="block text-[11px] text-slate-500 mb-1">
                 Email Address (requires RESEND_API_KEY)
               </label>
               <input
@@ -878,13 +878,13 @@ export default function AccountsView({
                 value={emailInput}
                 onChange={(e) => setEmailInput(e.target.value)}
                 placeholder="you@example.com"
-                className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
               />
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-4 pt-1">
-            <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
               <input
                 type="checkbox"
                 checked={notifyHikes}
@@ -893,7 +893,7 @@ export default function AccountsView({
               />
               Price hikes
             </label>
-            <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
               <input
                 type="checkbox"
                 checked={notifyBills}
@@ -902,7 +902,7 @@ export default function AccountsView({
               />
               Bills due in 3d
             </label>
-            <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
               <input
                 type="checkbox"
                 checked={notifyBudgets}
@@ -911,7 +911,7 @@ export default function AccountsView({
               />
               Over-budget
             </label>
-            <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
               <input
                 type="checkbox"
                 checked={notifyLarge}
@@ -925,14 +925,14 @@ export default function AccountsView({
                 step="50"
                 value={largeThreshold}
                 onChange={(e) => setLargeThreshold(e.target.value)}
-                className="w-16 px-1.5 py-0.5 rounded bg-[#0a0f18] border border-slate-700 font-mono text-white outline-none"
+                className="w-16 px-1.5 py-0.5 rounded bg-slate-50 border border-slate-300 font-mono text-slate-900 outline-none"
               />
             </label>
 
             <button
               type="submit"
               disabled={savingNotif}
-              className="ml-auto px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07110d] font-semibold cursor-pointer disabled:opacity-50"
+              className="ml-auto px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 font-semibold cursor-pointer disabled:opacity-50"
             >
               {savingNotif ? "Saving..." : "Save Alert Rules"}
             </button>
@@ -941,48 +941,48 @@ export default function AccountsView({
       </div>
 
       {/* Step-by-Step Free Plaid Setup Guide */}
-      <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-4 text-xs">
+      <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4 text-xs">
         <div className="flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-sky-400" />
-          <h3 className="text-sm font-semibold text-white">
+          <ShieldCheck className="w-4 h-4 text-sky-600" />
+          <h3 className="text-sm font-semibold text-slate-900">
             Free Personal Plaid Setup (2 Minutes)
           </h3>
         </div>
 
-        <ol className="space-y-2.5 text-slate-300 list-decimal list-inside leading-relaxed">
+        <ol className="space-y-2.5 text-slate-600 list-decimal list-inside leading-relaxed">
           <li>
             Create a free developer account at{" "}
             <a
               href="https://dashboard.plaid.com/signup"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-sky-400 hover:underline font-medium"
+              className="text-sky-600 hover:underline font-medium"
             >
               dashboard.plaid.com
             </a>{" "}
             and open <strong>Developers → Keys</strong>.
           </li>
           <li>
-            Paste your <code className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300">client_id</code> and{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300">secret</code> into{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300">.env.local</code> in your project root:
-            <pre className="mt-2 p-3 rounded-xl bg-[#090d14] border border-slate-800 font-mono text-[11px] text-slate-200 overflow-x-auto">
+            Paste your <code className="px-1.5 py-0.5 rounded bg-slate-100 text-emerald-700">client_id</code> and{" "}
+            <code className="px-1.5 py-0.5 rounded bg-slate-100 text-emerald-700">secret</code> into{" "}
+            <code className="px-1.5 py-0.5 rounded bg-slate-100 text-sky-700">.env.local</code> in your project root:
+            <pre className="mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200 font-mono text-[11px] text-slate-700 overflow-x-auto">
 {`PLAID_CLIENT_ID=your_client_id_here
 PLAID_SECRET=your_sandbox_or_production_secret_here
 PLAID_ENV=sandbox   # change to "production" for your real banks`}
             </pre>
           </li>
           <li>
-            <strong>Sandbox test:</strong> Restart <code className="px-1.5 py-0.5 rounded bg-slate-800">npm run dev</code>, click{" "}
+            <strong>Sandbox test:</strong> Restart <code className="px-1.5 py-0.5 rounded bg-slate-100">npm run dev</code>, click{" "}
             <strong>Connect Bank via Plaid</strong>, pick any bank, and sign in with{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300">user_good</code> /{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300">pass_good</code>.
+            <code className="px-1.5 py-0.5 rounded bg-slate-100 text-amber-700">user_good</code> /{" "}
+            <code className="px-1.5 py-0.5 rounded bg-slate-100 text-amber-700">pass_good</code>.
           </li>
           <li>
             <strong>Connect your real banks for free:</strong> In Plaid Dashboard, request <strong>Production</strong> access (Plaid&apos;s free Trial plan includes up to 10 live personal bank connections with zero monthly fees). For OAuth banks like Chase or Bank of America, add{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300">http://localhost:3001/oauth-return</code> under{" "}
+            <code className="px-1.5 py-0.5 rounded bg-slate-100 text-sky-700">http://localhost:3001/oauth-return</code> under{" "}
             <strong>Developers → API → Allowed redirect URIs</strong> and set{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-800">PLAID_REDIRECT_URI=http://localhost:3001/oauth-return</code>.
+            <code className="px-1.5 py-0.5 rounded bg-slate-100">PLAID_REDIRECT_URI=http://localhost:3001/oauth-return</code>.
           </li>
         </ol>
       </div>
@@ -990,16 +990,16 @@ PLAID_ENV=sandbox   # change to "production" for your real banks`}
       {/* Add / Edit Manual Asset Modal */}
       {assetModalOpen ? (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setAssetModalOpen(false)}
         >
           <form
             onSubmit={handleSaveManualAsset}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl bg-[#111722] border border-slate-700/80 shadow-2xl p-5 space-y-4 text-xs"
+            className="w-full max-w-md rounded-2xl bg-white shadow-xs border border-slate-300 shadow-2xl p-5 space-y-4 text-xs"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-white">
+              <h3 className="text-sm font-semibold text-slate-900">
                 {editingAsset
                   ? `Edit ${editingAsset.kind === "asset" ? "Asset" : "Liability"}`
                   : `Add Manual ${assetKind === "asset" ? "Asset" : "Liability"}`}
@@ -1007,14 +1007,14 @@ PLAID_ENV=sandbox   # change to "production" for your real banks`}
               <button
                 type="button"
                 onClick={() => setAssetModalOpen(false)}
-                className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+                className="p-1 rounded text-slate-500 hover:text-slate-900 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {!editingAsset ? (
-              <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-[#0a0f18] border border-slate-800">
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-slate-50 border border-slate-200">
                 <button
                   type="button"
                   onClick={() => {
@@ -1023,8 +1023,8 @@ PLAID_ENV=sandbox   # change to "production" for your real banks`}
                   }}
                   className={`py-1.5 rounded-md font-medium cursor-pointer ${
                     assetKind === "asset"
-                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                      : "text-slate-400"
+                      ? "bg-emerald-100 text-emerald-700 border border-emerald-300"
+                      : "text-slate-500"
                   }`}
                 >
                   Asset (+)
@@ -1037,8 +1037,8 @@ PLAID_ENV=sandbox   # change to "production" for your real banks`}
                   }}
                   className={`py-1.5 rounded-md font-medium cursor-pointer ${
                     assetKind === "liability"
-                      ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
-                      : "text-slate-400"
+                      ? "bg-rose-100 text-rose-700 border border-rose-300"
+                      : "text-slate-500"
                   }`}
                 >
                   Liability (-)
@@ -1047,24 +1047,24 @@ PLAID_ENV=sandbox   # change to "production" for your real banks`}
             ) : null}
 
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Name</label>
+              <label className="block text-[11px] text-slate-500 mb-1">Name</label>
               <input
                 type="text"
                 required
                 value={assetName}
                 onChange={(e) => setAssetName(e.target.value)}
                 placeholder={assetKind === "asset" ? "Fidelity 401(k) or 2022 Honda Civic" : "Federal Student Loans"}
-                className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Type</label>
+                <label className="block text-[11px] text-slate-500 mb-1">Type</label>
                 <select
                   value={assetSubtype}
                   onChange={(e) => setAssetSubtype(e.target.value as ManualAssetSubtype)}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
                 >
                   {(assetKind === "asset" ? ASSET_SUBTYPES : LIABILITY_SUBTYPES).map((st) => (
                     <option key={st} value={st}>
@@ -1074,7 +1074,7 @@ PLAID_ENV=sandbox   # change to "production" for your real banks`}
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Current Value ($)</label>
+                <label className="block text-[11px] text-slate-500 mb-1">Current Value ($)</label>
                 <input
                   type="number"
                   min="0"
@@ -1083,34 +1083,34 @@ PLAID_ENV=sandbox   # change to "production" for your real banks`}
                   value={assetBalance}
                   onChange={(e) => setAssetBalance(e.target.value)}
                   placeholder="25000"
-                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white font-mono outline-none"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 font-mono outline-none"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Notes (optional)</label>
+              <label className="block text-[11px] text-slate-500 mb-1">Notes (optional)</label>
               <input
                 type="text"
                 value={assetNotes}
                 onChange={(e) => setAssetNotes(e.target.value)}
                 placeholder="e.g. KBB estimate or 5.2% APR"
-                className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
               <button
                 type="button"
                 onClick={() => setAssetModalOpen(false)}
-                className="px-3 py-2 rounded-lg bg-slate-800 text-slate-200 cursor-pointer"
+                className="px-3 py-2 rounded-lg bg-slate-100 text-slate-700 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingAsset}
-                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07110d] font-semibold cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 font-semibold cursor-pointer disabled:opacity-50"
               >
                 {savingAsset ? "Saving..." : editingAsset ? "Save Changes" : "Add to Net Worth"}
               </button>

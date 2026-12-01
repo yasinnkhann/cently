@@ -156,9 +156,9 @@ export default function GoalsView({
     <div className="space-y-5">
       {/* Top KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Progress Saved / Paid</div>
-          <div className="text-2xl font-bold font-mono text-emerald-400 mt-1">
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Progress Saved / Paid</div>
+          <div className="text-2xl font-bold font-mono text-emerald-600 mt-1">
             {formatCurrency(totalSaved, { decimals: 0 })}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
@@ -166,18 +166,18 @@ export default function GoalsView({
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Monthly Goal Plan</div>
-          <div className="text-2xl font-bold font-mono text-white mt-1">
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Monthly Goal Plan</div>
+          <div className="text-2xl font-bold font-mono text-slate-900 mt-1">
             {formatCurrency(totalMonthly, { decimals: 0 })}
             <span className="text-xs font-normal text-slate-500">/mo</span>
           </div>
           <div className="text-[11px] text-slate-500 mt-1">Reserved inside Safe to Spend</div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Overall Completion</div>
-          <div className="text-2xl font-bold font-mono text-sky-400 mt-1">
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Overall Completion</div>
+          <div className="text-2xl font-bold font-mono text-sky-600 mt-1">
             {totalTarget > 0 ? `${Math.min(100, Math.round((totalSaved / totalTarget) * 100))}%` : "0%"}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
@@ -185,13 +185,13 @@ export default function GoalsView({
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80 flex flex-col justify-between">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">New Goal</div>
+        <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90 flex flex-col justify-between">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">New Goal</div>
           <div className="flex items-center gap-2 mt-2">
             <button
               type="button"
               onClick={() => openCreate("savings")}
-              className="flex-1 px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07110d] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="flex-1 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Savings
@@ -199,7 +199,7 @@ export default function GoalsView({
             <button
               type="button"
               onClick={() => openCreate("debt_payoff")}
-              className="flex-1 px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="flex-1 px-3 py-2 rounded-lg bg-amber-100 hover:bg-amber-100 border border-amber-300 text-amber-700 font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Debt
@@ -210,13 +210,13 @@ export default function GoalsView({
 
       {/* Goal Cards */}
       {goals.length === 0 ? (
-        <div className="p-10 rounded-2xl bg-[#111722] border border-slate-800/80 text-center space-y-4">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center mx-auto">
+        <div className="p-10 rounded-2xl bg-white shadow-xs border border-slate-200/90 text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto">
             <Target className="w-6 h-6" />
           </div>
           <div className="max-w-md mx-auto space-y-1.5">
-            <h3 className="text-base font-semibold text-white">Set Your Financial Goals</h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
+            <h3 className="text-base font-semibold text-slate-900">Set Your Financial Goals</h3>
+            <p className="text-xs text-slate-500 leading-relaxed">
               Track an Emergency Fund, House Down Payment, Vacation, or Credit Card / Student Loan Payoff. Optionally link a bank account to auto-sync live progress.
             </p>
           </div>
@@ -224,7 +224,7 @@ export default function GoalsView({
             <button
               type="button"
               onClick={() => openCreate("savings")}
-              className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07110d] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
               <PiggyBank className="w-3.5 h-3.5" />
               Create Savings Goal
@@ -232,7 +232,7 @@ export default function GoalsView({
             <button
               type="button"
               onClick={() => openCreate("debt_payoff")}
-              className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-medium text-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
               <CreditCard className="w-3.5 h-3.5" />
               Create Debt Payoff Goal
@@ -246,7 +246,7 @@ export default function GoalsView({
             return (
               <div
                 key={g.id}
-                className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-4"
+                className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -262,19 +262,19 @@ export default function GoalsView({
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="text-sm font-semibold text-white truncate">{g.name}</h3>
-                        <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                        <h3 className="text-sm font-semibold text-slate-900 truncate">{g.name}</h3>
+                        <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
                           {g.type === "debt_payoff" ? "Debt Payoff" : "Savings"}
                         </span>
                         {isComplete ? (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 inline-flex items-center gap-1">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 inline-flex items-center gap-1">
                             <CheckCircle2 className="w-3 h-3" /> Completed
                           </span>
                         ) : null}
                       </div>
-                      <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-2 flex-wrap">
+                      <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
                         {g.linkedAccountName ? (
-                          <span className="inline-flex items-center gap-1 text-sky-400">
+                          <span className="inline-flex items-center gap-1 text-sky-600">
                             <Link2 className="w-3 h-3" /> Synced: {g.linkedAccountName}
                           </span>
                         ) : (
@@ -293,7 +293,7 @@ export default function GoalsView({
                     <button
                       type="button"
                       onClick={() => openEdit(g)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                      className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
                       title="Edit goal"
                     >
                       <Pencil className="w-3.5 h-3.5" />
@@ -301,7 +301,7 @@ export default function GoalsView({
                     <button
                       type="button"
                       onClick={() => void handleDelete(g)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-500/15 hover:text-rose-400 cursor-pointer"
+                      className="p-1.5 rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                       title="Delete goal"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -312,9 +312,9 @@ export default function GoalsView({
                 {/* Progress Bar & Amounts */}
                 <div className="space-y-2">
                   <div className="flex items-baseline justify-between font-mono">
-                    <span className="text-xl font-bold text-white">
+                    <span className="text-xl font-bold text-slate-900">
                       {formatCurrency(g.effectiveCurrentAmount, { decimals: 0 })}
-                      <span className="text-xs font-normal text-slate-400">
+                      <span className="text-xs font-normal text-slate-500">
                         {" "}
                         / {formatCurrency(g.targetAmount, { decimals: 0 })}
                       </span>
@@ -323,13 +323,13 @@ export default function GoalsView({
                       {g.progressPct}%
                     </span>
                   </div>
-                  <div className="h-2.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+                  <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden">
                     <div
                       className="h-full rounded-full transition-all duration-300"
                       style={{ width: `${g.progressPct}%`, backgroundColor: g.color }}
                     />
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                     <span>
                       {isComplete
                         ? "Goal reached!"
@@ -345,8 +345,8 @@ export default function GoalsView({
                           <span
                             className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                               g.onTrack
-                                ? "bg-emerald-500/15 text-emerald-300"
-                                : "bg-amber-500/15 text-amber-300"
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-amber-50 text-amber-700"
                             }`}
                           >
                             {g.onTrack ? "On Track" : "Behind"}
@@ -359,7 +359,7 @@ export default function GoalsView({
 
                 {/* Quick Contributions for Manual Goals */}
                 {!g.linkedAccountId && !isComplete ? (
-                  <div className="pt-3 border-t border-slate-800/70 flex flex-wrap items-center justify-between gap-2">
+                  <div className="pt-3 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] text-slate-500">Quick log progress:</span>
                     <div className="flex items-center gap-1.5">
                       {[100, 250, 500].map((amt) => (
@@ -368,7 +368,7 @@ export default function GoalsView({
                           type="button"
                           disabled={addingId === g.id}
                           onClick={() => void handleQuickContribute(g, amt)}
-                          className="px-2.5 py-1 rounded-lg bg-[#0c121d] hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/40 text-slate-200 hover:text-emerald-300 font-mono text-[11px] cursor-pointer disabled:opacity-50"
+                          className="px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-emerald-100 border border-slate-200 hover:border-emerald-300 text-slate-700 hover:text-emerald-700 font-mono text-[11px] cursor-pointer disabled:opacity-50"
                         >
                           +${amt}
                         </button>
@@ -376,7 +376,7 @@ export default function GoalsView({
                     </div>
                   </div>
                 ) : g.notes ? (
-                  <div className="pt-2 border-t border-slate-800/70 text-[11px] text-slate-500">
+                  <div className="pt-2 border-t border-slate-200/80 text-[11px] text-slate-500">
                     {g.notes}
                   </div>
                 ) : null}
@@ -389,29 +389,29 @@ export default function GoalsView({
       {/* Create / Edit Goal Modal */}
       {modalOpen ? (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setModalOpen(false)}
         >
           <form
             onSubmit={handleSave}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl bg-[#111722] border border-slate-700/80 shadow-2xl p-5 space-y-4 text-xs"
+            className="w-full max-w-md rounded-2xl bg-white shadow-xs border border-slate-300 shadow-2xl p-5 space-y-4 text-xs"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-white">
+              <h3 className="text-sm font-semibold text-slate-900">
                 {editing ? "Edit Financial Goal" : "Create Financial Goal"}
               </h3>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+                className="p-1 rounded text-slate-500 hover:text-slate-900 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {!editing ? (
-              <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-[#0a0f18] border border-slate-800">
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-slate-50 border border-slate-200">
                 <button
                   type="button"
                   onClick={() => {
@@ -420,8 +420,8 @@ export default function GoalsView({
                   }}
                   className={`py-1.5 rounded-md font-medium cursor-pointer ${
                     type === "savings"
-                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                      : "text-slate-400"
+                      ? "bg-emerald-100 text-emerald-700 border border-emerald-300"
+                      : "text-slate-500"
                   }`}
                 >
                   Savings Goal
@@ -434,8 +434,8 @@ export default function GoalsView({
                   }}
                   className={`py-1.5 rounded-md font-medium cursor-pointer ${
                     type === "debt_payoff"
-                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
-                      : "text-slate-400"
+                      ? "bg-amber-100 text-amber-700 border border-amber-300"
+                      : "text-slate-500"
                   }`}
                 >
                   Debt Payoff
@@ -444,20 +444,20 @@ export default function GoalsView({
             ) : null}
 
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Goal Name</label>
+              <label className="block text-[11px] text-slate-500 mb-1">Goal Name</label>
               <input
                 type="text"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={type === "savings" ? "6-Month Emergency Fund" : "Pay Off Student Loan"}
-                className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">
+                <label className="block text-[11px] text-slate-500 mb-1">
                   {type === "debt_payoff" ? "Starting Debt Target ($)" : "Target Amount ($)"}
                 </label>
                 <input
@@ -468,11 +468,11 @@ export default function GoalsView({
                   value={targetAmount}
                   onChange={(e) => setTargetAmount(e.target.value)}
                   placeholder="15000"
-                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white font-mono outline-none"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 font-mono outline-none"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">
+                <label className="block text-[11px] text-slate-500 mb-1">
                   {linkedAccountId ? "Synced from Account" : type === "debt_payoff" ? "Paid So Far ($)" : "Saved So Far ($)"}
                 </label>
                 <input
@@ -483,14 +483,14 @@ export default function GoalsView({
                   value={currentAmount}
                   onChange={(e) => setCurrentAmount(e.target.value)}
                   placeholder="2500"
-                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white font-mono outline-none disabled:opacity-40"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 font-mono outline-none disabled:opacity-40"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Monthly Contribution ($)</label>
+                <label className="block text-[11px] text-slate-500 mb-1">Monthly Contribution ($)</label>
                 <input
                   type="number"
                   min="0"
@@ -498,28 +498,28 @@ export default function GoalsView({
                   value={monthlyContribution}
                   onChange={(e) => setMonthlyContribution(e.target.value)}
                   placeholder="500"
-                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white font-mono outline-none"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 font-mono outline-none"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Target Date (optional)</label>
+                <label className="block text-[11px] text-slate-500 mb-1">Target Date (optional)</label>
                 <input
                   type="date"
                   value={targetDate}
                   onChange={(e) => setTargetDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">
+              <label className="block text-[11px] text-slate-500 mb-1">
                 Link Account for Live Progress (optional)
               </label>
               <select
                 value={linkedAccountId}
                 onChange={(e) => setLinkedAccountId(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
               >
                 <option value="">Manual progress (no linked account)</option>
                 {accounts.map((acc) => (
@@ -531,7 +531,7 @@ export default function GoalsView({
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1.5">Accent Color</label>
+              <label className="block text-[11px] text-slate-500 mb-1.5">Accent Color</label>
               <div className="flex items-center gap-2">
                 {GOAL_COLORS.map((c) => (
                   <button
@@ -539,7 +539,7 @@ export default function GoalsView({
                     type="button"
                     onClick={() => setColor(c)}
                     className={`w-6 h-6 rounded-full cursor-pointer transition-transform ${
-                      color === c ? "ring-2 ring-white scale-110" : "opacity-75 hover:opacity-100"
+                      color === c ? "ring-2 ring-slate-900 scale-110" : "opacity-75 hover:opacity-100"
                     }`}
                     style={{ backgroundColor: c }}
                   />
@@ -548,28 +548,28 @@ export default function GoalsView({
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Notes (optional)</label>
+              <label className="block text-[11px] text-slate-500 mb-1">Notes (optional)</label>
               <input
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Auto-transfer every payday..."
-                className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="px-3 py-2 rounded-lg bg-slate-800 text-slate-200 cursor-pointer"
+                className="px-3 py-2 rounded-lg bg-slate-100 text-slate-700 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07110d] font-semibold cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 font-semibold cursor-pointer disabled:opacity-50"
               >
                 {saving ? "Saving..." : editing ? "Save Changes" : "Create Goal"}
               </button>

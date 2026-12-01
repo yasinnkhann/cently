@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
       "Private, free personal cash flow, budgets, recurring bills, goals, and net worth tracker powered by Plaid.",
     start_url: "/",
     display: "standalone",
-    background_color: "#080c14",
-    theme_color: "#080c14",
+    background_color: "#f6f8fc",
+    theme_color: "#f6f8fc",
     orientation: "portrait-primary",
     icons: [
       {

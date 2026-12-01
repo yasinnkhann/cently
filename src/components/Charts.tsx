@@ -39,36 +39,38 @@ export function CashFlowBarChart({
     100,
     ...history.map((h) => Math.max(h.income, h.spending))
   );
-  // Nice rounded y-axis ceiling
   const step = maxVal > 5000 ? 2000 : maxVal > 2000 ? 1000 : 500;
   const ceiling = Math.ceil((maxVal * 1.1) / step) * step;
 
-  const activeData = hoveredIdx !== null ? history[hoveredIdx] : history.find((h) => h.month === selectedMonth) ?? history[history.length - 1];
+  const activeData =
+    hoveredIdx !== null
+      ? history[hoveredIdx]
+      : history.find((h) => h.month === selectedMonth) ?? history[history.length - 1];
 
   return (
     <div className="space-y-4">
-      {/* Live interactive stat strip for hovered / selected month */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#0c121d] border border-slate-800/80 text-xs">
+      {/* Live interactive stat strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
         <div className="flex items-center gap-2">
-          <span className="font-semibold text-white">{activeData.label}</span>
+          <span className="font-semibold text-slate-900">{activeData.label}</span>
           {activeData.month === selectedMonth ? (
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-medium">
               Selected
             </span>
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-4 font-mono">
-          <span className="text-emerald-400">
+          <span className="text-emerald-700">
             In: <strong>{formatCurrency(activeData.income, { decimals: 0 })}</strong>
           </span>
-          <span className="text-rose-400">
+          <span className="text-rose-600">
             Out: <strong>{formatCurrency(activeData.spending, { decimals: 0 })}</strong>
           </span>
-          <span className={activeData.net >= 0 ? "text-emerald-300" : "text-rose-300"}>
+          <span className={activeData.net >= 0 ? "text-emerald-700" : "text-rose-600"}>
             Net: <strong>{formatCurrency(activeData.net, { signed: true, decimals: 0 })}</strong>
           </span>
-          <span className="text-slate-400">
-            Saved: <strong className="text-slate-200">{activeData.savingsRate}%</strong>
+          <span className="text-slate-500">
+            Saved: <strong className="text-slate-800">{activeData.savingsRate}%</strong>
           </span>
         </div>
       </div>
@@ -79,10 +81,10 @@ export function CashFlowBarChart({
         <div className="absolute inset-0 bottom-7 flex flex-col justify-between pointer-events-none">
           {[1, 0.75, 0.5, 0.25, 0].map((ratio) => (
             <div key={ratio} className="flex items-center gap-2 w-full">
-              <span className="w-11 text-right text-[10px] font-mono text-slate-500 shrink-0">
+              <span className="w-11 text-right text-[10px] font-mono text-slate-400 shrink-0">
                 {formatCompactCurrency(ceiling * ratio)}
               </span>
-              <div className="flex-1 border-b border-dashed border-slate-800/80" />
+              <div className="flex-1 border-b border-dashed border-slate-200" />
             </div>
           ))}
         </div>
@@ -103,9 +105,9 @@ export function CashFlowBarChart({
                 onMouseLeave={() => setHoveredIdx(null)}
                 className={`group flex-1 h-full flex flex-col items-center justify-end cursor-pointer rounded-lg px-1 pt-2 transition-colors ${
                   isSelected
-                    ? "bg-slate-800/45 ring-1 ring-slate-700/70"
+                    ? "bg-slate-100/90 ring-1 ring-slate-300/80"
                     : isHovered
-                      ? "bg-slate-800/25"
+                      ? "bg-slate-50"
                       : ""
                 }`}
               >
@@ -114,8 +116,8 @@ export function CashFlowBarChart({
                     style={{ height: `${incHeight}%` }}
                     className={`flex-1 rounded-t-md transition-all duration-300 ${
                       incHeight > 0
-                        ? "bg-gradient-to-t from-emerald-600/90 to-emerald-400 group-hover:brightness-110"
-                        : "bg-slate-800/40 min-h-[2px]"
+                        ? "bg-gradient-to-t from-emerald-600 to-emerald-400 group-hover:brightness-105"
+                        : "bg-slate-200/70 min-h-[2px]"
                     }`}
                     title={`Income: ${formatCurrency(m.income)}`}
                   />
@@ -123,8 +125,8 @@ export function CashFlowBarChart({
                     style={{ height: `${expHeight}%` }}
                     className={`flex-1 rounded-t-md transition-all duration-300 ${
                       expHeight > 0
-                        ? "bg-gradient-to-t from-rose-600/90 to-rose-400 group-hover:brightness-110"
-                        : "bg-slate-800/40 min-h-[2px]"
+                        ? "bg-gradient-to-t from-rose-600 to-rose-400 group-hover:brightness-105"
+                        : "bg-slate-200/70 min-h-[2px]"
                     }`}
                     title={`Spending: ${formatCurrency(m.spending)}`}
                   />
@@ -132,7 +134,7 @@ export function CashFlowBarChart({
                 <div className="mt-2 flex flex-col items-center">
                   <span
                     className={`text-[11px] font-medium ${
-                      isSelected ? "text-white" : "text-slate-400 group-hover:text-slate-200"
+                      isSelected ? "text-slate-900 font-semibold" : "text-slate-500 group-hover:text-slate-800"
                     }`}
                   >
                     {m.shortLabel}
@@ -140,10 +142,10 @@ export function CashFlowBarChart({
                   <span
                     className={`text-[9px] font-mono ${
                       m.transactionCount === 0
-                        ? "text-slate-600"
+                        ? "text-slate-400"
                         : m.net >= 0
-                          ? "text-emerald-400/90"
-                          : "text-rose-400/90"
+                          ? "text-emerald-600"
+                          : "text-rose-600"
                     }`}
                   >
                     {m.transactionCount === 0
@@ -158,25 +160,25 @@ export function CashFlowBarChart({
       </div>
 
       {/* Legend */}
-      <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
+      <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
         <div className="flex items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-emerald-400" />
+            <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
             Income
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-rose-400" />
+            <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" />
             Spending
           </span>
         </div>
-        <span className="text-[10px] text-slate-500">Click any month bar to inspect</span>
+        <span className="text-[10px] text-slate-400">Click any month bar to inspect</span>
       </div>
     </div>
   );
 }
 
 // ==========================================
-// 2. Spending Pace Area Chart (Rocket Money's Signature Chart!)
+// 2. Spending Pace Area Chart
 // ==========================================
 
 interface SpendingPaceChartProps {
@@ -209,10 +211,11 @@ export function SpendingPaceChart({
   const plotW = width - padL - padR;
   const plotH = height - padT - padB;
 
-  const maxY = Math.max(
-    100,
-    ...pace.map((p) => Math.max(p.currentCumulative ?? 0, p.previousCumulative))
-  ) * 1.1;
+  const maxY =
+    Math.max(
+      100,
+      ...pace.map((p) => Math.max(p.currentCumulative ?? 0, p.previousCumulative))
+    ) * 1.1;
 
   const xForDay = (day: number) =>
     padL + ((day - 1) / Math.max(1, pace.length - 1)) * plotW;
@@ -243,14 +246,14 @@ export function SpendingPaceChart({
 
   return (
     <div className="space-y-3">
-      {/* Rocket Money-style pace badge */}
+      {/* Pace badge */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         {paceDiff !== null ? (
           <div
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium ${
               paceDiff <= 0
-                ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                : "bg-rose-500/15 text-rose-300 border border-rose-500/30"
+                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                : "bg-rose-50 text-rose-700 border border-rose-200"
             }`}
           >
             <span>
@@ -261,19 +264,19 @@ export function SpendingPaceChart({
             </span>
           </div>
         ) : (
-          <span className="text-slate-400">Cumulative daily spending</span>
+          <span className="text-slate-500">Cumulative daily spending</span>
         )}
 
         {inspected ? (
-          <div className="font-mono text-[11px] text-slate-300 flex items-center gap-3">
-            <span className="text-slate-500">Day {inspected.day}</span>
+          <div className="font-mono text-[11px] text-slate-600 flex items-center gap-3">
+            <span className="text-slate-400">Day {inspected.day}</span>
             {inspected.currentCumulative !== null ? (
-              <span className="text-sky-300">
+              <span className="text-sky-700">
                 {currentMonthLabel.split(" ")[0]}: <strong>{formatCurrency(inspected.currentCumulative, { decimals: 0 })}</strong>
               </span>
             ) : null}
             {previousMonthLabel ? (
-              <span className="text-slate-400">
+              <span className="text-slate-500">
                 {previousMonthLabel.split(" ")[0]}: {formatCurrency(inspected.previousCumulative, { decimals: 0 })}
               </span>
             ) : null}
@@ -289,8 +292,8 @@ export function SpendingPaceChart({
       >
         <defs>
           <linearGradient id="paceAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.28" />
-            <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.01" />
+            <stop offset="0%" stopColor="#0ea5e9" stopOpacity="0.22" />
+            <stop offset="100%" stopColor="#0ea5e9" stopOpacity="0.01" />
           </linearGradient>
         </defs>
 
@@ -304,14 +307,14 @@ export function SpendingPaceChart({
                 x2={width - padR}
                 y1={y}
                 y2={y}
-                stroke="#1e293b"
+                stroke="#e2e8f0"
                 strokeDasharray="3 3"
               />
               <text
                 x={padL - 6}
                 y={y + 3}
                 textAnchor="end"
-                className="fill-slate-500 text-[9px] font-mono"
+                className="fill-slate-400 text-[9px] font-mono"
               >
                 {formatCompactCurrency(maxY * r)}
               </text>
@@ -324,19 +327,19 @@ export function SpendingPaceChart({
           <path
             d={prevPath}
             fill="none"
-            stroke="#64748b"
+            stroke="#94a3b8"
             strokeWidth="1.75"
             strokeDasharray="4 4"
           />
         ) : null}
 
-        {/* Current month filled area & glowing line */}
+        {/* Current month filled area & line */}
         {currArea ? <path d={currArea} fill="url(#paceAreaGrad)" /> : null}
         {currPath ? (
           <path
             d={currPath}
             fill="none"
-            stroke="#38bdf8"
+            stroke="#0284c7"
             strokeWidth="2.5"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -351,15 +354,15 @@ export function SpendingPaceChart({
               x2={xForDay(inspected.day)}
               y1={padT}
               y2={padT + plotH}
-              stroke="#334155"
+              stroke="#cbd5e1"
               strokeWidth="1"
             />
             {inspected.currentCumulative !== null ? (
               <circle
                 cx={xForDay(inspected.day)}
                 cy={yForVal(inspected.currentCumulative)}
-                r="4"
-                className="fill-sky-400 stroke-[#0b101b]"
+                r="4.5"
+                className="fill-sky-600 stroke-white"
                 strokeWidth="2"
               />
             ) : null}
@@ -373,7 +376,7 @@ export function SpendingPaceChart({
             x={xForDay(d)}
             y={height - 6}
             textAnchor="middle"
-            className="fill-slate-500 text-[9px] font-mono"
+            className="fill-slate-400 text-[9px] font-mono"
           >
             {d}
           </text>
@@ -396,9 +399,9 @@ export function SpendingPaceChart({
         })}
       </svg>
 
-      <div className="flex items-center gap-4 text-[11px] text-slate-400">
+      <div className="flex items-center gap-4 text-[11px] text-slate-500">
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-3 h-0.5 bg-sky-400 rounded" />
+          <span className="w-3 h-0.5 bg-sky-600 rounded" />
           {currentMonthLabel}
         </span>
         {previousMonthLabel ? (
@@ -464,7 +467,7 @@ export function CategoryDonutChart({
             cy={size / 2}
             r={radius}
             fill="none"
-            stroke="#1e293b"
+            stroke="#e2e8f0"
             strokeWidth={strokeWidth}
           />
           {slices.map(({ item, length, offset }) => {
@@ -490,14 +493,14 @@ export function CategoryDonutChart({
           })}
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-4">
-          <span className="text-[10px] uppercase tracking-wider text-slate-400 truncate max-w-full">
+          <span className="text-[10px] uppercase tracking-wider text-slate-500 truncate max-w-full">
             {activeItem ? activeItem.category : "Total Spent"}
           </span>
-          <span className="text-base font-bold font-mono text-white mt-0.5">
+          <span className="text-base font-bold font-mono text-slate-900 mt-0.5">
             {formatCurrency(activeItem ? activeItem.spent : totalSpending, { decimals: 0 })}
           </span>
           {activeItem ? (
-            <span className="text-[10px] font-mono text-slate-400">{activeItem.pctOfSpending}%</span>
+            <span className="text-[10px] font-mono text-slate-500">{activeItem.pctOfSpending}%</span>
           ) : null}
         </div>
       </div>
@@ -514,23 +517,23 @@ export function CategoryDonutChart({
               onMouseLeave={() => setHovered(null)}
               onClick={() => onSelectCategory(c.category)}
               className={`w-full text-left px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${
-                isActive ? "bg-slate-800/80" : "hover:bg-slate-800/40"
+                isActive ? "bg-slate-100" : "hover:bg-slate-50"
               }`}
             >
               <div className="flex items-center justify-between text-xs mb-1">
-                <span className="inline-flex items-center gap-2 text-slate-200 font-medium truncate">
+                <span className="inline-flex items-center gap-2 text-slate-800 font-medium truncate">
                   <span
                     className="w-2.5 h-2.5 rounded-full shrink-0"
                     style={{ backgroundColor: c.color }}
                   />
                   {c.category}
                 </span>
-                <span className="font-mono text-slate-200 shrink-0 ml-2">
+                <span className="font-mono text-slate-900 font-medium shrink-0 ml-2">
                   {formatCurrency(c.spent, { decimals: 0 })}{" "}
-                  <span className="text-slate-500 text-[10px]">({c.pctOfSpending}%)</span>
+                  <span className="text-slate-500 text-[10px] font-normal">({c.pctOfSpending}%)</span>
                 </span>
               </div>
-              <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
                 <div
                   className="h-full rounded-full transition-all duration-300"
                   style={{
@@ -612,29 +615,29 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
   return (
     <div className="space-y-3">
       {/* Live inspected point strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#0c121d] border border-slate-800/80 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
         <div className="flex items-center gap-2">
-          <span className="font-semibold text-white">{formatShortDate(active.date)}</span>
-          <span className="text-[10px] text-slate-500 font-mono">{active.date.slice(0, 4)}</span>
+          <span className="font-semibold text-slate-900">{formatShortDate(active.date)}</span>
+          <span className="text-[10px] text-slate-400 font-mono">{active.date.slice(0, 4)}</span>
           {active.isEstimated ? (
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-600">
               Est. from cash flow
             </span>
           ) : (
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
               Recorded
             </span>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-4 font-mono">
-          <span className="text-slate-300">
-            Assets: <strong className="text-white">{formatCurrency(active.totalAssets, { decimals: 0 })}</strong>
+          <span className="text-slate-600">
+            Assets: <strong className="text-slate-900">{formatCurrency(active.totalAssets, { decimals: 0 })}</strong>
           </span>
-          <span className="text-rose-400">
+          <span className="text-rose-600">
             Debt: <strong>{formatCurrency(active.totalLiabilities, { decimals: 0 })}</strong>
           </span>
-          <span className={active.netWorth >= 0 ? "text-emerald-400" : "text-rose-400"}>
+          <span className={active.netWorth >= 0 ? "text-emerald-700" : "text-rose-600"}>
             Net Worth: <strong>{formatCurrency(active.netWorth, { decimals: 0 })}</strong>
           </span>
         </div>
@@ -648,7 +651,7 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
       >
         <defs>
           <linearGradient id="nwAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={latest.netWorth >= 0 ? "#10b981" : "#f43f5e"} stopOpacity="0.28" />
+            <stop offset="0%" stopColor={latest.netWorth >= 0 ? "#10b981" : "#f43f5e"} stopOpacity="0.22" />
             <stop offset="100%" stopColor={latest.netWorth >= 0 ? "#10b981" : "#f43f5e"} stopOpacity="0.01" />
           </linearGradient>
         </defs>
@@ -662,14 +665,14 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
                 x2={width - padR}
                 y1={y}
                 y2={y}
-                stroke="#1e293b"
+                stroke="#e2e8f0"
                 strokeDasharray="3 3"
               />
               <text
                 x={padL - 8}
                 y={y + 3}
                 textAnchor="end"
-                className="fill-slate-500 text-[9px] font-mono"
+                className="fill-slate-400 text-[9px] font-mono"
               >
                 {formatCompactCurrency(val)}
               </text>
@@ -683,7 +686,7 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
             x2={width - padR}
             y1={zeroY}
             y2={zeroY}
-            stroke="#475569"
+            stroke="#94a3b8"
             strokeWidth="1"
             strokeDasharray="4 4"
           />
@@ -694,20 +697,20 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
           <path
             d={linePath}
             fill="none"
-            stroke={latest.netWorth >= 0 ? "#10b981" : "#f43f5e"}
+            stroke={latest.netWorth >= 0 ? "#059669" : "#e11d48"}
             strokeWidth="2.5"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
         ) : null}
 
-        {/* Active vertical guide & dot */}
+        {/* Active vertical guide & dots */}
         <line
           x1={xForIdx(activeIdx)}
           x2={xForIdx(activeIdx)}
           y1={padT}
           y2={padT + plotH}
-          stroke="#334155"
+          stroke="#cbd5e1"
           strokeWidth="1"
         />
         {history.map((pt, idx) => (
@@ -718,8 +721,8 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
             r={idx === activeIdx ? 4.5 : history.length <= 12 ? 2.5 : 0}
             className={
               pt.netWorth >= 0
-                ? "fill-emerald-400 stroke-[#0b101b]"
-                : "fill-rose-400 stroke-[#0b101b]"
+                ? "fill-emerald-600 stroke-white"
+                : "fill-rose-600 stroke-white"
             }
             strokeWidth={idx === activeIdx ? 2 : 1}
           />
@@ -735,7 +738,7 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
               x={xForIdx(idx)}
               y={height - 6}
               textAnchor="middle"
-              className="fill-slate-500 text-[9px] font-mono"
+              className="fill-slate-400 text-[9px] font-mono"
             >
               {formatShortDate(pt.date)}
             </text>
@@ -753,27 +756,31 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
               width={colW}
               height={plotH}
               fill="transparent"
-              onMouseEnter={() => setHoverIdx(idx)}
+              onMouseEnter={() => setHoverDayOrIdx(setHoverIdx, idx)}
             />
           );
         })}
       </svg>
 
       {/* Footer note */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
         {history.length > 1 ? (
-          <span className={netDelta >= 0 ? "text-emerald-400 font-mono" : "text-rose-400 font-mono"}>
+          <span className={netDelta >= 0 ? "text-emerald-700 font-mono font-medium" : "text-rose-600 font-mono font-medium"}>
             {formatCurrency(netDelta, { signed: true, decimals: 0 })} since {formatShortDate(first.date)}
           </span>
         ) : (
           <span>First snapshot captured today — daily snapshots build your history automatically.</span>
         )}
         {hasEstimated ? (
-          <span className="text-[10px] text-slate-500">
+          <span className="text-[10px] text-slate-400">
             Prior months estimated from cash flow; daily live snapshots record automatically
           </span>
         ) : null}
       </div>
     </div>
   );
+}
+
+function setHoverDayOrIdx(setter: (v: number | null) => void, idx: number) {
+  setter(idx);
 }

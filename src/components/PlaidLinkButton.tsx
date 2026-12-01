@@ -125,10 +125,10 @@ export default function PlaidLinkButton({
 
   const styles =
     variant === "primary"
-      ? "bg-emerald-500 hover:bg-emerald-400 text-[#07110d] font-semibold shadow-lg shadow-emerald-500/20"
+      ? "bg-emerald-600 hover:bg-emerald-500 text-white font-semibold shadow-sm shadow-emerald-600/20"
       : variant === "warning"
-        ? "bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-medium"
-        : "bg-[#192231] hover:bg-[#222e42] text-slate-100 border border-slate-700/70 font-medium";
+        ? "bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-medium"
+        : "bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-medium shadow-2xs";
 
   return (
     <button
