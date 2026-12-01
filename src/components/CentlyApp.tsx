@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
+  BarChart3,
   Bell,
   CalendarClock,
   ChevronLeft,
@@ -14,9 +15,11 @@ import {
   LayoutDashboard,
   ListFilter,
   Loader2,
+  LogOut,
   PiggyBank,
   RefreshCw,
   Repeat,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Target,
@@ -37,9 +40,10 @@ import TransactionsView from "@/components/TransactionsView";
 import RecurringView from "@/components/RecurringView";
 import BudgetsView from "@/components/BudgetsView";
 import GoalsView from "@/components/GoalsView";
+import ReportsView from "@/components/ReportsView";
 import AccountsView from "@/components/AccountsView";
 
-type TabId = "overview" | "transactions" | "recurring" | "budgets" | "goals" | "accounts";
+type TabId = "overview" | "transactions" | "recurring" | "budgets" | "goals" | "reports" | "accounts";
 
 interface ToastMsg {
   id: number;
@@ -52,6 +56,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
   const [activeTab, setActiveTab] = useState<TabId>("overview");
   const [selectedMonth, setSelectedMonth] = useState<string>(initialData.selectedMonth);
   const [txCategoryJump, setTxCategoryJump] = useState<CategoryName | "ALL">("ALL");
+  const [txTagJump, setTxTagJump] = useState<string | "ALL">("ALL");
   const [syncingAll, setSyncingAll] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
   const [toast, setToast] = useState<ToastMsg | null>(null);
@@ -145,12 +150,18 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
     }
   };
 
-  // Clear category jump filter when leaving Transactions tab
+  // Clear jump filters when leaving Transactions tab
   useEffect(() => {
-    if (activeTab !== "transactions" && txCategoryJump !== "ALL") {
-      setTxCategoryJump("ALL");
+    if (activeTab !== "transactions") {
+      if (txCategoryJump !== "ALL") setTxCategoryJump("ALL");
+      if (txTagJump !== "ALL") setTxTagJump("ALL");
     }
-  }, [activeTab, txCategoryJump]);
+  }, [activeTab, txCategoryJump, txTagJump]);
+
+  const handleLockApp = async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    window.location.href = "/login";
+  };
 
   const { currentMonth, previousMonth, netWorth, safeToSpend } = data;
   const spendingDeltaAmt =
@@ -196,6 +207,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
       icon: Target,
       badge: data.goals.length > 0 ? data.goals.length : undefined,
     },
+    { id: "reports", label: "Reports & Insights", icon: BarChart3 },
     { id: "accounts", label: "Accounts & Net Worth", icon: Landmark },
   ];
 
@@ -297,8 +309,25 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                 {data.plaidStatus.configured ? data.plaidStatus.env : "not set"}
               </strong>
             </span>
-            <span>Local SQLite</span>
+            <span>
+              {data.systemStatus.storageMode === "cloud"
+                ? "Cloud DB"
+                : data.systemStatus.storageMode === "ephemeral"
+                  ? "Ephemeral /tmp"
+                  : "Local SQLite"}
+            </span>
           </div>
+
+          {data.systemStatus.authEnabled ? (
+            <button
+              type="button"
+              onClick={() => void handleLockApp()}
+              className="w-full px-3 py-1.5 rounded-lg bg-slate-800/70 hover:bg-slate-800 text-slate-300 hover:text-white text-[11px] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Lock Cently</span>
+            </button>
+          ) : null}
         </div>
       </aside>
 
@@ -396,6 +425,32 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
 
         {/* Main View Canvas */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
+          {/* Cloud Deployment Readiness Warning (Vercel only, when auth or persistent DB isn't set yet) */}
+          {data.systemStatus.isVercel &&
+          (!data.systemStatus.authEnabled || data.systemStatus.storageMode === "ephemeral") ? (
+            <div className="p-3.5 rounded-2xl bg-amber-950/35 border border-amber-500/35 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-amber-200">
+                <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  <strong>Cloud setup reminder:</strong>{" "}
+                  {!data.systemStatus.authEnabled ? "Set CENTLY_PASSWORD to lock this public URL" : ""}
+                  {!data.systemStatus.authEnabled && data.systemStatus.storageMode === "ephemeral" ? " and " : ""}
+                  {data.systemStatus.storageMode === "ephemeral"
+                    ? "add DATABASE_URL (Turso) so synced banks persist across cold starts"
+                    : ""}
+                  .
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab("accounts")}
+                className="text-[11px] text-amber-300 hover:underline font-semibold cursor-pointer"
+              >
+                Status →
+              </button>
+            </div>
+          ) : null}
+
           {/* Empty First-Run Onboarding Banner */}
           {!hasAnyData && activeTab === "overview" ? (
             <div className="p-8 rounded-3xl bg-gradient-to-br from-[#111927] via-[#0e1522] to-[#0c141d] border border-slate-800 text-center space-y-5">
@@ -875,8 +930,10 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
               rules={data.rules}
               allCategories={data.allCategories}
               customCategories={data.customCategories}
+              tagSummaries={data.tagSummaries}
               selectedMonth={data.selectedMonth}
               initialCategoryFilter={txCategoryJump}
+              initialTagFilter={txTagJump}
               onRefresh={() => refreshData()}
               onNotify={notify}
             />
@@ -924,13 +981,31 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
             />
           ) : null}
 
+          {/* REPORTS & INSIGHTS TAB */}
+          {activeTab === "reports" ? (
+            <ReportsView
+              annualReports={data.annualReports}
+              merchantInsights={data.merchantInsights}
+              transactions={data.transactions}
+              customCategories={data.customCategories}
+              onJumpToTag={(tag) => {
+                setTxTagJump(tag);
+                setActiveTab("transactions");
+              }}
+            />
+          ) : null}
+
           {/* ACCOUNTS & NET WORTH TAB */}
           {activeTab === "accounts" ? (
             <AccountsView
               plaidStatus={data.plaidStatus}
+              systemStatus={data.systemStatus}
               items={data.items}
               accounts={data.accounts}
               manualAssets={data.manualAssets}
+              holdings={data.holdings}
+              liabilities={data.liabilities}
+              notificationSettings={data.notificationSettings}
               netWorth={data.netWorth}
               netWorthHistory={data.netWorthHistory}
               onRefresh={() => refreshData()}

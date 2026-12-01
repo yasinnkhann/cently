@@ -6,11 +6,16 @@ import { detectRecurringStreams, projectRecurringEventsForMonth } from "@/lib/re
 import {
   buildNetWorthHistory,
   computeAnalytics,
+  computeAnnualReports,
   computeGoalsProgress,
+  computeMerchantInsights,
   computeSafeToSpend,
   computeSmartAlerts,
+  computeTagSummaries,
   loadDashboardPayload,
 } from "@/lib/analytics";
+import { createSessionToken, verifyPassword, verifySessionToken } from "@/lib/auth";
+import { filterAlertsBySettings } from "@/lib/notifications";
 import { getCancellationLink } from "@/lib/cancelLinks";
 import { parseBankCsv } from "@/lib/csv";
 import { getDb, resetDbForTests } from "@/lib/db";
@@ -43,6 +48,8 @@ function makeTx(partial: Partial<TransactionRecord>): TransactionRecord {
     isTransfer: partial.isTransfer ?? false,
     isExcluded: partial.isExcluded ?? false,
     userCategory: null,
+    offsetCategory: partial.offsetCategory ?? null,
+    tags: partial.tags ?? [],
     notes: null,
     source: "plaid",
     splits: partial.splits,
@@ -689,5 +696,109 @@ describe("Rocket Money Parity Features (Splits, Rollover, Safe to Spend, Net Wor
 
     expect(alerts.some((a) => a.kind === "over_budget")).toBe(true);
     expect(alerts.some((a) => a.kind === "duplicate")).toBe(true);
+  });
+
+  it("nets reimbursements/refunds against expense categories, aggregates #tags, and builds Annual Reports + Merchant Insights", () => {
+    const txs: TransactionRecord[] = [
+      makeTx({ date: "2026-11-01", name: "ACME PAYROLL", amount: -5000, category: "Income" }),
+      makeTx({
+        date: "2026-11-10",
+        name: "SUSHI RAN",
+        merchantName: "Sushi Ran",
+        amount: 100,
+        category: "Dining",
+        tags: ["mexico-trip", "reimbursable"],
+      }),
+      // Friend reimburses $40 of the $100 dinner -> should net Dining down to $60 and NOT inflate Income!
+      makeTx({
+        date: "2026-11-11",
+        name: "ZELLE FROM ALEX",
+        merchantName: "Zelle from Alex",
+        amount: -40,
+        category: "Income",
+        offsetCategory: "Dining",
+        tags: ["mexico-trip", "reimbursable"],
+      }),
+      makeTx({
+        date: "2026-11-12",
+        name: "DELTA AIR LINES",
+        merchantName: "Delta Air Lines",
+        amount: 340,
+        category: "Travel",
+        tags: ["mexico-trip"],
+      }),
+    ];
+
+    const analytics = computeAnalytics({
+      transactions: txs,
+      accounts: [],
+      budgets: [],
+      requestedMonth: "2026-11",
+      referenceDateIso: "2026-11-25",
+    });
+
+    // Income stays $5,000 (not $5,040), spending nets to $400 ($100 - $40 + $340)
+    expect(analytics.currentMonth.income).toBe(5000);
+    expect(analytics.currentMonth.spending).toBe(400);
+    expect(analytics.currentMonth.net).toBe(4600);
+    const dining = analytics.categoryBreakdown.find((c) => c.category === "Dining");
+    expect(dining?.spent).toBe(60);
+
+    // #mexico-trip tag nets to $400 ($100 - $40 + $340) across 3 transactions
+    const tags = computeTagSummaries(txs);
+    const tripTag = tags.find((t) => t.tag === "mexico-trip");
+    expect(tripTag?.totalSpent).toBe(400);
+    expect(tripTag?.transactionCount).toBe(3);
+
+    // Annual report & merchant insights
+    const annual = computeAnnualReports(txs);
+    expect(annual).toHaveLength(1);
+    expect(annual[0].year).toBe("2026");
+    expect(annual[0].totalIncome).toBe(5000);
+    expect(annual[0].totalSpending).toBe(400);
+    expect(annual[0].topMerchants[0].merchantName).toBe("Delta Air Lines");
+
+    const merchants = computeMerchantInsights(txs);
+    expect(merchants[0].merchantName).toBe("Delta Air Lines");
+    expect(merchants[0].totalSpent).toBe(340);
+  });
+
+  it("signs/verifies passcode auth session tokens and filters proactive alert preferences", async () => {
+    const prevPw = process.env.CENTLY_PASSWORD;
+    process.env.CENTLY_PASSWORD = "super-secret-passcode";
+
+    try {
+      expect(await verifyPassword("super-secret-passcode")).toBe(true);
+      expect(await verifyPassword("wrong-passcode")).toBe(false);
+
+      const now = Date.now();
+      const token = await createSessionToken(now);
+      expect(await verifySessionToken(token, now + 1000)).toBe(true);
+      expect(await verifySessionToken(`${token}tampered`, now + 1000)).toBe(false);
+      // Expired (>30 days)
+      expect(await verifySessionToken(token, now + 35 * 24 * 60 * 60 * 1000)).toBe(false);
+    } finally {
+      if (prevPw === undefined) delete process.env.CENTLY_PASSWORD;
+      else process.env.CENTLY_PASSWORD = prevPw;
+    }
+
+    const filtered = filterAlertsBySettings(
+      [
+        { id: "1", severity: "warning", kind: "price_hike", title: "Hike", detail: "", targetTab: "recurring" },
+        { id: "2", severity: "danger", kind: "over_budget", title: "Budget", detail: "", targetTab: "budgets" },
+      ],
+      {
+        webhookUrl: null,
+        emailTo: null,
+        notifyPriceHikes: true,
+        notifyBillsDue: false,
+        notifyOverBudget: false,
+        notifyLargeTx: false,
+        largeTxThreshold: 500,
+        updatedAt: 0,
+      }
+    );
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].kind).toBe("price_hike");
   });
 });

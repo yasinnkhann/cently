@@ -3,19 +3,24 @@
 import { useState } from "react";
 import {
   AlertCircle,
+  Bell,
+  Briefcase,
   Building2,
   Car,
   CheckCircle2,
   Coins,
   CreditCard,
+  Database,
   Eye,
   EyeOff,
   Home,
   KeyRound,
   Landmark,
+  Lock,
   Pencil,
   Plus,
   RefreshCw,
+  Send,
   ShieldCheck,
   Trash2,
   TrendingUp,
@@ -23,24 +28,32 @@ import {
   X,
 } from "lucide-react";
 import type {
+  AccountLiabilityRecord,
   AccountRecord,
+  InvestmentHoldingRecord,
   ManualAssetKind,
   ManualAssetRecord,
   ManualAssetSubtype,
   NetWorthSnapshotRecord,
   NetWorthSummary,
+  NotificationSettingsRecord,
   PlaidItemRecord,
   PlaidStatusInfo,
+  SystemStatusInfo,
 } from "@/types/finance";
 import PlaidLinkButton from "@/components/PlaidLinkButton";
 import { NetWorthHistoryChart } from "@/components/Charts";
-import { formatCurrency, formatRelativeTime } from "@/lib/format";
+import { formatCurrency, formatRelativeTime, formatShortDate } from "@/lib/format";
 
 interface AccountsViewProps {
   plaidStatus: PlaidStatusInfo;
+  systemStatus: SystemStatusInfo;
   items: PlaidItemRecord[];
   accounts: AccountRecord[];
   manualAssets: ManualAssetRecord[];
+  holdings: InvestmentHoldingRecord[];
+  liabilities: AccountLiabilityRecord[];
+  notificationSettings: NotificationSettingsRecord;
   netWorth: NetWorthSummary;
   netWorthHistory: NetWorthSnapshotRecord[];
   onRefresh: () => Promise<void>;
@@ -77,9 +90,13 @@ const LIABILITY_SUBTYPES: ManualAssetSubtype[] = [
 
 export default function AccountsView({
   plaidStatus,
+  systemStatus,
   items,
   accounts,
   manualAssets,
+  holdings,
+  liabilities,
+  notificationSettings,
   netWorth,
   netWorthHistory,
   onRefresh,
@@ -88,6 +105,62 @@ export default function AccountsView({
   const [syncingItemId, setSyncingItemId] = useState<string | null>(null);
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
   const [togglingAccId, setTogglingAccId] = useState<string | null>(null);
+
+  // Notification settings form state
+  const [webhookInput, setWebhookInput] = useState(notificationSettings.webhookUrl ?? "");
+  const [emailInput, setEmailInput] = useState(notificationSettings.emailTo ?? "");
+  const [notifyHikes, setNotifyHikes] = useState(notificationSettings.notifyPriceHikes);
+  const [notifyBills, setNotifyBills] = useState(notificationSettings.notifyBillsDue);
+  const [notifyBudgets, setNotifyBudgets] = useState(notificationSettings.notifyOverBudget);
+  const [notifyLarge, setNotifyLarge] = useState(notificationSettings.notifyLargeTx);
+  const [largeThreshold, setLargeThreshold] = useState(String(notificationSettings.largeTxThreshold));
+  const [savingNotif, setSavingNotif] = useState(false);
+  const [testingNotif, setTestingNotif] = useState(false);
+
+  const liabilityByAcc = new Map(liabilities.map((l) => [l.accountId, l]));
+  const totalHoldingsValue = holdings.reduce((s, h) => s + h.value, 0);
+
+  const handleSaveNotifSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingNotif(true);
+    try {
+      const res = await fetch("/api/notifications", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          webhookUrl: webhookInput.trim() || null,
+          emailTo: emailInput.trim() || null,
+          notifyPriceHikes: notifyHikes,
+          notifyBillsDue: notifyBills,
+          notifyOverBudget: notifyBudgets,
+          notifyLargeTx: notifyLarge,
+          largeTxThreshold: Number(largeThreshold || 500),
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || "Failed to save notification settings");
+      await onRefresh();
+      onNotify("Saved proactive alert settings", "success");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Save failed", "error");
+    } finally {
+      setSavingNotif(false);
+    }
+  };
+
+  const handleSendTestAlert = async () => {
+    setTestingNotif(true);
+    try {
+      const res = await fetch("/api/notifications", { method: "POST" });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || "Test alert failed");
+      onNotify("Sent test alert successfully!", "success");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Test alert failed", "error");
+    } finally {
+      setTestingNotif(false);
+    }
+  };
 
   // Manual Asset / Liability modal state
   const [assetModalOpen, setAssetModalOpen] = useState(false);
@@ -564,6 +637,19 @@ export default function AccountsView({
                                     • {Math.round(utilPct)}% of {formatCurrency(acc.limitAmount!, { decimals: 0 })} limit
                                   </span>
                                 ) : null}
+                                {(() => {
+                                  const liab = liabilityByAcc.get(acc.id);
+                                  if (!liab) return null;
+                                  return (
+                                    <span className="ml-2 font-mono text-amber-300/90 normal-case">
+                                      {liab.apr !== null ? `• ${liab.apr.toFixed(2)}% APR` : ""}
+                                      {liab.minimumPayment !== null
+                                        ? ` • Min ${formatCurrency(liab.minimumPayment, { decimals: 0 })}`
+                                        : ""}
+                                      {liab.nextDueDate ? ` • Due ${formatShortDate(liab.nextDueDate)}` : ""}
+                                    </span>
+                                  );
+                                })()}
                               </div>
                             </div>
                           </div>
@@ -606,6 +692,252 @@ export default function AccountsView({
             })}
           </div>
         )}
+      </div>
+
+      {/* Investment Holdings (Plaid Investments) */}
+      {holdings.length > 0 ? (
+        <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Briefcase className="w-4 h-4 text-sky-400" />
+              <div>
+                <h3 className="text-sm font-semibold text-white">Investment Holdings</h3>
+                <p className="text-[11px] text-slate-400">
+                  Synced automatically from connected brokerage &amp; retirement accounts
+                </p>
+              </div>
+            </div>
+            <span className="font-mono text-sm font-bold text-white">
+              {formatCurrency(totalHoldingsValue)}
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-500">
+                  <th className="py-2 pr-3 font-medium">Security</th>
+                  <th className="py-2 px-3 font-medium">Account</th>
+                  <th className="py-2 px-3 font-medium text-right">Shares</th>
+                  <th className="py-2 px-3 font-medium text-right">Price</th>
+                  <th className="py-2 pl-3 font-medium text-right">Market Value</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {holdings.map((h) => (
+                  <tr key={h.id}>
+                    <td className="py-2.5 pr-3">
+                      <div className="font-semibold text-slate-100">
+                        {h.ticker ? (
+                          <span className="font-mono text-sky-300 mr-1.5">{h.ticker}</span>
+                        ) : null}
+                        {h.name}
+                      </div>
+                      {h.type ? (
+                        <div className="text-[10px] text-slate-500 capitalize">{h.type}</div>
+                      ) : null}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-400">{h.accountName}</td>
+                    <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                      {h.quantity.toLocaleString("en-US", { maximumFractionDigits: 4 })}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                      {formatCurrency(h.price)}
+                    </td>
+                    <td className="py-2.5 pl-3 text-right font-mono">
+                      <div className="font-semibold text-white">{formatCurrency(h.value)}</div>
+                      {h.gainLoss !== null ? (
+                        <div
+                          className={`text-[10px] ${
+                            h.gainLoss >= 0 ? "text-emerald-400" : "text-rose-400"
+                          }`}
+                        >
+                          {formatCurrency(h.gainLoss, { signed: true, decimals: 0 })} vs basis
+                        </div>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Cloud Security, Persistence & Proactive Alerts Settings */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        <div className="xl:col-span-5 p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3 text-xs">
+          <div className="flex items-center gap-2">
+            <Lock className="w-4 h-4 text-emerald-400" />
+            <h3 className="text-sm font-semibold text-white">Security, Sync &amp; Storage Status</h3>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#0c121d] border border-slate-800">
+              <span className="text-slate-300 inline-flex items-center gap-2">
+                <Lock className="w-3.5 h-3.5 text-slate-400" /> Passcode Protection
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                  systemStatus.authEnabled
+                    ? "bg-emerald-500/15 text-emerald-300"
+                    : systemStatus.isVercel
+                      ? "bg-amber-500/20 text-amber-300"
+                      : "bg-slate-800 text-slate-400"
+                }`}
+              >
+                {systemStatus.authEnabled
+                  ? "Enabled"
+                  : systemStatus.isVercel
+                    ? "Set CENTLY_PASSWORD"
+                    : "Local (Optional)"}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#0c121d] border border-slate-800">
+              <span className="text-slate-300 inline-flex items-center gap-2">
+                <Database className="w-3.5 h-3.5 text-slate-400" /> Database Persistence
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                  systemStatus.storageMode === "ephemeral"
+                    ? "bg-amber-500/20 text-amber-300"
+                    : "bg-emerald-500/15 text-emerald-300"
+                }`}
+              >
+                {systemStatus.storageMode === "cloud"
+                  ? "Cloud libSQL / Turso"
+                  : systemStatus.storageMode === "local"
+                    ? "Local SQLite"
+                    : "Ephemeral /tmp — Add DATABASE_URL"}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#0c121d] border border-slate-800">
+              <span className="text-slate-300 inline-flex items-center gap-2">
+                <RefreshCw className="w-3.5 h-3.5 text-slate-400" /> Auto Daily Sync Schedule
+              </span>
+              <span className="text-[10px] text-sky-300 font-mono">
+                {systemStatus.lastScheduledSyncAt
+                  ? `Ran ${formatRelativeTime(systemStatus.lastScheduledSyncAt)}`
+                  : "08:00 PT (Vercel Schedule)"}
+              </span>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-slate-500 leading-relaxed">
+            Set <code className="px-1 py-0.5 rounded bg-slate-800 text-slate-300">CENTLY_PASSWORD</code> and Turso{" "}
+            <code className="px-1 py-0.5 rounded bg-slate-800 text-slate-300">DATABASE_URL</code> in Vercel env for private, persistent cloud hosting.
+          </p>
+        </div>
+
+        <form
+          onSubmit={handleSaveNotifSettings}
+          className="xl:col-span-7 p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Bell className="w-4 h-4 text-amber-400" />
+              <div>
+                <h3 className="text-sm font-semibold text-white">Proactive Alert Digests</h3>
+                <p className="text-[11px] text-slate-400">
+                  Delivered automatically during daily sync via Discord/Slack webhook or Resend email
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={testingNotif}
+              onClick={() => void handleSendTestAlert()}
+              className="px-2.5 py-1.5 rounded-lg bg-[#192231] hover:bg-[#222e42] border border-slate-700/70 text-slate-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Send className="w-3 h-3 text-sky-400" />
+              <span>{testingNotif ? "Sending..." : "Send Test"}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                Discord / Slack Webhook URL
+              </label>
+              <input
+                type="url"
+                value={webhookInput}
+                onChange={(e) => setWebhookInput(e.target.value)}
+                placeholder="https://discord.com/api/webhooks/..."
+                className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                Email Address (requires RESEND_API_KEY)
+              </label>
+              <input
+                type="email"
+                value={emailInput}
+                onChange={(e) => setEmailInput(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 pt-1">
+            <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyHikes}
+                onChange={(e) => setNotifyHikes(e.target.checked)}
+                className="accent-emerald-500"
+              />
+              Price hikes
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyBills}
+                onChange={(e) => setNotifyBills(e.target.checked)}
+                className="accent-emerald-500"
+              />
+              Bills due in 3d
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyBudgets}
+                onChange={(e) => setNotifyBudgets(e.target.checked)}
+                className="accent-emerald-500"
+              />
+              Over-budget
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyLarge}
+                onChange={(e) => setNotifyLarge(e.target.checked)}
+                className="accent-emerald-500"
+              />
+              Large charges ≥ $
+              <input
+                type="number"
+                min="50"
+                step="50"
+                value={largeThreshold}
+                onChange={(e) => setLargeThreshold(e.target.value)}
+                className="w-16 px-1.5 py-0.5 rounded bg-[#0a0f18] border border-slate-700 font-mono text-white outline-none"
+              />
+            </label>
+
+            <button
+              type="submit"
+              disabled={savingNotif}
+              className="ml-auto px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07110d] font-semibold cursor-pointer disabled:opacity-50"
+            >
+              {savingNotif ? "Saving..." : "Save Alert Rules"}
+            </button>
+          </div>
+        </form>
       </div>
 
       {/* Step-by-Step Free Plaid Setup Guide */}

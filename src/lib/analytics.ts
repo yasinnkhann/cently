@@ -1,11 +1,14 @@
-import { getDb } from "@/lib/db";
-import { getPlaidStatus } from "@/lib/plaid";
+import { getDb, getStorageMode } from "@/lib/db";
+import { isAuthEnabled } from "@/lib/auth";
+import { getPlaidStatus, getPlaidWebhookUrl } from "@/lib/plaid";
 import { detectRecurringStreams } from "@/lib/recurring";
 import { getLocalIsoDate } from "@/lib/format";
 import {
   CATEGORIES,
   getCategoryColor,
+  type AccountLiabilityRecord,
   type AccountRecord,
+  type AnnualReportSummary,
   type BudgetRecord,
   type CategoryBreakdown,
   type CategoryName,
@@ -15,23 +18,56 @@ import {
   type DashboardPayload,
   type FinancialGoalRecord,
   type GoalType,
+  type InvestmentHoldingRecord,
   type ManualAssetKind,
   type ManualAssetRecord,
   type ManualAssetSubtype,
   type ManualRecurringRecord,
+  type MerchantInsightRecord,
   type MonthlySummary,
   type NetWorthSnapshotRecord,
   type NetWorthSummary,
+  type NotificationSettingsRecord,
   type PlaidItemRecord,
   type RecurringCadence,
   type RecurringStream,
   type SafeToSpendSummary,
   type SmartAlertRecord,
+  type SystemStatusInfo,
+  type TagSummaryRecord,
   type TransactionRecord,
   type TransactionSplitRecord,
 } from "@/types/finance";
 
 const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export function parseTagsJson(raw: unknown): string[] {
+  if (!raw || typeof raw !== "string") return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(
+      new Set(
+        parsed
+          .map((t) => String(t).replace(/^#/, "").trim().toLowerCase())
+          .filter((t) => t.length > 0 && t.length <= 32)
+      )
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function normalizeTagsList(tags: unknown): string[] {
+  if (!Array.isArray(tags)) return [];
+  return Array.from(
+    new Set(
+      tags
+        .map((t) => String(t).replace(/^#/, "").trim().toLowerCase())
+        .filter((t) => t.length > 0 && t.length <= 32)
+    )
+  ).slice(0, 12);
+}
 
 export function formatMonthLabel(ym: string): { label: string; shortLabel: string } {
   const [y, m] = ym.split("-").map(Number);
@@ -84,7 +120,7 @@ function addMonthsToDateIso(baseIso: string, months: number): string {
 
 /**
  * Pure computation of monthly Gain/Loss, Savings Rate, Daily Pace,
- * Split-aware & Rollover-aware Category Breakdown, and Net Worth (including Manual Assets).
+ * Split-aware + Reimbursement-netted + Rollover-aware Category Breakdown, and Net Worth.
  */
 export function computeAnalytics(input: {
   transactions: TransactionRecord[];
@@ -109,7 +145,7 @@ export function computeAnalytics(input: {
   const manualAssets = input.manualAssets ?? [];
   const customCategories = input.customCategories ?? [];
 
-  // 1. Aggregate every month present in transactions
+  // 1. Aggregate every month present in transactions (with Reimbursement/Refund netting!)
   const monthMap = new Map<string, { income: number; spending: number; count: number }>();
 
   for (const tx of transactions) {
@@ -119,7 +155,12 @@ export function computeAnalytics(input: {
 
     const bucket = monthMap.get(ym) ?? { income: 0, spending: 0, count: 0 };
     if (tx.amount < 0) {
-      bucket.income += Math.abs(tx.amount);
+      if (tx.offsetCategory) {
+        // Reimbursement / refund nets directly against spending rather than inflating income
+        bucket.spending -= Math.abs(tx.amount);
+      } else {
+        bucket.income += Math.abs(tx.amount);
+      }
     } else if (tx.amount > 0) {
       bucket.spending += tx.amount;
     }
@@ -127,7 +168,6 @@ export function computeAnalytics(input: {
     monthMap.set(ym, bucket);
   }
 
-  // Keep reference year/month/day on one consistent clock (explicit ISO date or local time)
   let todayYm: string;
   let refDay: number;
   if (input.referenceDateIso && /^\d{4}-\d{2}-\d{2}$/.test(input.referenceDateIso)) {
@@ -159,7 +199,7 @@ export function computeAnalytics(input: {
   const buildSummary = (ym: string): MonthlySummary => {
     const b = monthMap.get(ym) ?? { income: 0, spending: 0, count: 0 };
     const income = Number(b.income.toFixed(2));
-    const spending = Number(b.spending.toFixed(2));
+    const spending = Number(Math.max(0, b.spending).toFixed(2));
     const net = Number((income - spending).toFixed(2));
     const savingsRate = income > 0 ? Number((((income - spending) / income) * 100).toFixed(1)) : 0;
     const { label, shortLabel } = formatMonthLabel(ym);
@@ -180,21 +220,27 @@ export function computeAnalytics(input: {
   const previousMonth = monthMap.has(prevKey) ? buildSummary(prevKey) : null;
   const monthlyHistory = recentMonths.map(buildSummary);
 
-  // 2. Daily Cumulative Spending Pace (Selected Month vs Previous Month)
+  // 2. Daily Cumulative Spending Pace (netted for reimbursements!)
   const currentDaily = new Array<number>(32).fill(0);
   const prevDaily = new Array<number>(32).fill(0);
   let maxCurrentTxDay = 0;
 
   for (const tx of transactions) {
-    if (tx.isTransfer || tx.isExcluded || tx.amount <= 0) continue;
+    if (tx.isTransfer || tx.isExcluded) continue;
+    const isNetExpense = tx.amount > 0;
+    const isReimbursement = tx.amount < 0 && Boolean(tx.offsetCategory);
+    if (!isNetExpense && !isReimbursement) continue;
+
     const ym = tx.date.slice(0, 7);
     const day = Number(tx.date.slice(8, 10));
     if (day < 1 || day > 31) continue;
+
+    const signedSpendDelta = isNetExpense ? tx.amount : -Math.abs(tx.amount);
     if (ym === selectedMonth) {
-      currentDaily[day] += tx.amount;
+      currentDaily[day] += signedSpendDelta;
       if (day > maxCurrentTxDay) maxCurrentTxDay = day;
     } else if (ym === prevKey) {
-      prevDaily[day] += tx.amount;
+      prevDaily[day] += signedSpendDelta;
     }
   }
 
@@ -210,29 +256,29 @@ export function computeAnalytics(input: {
   let runningPrev = 0;
   for (let d = 1; d <= daysInSelectedMonth; d++) {
     runningPrev += prevDaily[d];
+    const clampedPrev = Number(Math.max(0, runningPrev).toFixed(2));
     if (d <= cutoffDay) {
       runningCurr += currentDaily[d];
       dailyPace.push({
         day: d,
-        currentCumulative: Number(runningCurr.toFixed(2)),
-        previousCumulative: Number(runningPrev.toFixed(2)),
+        currentCumulative: Number(Math.max(0, runningCurr).toFixed(2)),
+        previousCumulative: clampedPrev,
       });
     } else {
       dailyPace.push({
         day: d,
         currentCumulative: null,
-        previousCumulative: Number(runningPrev.toFixed(2)),
+        previousCumulative: clampedPrev,
       });
     }
   }
 
-  // 3. Split-aware Category Breakdown + Rollover + 3-Month Auto-Suggested Budgets
+  // 3. Split-aware + Reimbursement-netted + Rollover-aware Category Breakdown
   const budgetMap = new Map<CategoryName, BudgetRecord>();
   for (const b of budgets) {
     budgetMap.set(b.category, b);
   }
 
-  // Trailing up-to-3-month window ending at selectedMonth for suggested budgets
   const trailing3Months = new Set<string>([
     selectedMonth,
     prevKey,
@@ -243,37 +289,43 @@ export function computeAnalytics(input: {
 
   const catTotals = new Map<CategoryName, { spent: number; prevSpent: number; count: number }>();
 
-  const addExpenseSlice = (ym: string, cat: CategoryName, amount: number, incrementCount: boolean) => {
-    if (amount <= 0) return;
+  const applyCategoryDelta = (ym: string, cat: CategoryName, delta: number, incrementCount: boolean) => {
+    if (delta === 0) return;
     if (trailing3Months.has(ym)) {
-      trailingMonthsWithSpend.add(ym);
-      trailingCatSum.set(cat, (trailingCatSum.get(cat) ?? 0) + amount);
+      if (delta > 0) trailingMonthsWithSpend.add(ym);
+      trailingCatSum.set(cat, (trailingCatSum.get(cat) ?? 0) + delta);
     }
     if (ym !== selectedMonth && ym !== prevKey) return;
     const rec = catTotals.get(cat) ?? { spent: 0, prevSpent: 0, count: 0 };
     if (ym === selectedMonth) {
-      rec.spent += amount;
+      rec.spent += delta;
       if (incrementCount) rec.count += 1;
     } else {
-      rec.prevSpent += amount;
+      rec.prevSpent += delta;
     }
     catTotals.set(cat, rec);
   };
 
   for (const tx of transactions) {
-    if (tx.isTransfer || tx.isExcluded || tx.amount <= 0) continue;
+    if (tx.isTransfer || tx.isExcluded) continue;
     const ym = tx.date.slice(0, 7);
+
+    if (tx.amount < 0 && tx.offsetCategory) {
+      applyCategoryDelta(ym, tx.offsetCategory, -Math.abs(tx.amount), false);
+      continue;
+    }
+    if (tx.amount <= 0) continue;
+
     if (tx.splits && tx.splits.length > 0) {
       for (const split of tx.splits) {
-        addExpenseSlice(ym, split.category, Math.abs(split.amount), true);
+        applyCategoryDelta(ym, split.category, Math.abs(split.amount), true);
       }
     } else {
       const cat = (tx.userCategory ?? tx.category) as CategoryName;
-      addExpenseSlice(ym, cat, tx.amount, true);
+      applyCategoryDelta(ym, cat, tx.amount, true);
     }
   }
 
-  // Include budgeted categories even if $0 spent this month
   for (const [cat] of budgetMap) {
     if (!catTotals.has(cat)) {
       catTotals.set(cat, { spent: 0, prevSpent: 0, count: 0 });
@@ -285,24 +337,26 @@ export function computeAnalytics(input: {
 
   const categoryBreakdown: CategoryBreakdown[] = Array.from(catTotals.entries())
     .map(([category, data]) => {
+      const clampedSpent = Number(Math.max(0, data.spent).toFixed(2));
+      const clampedPrev = Number(Math.max(0, data.prevSpent).toFixed(2));
       const budget = budgetMap.get(category) ?? null;
       const budgetLimit = budget ? budget.monthlyLimit : null;
       const rolloverEnabled = Boolean(budget?.rollover);
       const rolloverAmount =
         rolloverEnabled && budgetLimit !== null && previousMonth !== null
-          ? Number(Math.max(0, budgetLimit - data.prevSpent).toFixed(2))
+          ? Number(Math.max(0, budgetLimit - clampedPrev).toFixed(2))
           : 0;
       const effectiveBudgetLimit =
         budgetLimit !== null ? Number((budgetLimit + rolloverAmount).toFixed(2)) : null;
 
-      const avg3 = (trailingCatSum.get(category) ?? 0) / trailingMonthDivisor;
+      const avg3 = Math.max(0, trailingCatSum.get(category) ?? 0) / trailingMonthDivisor;
       const suggestedLimit = avg3 >= 10 ? roundSuggestedBudget(avg3) : null;
 
       return {
         category,
-        spent: Number(data.spent.toFixed(2)),
-        previousSpent: Number(data.prevSpent.toFixed(2)),
-        pctOfSpending: totalSpent > 0 ? Number(((data.spent / totalSpent) * 100).toFixed(1)) : 0,
+        spent: clampedSpent,
+        previousSpent: clampedPrev,
+        pctOfSpending: totalSpent > 0 ? Number(((clampedSpent / totalSpent) * 100).toFixed(1)) : 0,
         budgetLimit,
         rolloverEnabled,
         rolloverAmount,
@@ -363,6 +417,249 @@ export function computeAnalytics(input: {
 }
 
 /**
+ * Computes spending totals per custom `#tag` across transactions (netting reimbursements).
+ */
+export function computeTagSummaries(
+  transactions: TransactionRecord[],
+  yearFilter?: string
+): TagSummaryRecord[] {
+  const map = new Map<string, { spent: number; count: number }>();
+
+  for (const tx of transactions) {
+    if (tx.isTransfer || tx.isExcluded) continue;
+    if (yearFilter && !tx.date.startsWith(yearFilter)) continue;
+    if (!tx.tags || tx.tags.length === 0) continue;
+
+    const delta =
+      tx.amount > 0
+        ? tx.amount
+        : tx.offsetCategory
+          ? -Math.abs(tx.amount)
+          : 0;
+
+    for (const tag of tx.tags) {
+      const cur = map.get(tag) ?? { spent: 0, count: 0 };
+      cur.spent += delta;
+      cur.count += 1;
+      map.set(tag, cur);
+    }
+  }
+
+  return Array.from(map.entries())
+    .map(([tag, v]) => ({
+      tag,
+      totalSpent: Number(Math.max(0, v.spent).toFixed(2)),
+      transactionCount: v.count,
+    }))
+    .sort((a, b) => b.totalSpent - a.totalSpent || b.transactionCount - a.transactionCount);
+}
+
+/**
+ * Computes lifetime per-merchant spend analytics for clickable merchant drill-downs.
+ */
+export function computeMerchantInsights(
+  transactions: TransactionRecord[]
+): MerchantInsightRecord[] {
+  const map = new Map<
+    string,
+    {
+      merchantName: string;
+      category: CategoryName;
+      totalSpent: number;
+      count: number;
+      firstDate: string;
+      lastDate: string;
+      monthly: Map<string, number>;
+    }
+  >();
+
+  for (const tx of transactions) {
+    if (tx.isTransfer || tx.isExcluded || tx.amount <= 0) continue;
+    const key = tx.normalizedMerchant || "unknown";
+    const ym = tx.date.slice(0, 7);
+    const cur = map.get(key) ?? {
+      merchantName: tx.merchantName || tx.name,
+      category: (tx.userCategory ?? tx.category) as CategoryName,
+      totalSpent: 0,
+      count: 0,
+      firstDate: tx.date,
+      lastDate: tx.date,
+      monthly: new Map<string, number>(),
+    };
+
+    cur.totalSpent += tx.amount;
+    cur.count += 1;
+    if (tx.date < cur.firstDate) cur.firstDate = tx.date;
+    if (tx.date > cur.lastDate) {
+      cur.lastDate = tx.date;
+      cur.merchantName = tx.merchantName || tx.name;
+      cur.category = (tx.userCategory ?? tx.category) as CategoryName;
+    }
+    cur.monthly.set(ym, (cur.monthly.get(ym) ?? 0) + tx.amount);
+    map.set(key, cur);
+  }
+
+  return Array.from(map.entries())
+    .map(([merchantKey, v]) => ({
+      merchantKey,
+      merchantName: v.merchantName,
+      category: v.category,
+      totalSpent: Number(v.totalSpent.toFixed(2)),
+      transactionCount: v.count,
+      averageAmount: Number((v.totalSpent / Math.max(1, v.count)).toFixed(2)),
+      firstDate: v.firstDate,
+      lastDate: v.lastDate,
+      monthlySeries: Array.from(v.monthly.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([month, spent]) => ({ month, spent: Number(spent.toFixed(2)) })),
+    }))
+    .sort((a, b) => b.totalSpent - a.totalSpent)
+    .slice(0, 60);
+}
+
+/**
+ * Computes Annual / Year-to-Date financial reports across all years present in transaction history.
+ */
+export function computeAnnualReports(
+  transactions: TransactionRecord[],
+  customCategories: CustomCategoryRecord[] = []
+): AnnualReportSummary[] {
+  const yearsSet = new Set<string>();
+  for (const tx of transactions) {
+    if (tx.isTransfer || tx.isExcluded) continue;
+    const y = tx.date.slice(0, 4);
+    if (/^\d{4}$/.test(y)) yearsSet.add(y);
+  }
+
+  const years = Array.from(yearsSet).sort((a, b) => b.localeCompare(a));
+
+  return years.map((year) => {
+    let totalIncome = 0;
+    let totalSpending = 0;
+    const monthBuckets = new Map<string, { income: number; spending: number }>();
+    const catTotals = new Map<CategoryName, number>();
+    const merchTotals = new Map<
+      string,
+      { name: string; category: CategoryName; spent: number; count: number }
+    >();
+
+    for (const tx of transactions) {
+      if (tx.isTransfer || tx.isExcluded) continue;
+      if (!tx.date.startsWith(`${year}-`)) continue;
+
+      const ym = tx.date.slice(0, 7);
+      const mb = monthBuckets.get(ym) ?? { income: 0, spending: 0 };
+
+      if (tx.amount < 0) {
+        if (tx.offsetCategory) {
+          totalSpending -= Math.abs(tx.amount);
+          mb.spending -= Math.abs(tx.amount);
+          catTotals.set(
+            tx.offsetCategory,
+            (catTotals.get(tx.offsetCategory) ?? 0) - Math.abs(tx.amount)
+          );
+        } else {
+          totalIncome += Math.abs(tx.amount);
+          mb.income += Math.abs(tx.amount);
+        }
+      } else if (tx.amount > 0) {
+        totalSpending += tx.amount;
+        mb.spending += tx.amount;
+
+        if (tx.splits && tx.splits.length > 0) {
+          for (const s of tx.splits) {
+            catTotals.set(s.category, (catTotals.get(s.category) ?? 0) + Math.abs(s.amount));
+          }
+        } else {
+          const cat = (tx.userCategory ?? tx.category) as CategoryName;
+          catTotals.set(cat, (catTotals.get(cat) ?? 0) + tx.amount);
+        }
+
+        const mk = tx.normalizedMerchant || "unknown";
+        const mrec = merchTotals.get(mk) ?? {
+          name: tx.merchantName || tx.name,
+          category: (tx.userCategory ?? tx.category) as CategoryName,
+          spent: 0,
+          count: 0,
+        };
+        mrec.spent += tx.amount;
+        mrec.count += 1;
+        merchTotals.set(mk, mrec);
+      }
+
+      monthBuckets.set(ym, mb);
+    }
+
+    const clampedSpend = Number(Math.max(0, totalSpending).toFixed(2));
+    const roundedInc = Number(totalIncome.toFixed(2));
+    const netSaved = Number((roundedInc - clampedSpend).toFixed(2));
+    const savingsRate =
+      roundedInc > 0 ? Number((((roundedInc - clampedSpend) / roundedInc) * 100).toFixed(1)) : 0;
+    const monthsActive = Math.max(1, monthBuckets.size);
+    const avgMonthlySpend = Number((clampedSpend / monthsActive).toFixed(2));
+
+    let bestSavingsMonth: { label: string; net: number } | null = null;
+    let highestSpendMonth: { label: string; spending: number } | null = null;
+
+    for (const [ym, b] of monthBuckets) {
+      const mSpend = Math.max(0, b.spending);
+      const mNet = Number((b.income - mSpend).toFixed(2));
+      const { label } = formatMonthLabel(ym);
+      if (!bestSavingsMonth || mNet > bestSavingsMonth.net) {
+        bestSavingsMonth = { label, net: mNet };
+      }
+      if (!highestSpendMonth || mSpend > highestSpendMonth.spending) {
+        highestSpendMonth = { label, spending: Number(mSpend.toFixed(2)) };
+      }
+    }
+
+    const categoryTotals = Array.from(catTotals.entries())
+      .map(([category, raw]) => {
+        const spent = Number(Math.max(0, raw).toFixed(2));
+        return {
+          category,
+          spent,
+          monthlyAvg: Number((spent / monthsActive).toFixed(2)),
+          pct: clampedSpend > 0 ? Number(((spent / clampedSpend) * 100).toFixed(1)) : 0,
+          color: getCategoryColor(category, customCategories),
+        };
+      })
+      .filter((c) => c.spent > 0)
+      .sort((a, b) => b.spent - a.spent);
+
+    const topMerchants = Array.from(merchTotals.entries())
+      .map(([merchantKey, m]) => ({
+        merchantKey,
+        merchantName: m.name,
+        category: m.category,
+        spent: Number(m.spent.toFixed(2)),
+        count: m.count,
+        avgTicket: Number((m.spent / Math.max(1, m.count)).toFixed(2)),
+        pct: clampedSpend > 0 ? Number(((m.spent / clampedSpend) * 100).toFixed(1)) : 0,
+      }))
+      .sort((a, b) => b.spent - a.spent)
+      .slice(0, 15);
+
+    const topTags = computeTagSummaries(transactions, `${year}-`).slice(0, 10);
+
+    return {
+      year,
+      totalIncome: roundedInc,
+      totalSpending: clampedSpend,
+      netSaved,
+      savingsRate,
+      avgMonthlySpend,
+      monthsActive,
+      bestSavingsMonth,
+      highestSpendMonth,
+      categoryTotals,
+      topMerchants,
+      topTags,
+    };
+  });
+}
+
+/**
  * Computes Rocket Money-style "Safe to Spend":
  * Liquid Cash minus Credit Card Balances, Upcoming Bills (next 30 days), and Monthly Goal Savings.
  */
@@ -410,9 +707,6 @@ export function computeSafeToSpend(input: {
   };
 }
 
-/**
- * Computes financial goal progress, linked-account balance sync, projected payoff date, and on-track status.
- */
 export function computeGoalsProgress(
   rawGoals: Array<{
     id: string;
@@ -441,7 +735,6 @@ export function computeGoalsProgress(
       if (g.type === "savings") {
         effectiveCurrent = Math.max(0, linked.currentBalance);
       } else {
-        // Debt payoff linked to a credit/loan account: paid = target - current remaining debt
         effectiveCurrent = Math.max(0, g.targetAmount - Math.abs(linked.currentBalance));
       }
     }
@@ -481,11 +774,6 @@ export function computeGoalsProgress(
   });
 }
 
-/**
- * Builds chronological Net Worth history: uses recorded daily snapshots, and when fewer than
- * 2 snapshots exist yet, backfills estimated monthly points from net cash flow so the chart
- * is immediately meaningful on Day 1.
- */
 export function buildNetWorthHistory(input: {
   snapshots: NetWorthSnapshotRecord[];
   currentNetWorth: NetWorthSummary;
@@ -510,7 +798,6 @@ export function buildNetWorthHistory(input: {
     isEstimated: false,
   };
 
-  // Backfill estimated monthly history using recorded monthly net cash flow
   const monthsWithData = monthlyHistory.filter((m) => m.transactionCount > 0);
   if (monthsWithData.length < 2) {
     return snapshots.length === 1 ? snapshots : [todayPoint];
@@ -520,7 +807,6 @@ export function buildNetWorthHistory(input: {
   let runningNetWorth = currentNetWorth.netWorth;
   let runningAssets = currentNetWorth.totalAssets;
 
-  // Walk backwards across the last 6 months in monthlyHistory (excluding the latest/current month)
   const historyDesc = [...monthlyHistory].reverse();
   for (let i = 0; i < Math.min(6, historyDesc.length - 1); i++) {
     const monthFlow = historyDesc[i];
@@ -550,11 +836,6 @@ export function buildNetWorthHistory(input: {
   return estimated.sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/**
- * Generates actionable Rocket Money-style financial alerts:
- * price hikes, over-budget/near-budget alerts, imminent bills, potential duplicates,
- * unusually large charges, and low Safe-to-Spend warnings.
- */
 export function computeSmartAlerts(input: {
   transactions: TransactionRecord[];
   selectedMonth: string;
@@ -563,10 +844,10 @@ export function computeSmartAlerts(input: {
   priceHikes: RecurringStream[];
   safeToSpend: SafeToSpendSummary;
   hasAccounts: boolean;
+  largeTxThreshold?: number;
 }): SmartAlertRecord[] {
   const alerts: SmartAlertRecord[] = [];
 
-  // 1. Subscription price hikes
   for (const hike of input.priceHikes.slice(0, 2)) {
     alerts.push({
       id: `hike-${hike.merchantKey}`,
@@ -578,7 +859,6 @@ export function computeSmartAlerts(input: {
     });
   }
 
-  // 2. Over-budget and >=85% budget alerts
   for (const cat of input.categoryBreakdown) {
     const limit = cat.effectiveBudgetLimit ?? cat.budgetLimit;
     if (!limit || limit <= 0) continue;
@@ -604,7 +884,6 @@ export function computeSmartAlerts(input: {
     }
   }
 
-  // 3. Bills due within 3 days
   const soonBills = input.upcomingBills.filter((b) => b.daysUntilNext >= 0 && b.daysUntilNext <= 3);
   if (soonBills.length > 0) {
     const totalSoon = soonBills.reduce((s, b) => s + b.lastAmount, 0);
@@ -618,7 +897,6 @@ export function computeSmartAlerts(input: {
     });
   }
 
-  // 4. Potential duplicate charges in selected month (same merchant & exact amount within 2 days)
   const POOLED_P2P = new Set(["apple cash", "apple cash sent", "venmo", "cash app", "paypal"]);
   const monthExpenses = input.transactions
     .filter((t) => t.date.startsWith(input.selectedMonth) && !t.isTransfer && !t.isExcluded && t.amount >= 5)
@@ -650,7 +928,27 @@ export function computeSmartAlerts(input: {
     }
   }
 
-  // 5. Negative Safe to Spend
+  // Unusually large single discretionary charge
+  const threshold = input.largeTxThreshold ?? 500;
+  const largeDiscretionary = monthExpenses.find(
+    (t) =>
+      t.amount >= threshold &&
+      t.category !== "Housing" &&
+      t.category !== "Loans & Debt" &&
+      t.category !== "P2P & Sent" &&
+      t.category !== "Utilities"
+  );
+  if (largeDiscretionary) {
+    alerts.push({
+      id: `large-${largeDiscretionary.id}`,
+      severity: "info",
+      kind: "large_tx",
+      title: `Large expense: ${largeDiscretionary.merchantName || largeDiscretionary.name} ($${Math.round(largeDiscretionary.amount)})`,
+      detail: `${largeDiscretionary.category} charge on ${largeDiscretionary.date}.`,
+      targetTab: "transactions",
+    });
+  }
+
   if (input.hasAccounts && input.safeToSpend.safeToSpend < 0) {
     alerts.push({
       id: "low-safe-to-spend",
@@ -665,9 +963,6 @@ export function computeSmartAlerts(input: {
   return alerts.slice(0, 6);
 }
 
-/**
- * Records or updates today's Net Worth snapshot in SQLite.
- */
 export async function recordNetWorthSnapshot(netWorth: NetWorthSummary, dateIso = getLocalIsoDate()): Promise<void> {
   if (netWorth.totalAssets === 0 && netWorth.totalLiabilities === 0) return;
   const db = await getDb();
@@ -705,9 +1000,6 @@ export async function recordNetWorthSnapshot(netWorth: NetWorthSummary, dateIso 
   });
 }
 
-/**
- * Loads the complete Cently dashboard payload from SQLite/Turso.
- */
 export async function loadDashboardPayload(requestedMonth?: string | null): Promise<DashboardPayload> {
   const db = await getDb();
 
@@ -724,6 +1016,10 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     snapshotsRes,
     manualRecRes,
     goalsRes,
+    holdingsRes,
+    liabilitiesRes,
+    notifRes,
+    schedRes,
   ] = await Promise.all([
     db.execute(`
       SELECT id, item_id, institution_id, institution_name, status, error_message, is_demo, last_synced_at, created_at
@@ -743,7 +1039,8 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
              p.institution_name, t.plaid_transaction_id, t.date, t.authorized_date,
              t.name, t.merchant_name, t.normalized_merchant, t.amount, t.iso_currency_code,
              t.category, t.plaid_primary_category, t.plaid_detailed_category,
-             t.pending, t.is_transfer, t.is_excluded, t.user_category, t.notes, t.source
+             t.pending, t.is_transfer, t.is_excluded, t.user_category, t.offset_category,
+             t.tags, t.notes, t.source
       FROM transactions t
       JOIN accounts a ON a.id = t.account_id
       JOIN plaid_items p ON p.id = a.item_id
@@ -772,6 +1069,26 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
              target_date, linked_account_id, color, notes, created_at, updated_at
       FROM financial_goals
       ORDER BY created_at DESC
+    `),
+    db.execute(`
+      SELECT h.id, h.account_id, a.name AS account_name, h.security_id, h.ticker, h.name,
+             h.type, h.quantity, h.price, h.value, h.cost_basis, h.iso_currency_code, h.updated_at
+      FROM investment_holdings h
+      JOIN accounts a ON a.id = h.account_id
+      ORDER BY h.value DESC
+    `),
+    db.execute(`
+      SELECT account_id, kind, apr, minimum_payment, next_due_date,
+             last_statement_balance, origination_principal, updated_at
+      FROM account_liabilities
+    `),
+    db.execute(`
+      SELECT webhook_url, email_to, notify_price_hikes, notify_bills_due,
+             notify_over_budget, notify_large_tx, large_tx_threshold, updated_at
+      FROM notification_settings WHERE id = 'default'
+    `),
+    db.execute(`
+      SELECT ran_at FROM schedule_runs ORDER BY ran_at DESC LIMIT 1
     `),
   ]);
 
@@ -843,6 +1160,8 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
       isTransfer: Number(r.is_transfer) === 1,
       isExcluded: Number(r.is_excluded) === 1,
       userCategory: r.user_category ? String(r.user_category) : null,
+      offsetCategory: r.offset_category ? String(r.offset_category) : null,
+      tags: parseTagsJson(r.tags),
       notes: r.notes ? String(r.notes) : null,
       source: String(r.source) as TransactionRecord["source"],
       splits: splits && splits.length > 0 ? splits : undefined,
@@ -879,6 +1198,54 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     notes: r.notes ? String(r.notes) : null,
     updatedAt: Number(r.updated_at),
   }));
+
+  const holdings: InvestmentHoldingRecord[] = holdingsRes.rows.map((r) => {
+    const value = Number(r.value);
+    const costBasis = r.cost_basis !== null ? Number(r.cost_basis) : null;
+    return {
+      id: String(r.id),
+      accountId: String(r.account_id),
+      accountName: String(r.account_name),
+      securityId: String(r.security_id),
+      ticker: r.ticker ? String(r.ticker) : null,
+      name: String(r.name),
+      type: r.type ? String(r.type) : null,
+      quantity: Number(r.quantity),
+      price: Number(r.price),
+      value,
+      costBasis,
+      gainLoss: costBasis !== null ? Number((value - costBasis).toFixed(2)) : null,
+      isoCurrencyCode: String(r.iso_currency_code),
+      updatedAt: Number(r.updated_at),
+    };
+  });
+
+  const liabilities: AccountLiabilityRecord[] = liabilitiesRes.rows.map((r) => ({
+    accountId: String(r.account_id),
+    kind: String(r.kind),
+    apr: r.apr !== null ? Number(r.apr) : null,
+    minimumPayment: r.minimum_payment !== null ? Number(r.minimum_payment) : null,
+    nextDueDate: r.next_due_date ? String(r.next_due_date) : null,
+    lastStatementBalance: r.last_statement_balance !== null ? Number(r.last_statement_balance) : null,
+    originationPrincipal: r.origination_principal !== null ? Number(r.origination_principal) : null,
+    updatedAt: Number(r.updated_at),
+  }));
+
+  const notifRow = notifRes.rows[0];
+  const notificationSettings: NotificationSettingsRecord = {
+    webhookUrl: notifRow?.webhook_url
+      ? String(notifRow.webhook_url)
+      : process.env.ALERT_WEBHOOK_URL?.trim() || null,
+    emailTo: notifRow?.email_to
+      ? String(notifRow.email_to)
+      : process.env.ALERT_EMAIL_TO?.trim() || null,
+    notifyPriceHikes: notifRow ? Number(notifRow.notify_price_hikes) === 1 : true,
+    notifyBillsDue: notifRow ? Number(notifRow.notify_bills_due) === 1 : true,
+    notifyOverBudget: notifRow ? Number(notifRow.notify_over_budget) === 1 : true,
+    notifyLargeTx: notifRow ? Number(notifRow.notify_large_tx) === 1 : true,
+    largeTxThreshold: notifRow ? Number(notifRow.large_tx_threshold) : 500,
+    updatedAt: notifRow ? Number(notifRow.updated_at) : 0,
+  };
 
   const recordedSnapshots: NetWorthSnapshotRecord[] = snapshotsRes.rows.map((r) => ({
     date: String(r.date),
@@ -934,7 +1301,6 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     requestedMonth,
   });
 
-  // Record daily snapshot if there are live/manual balances
   if (accounts.length > 0 || manualAssets.length > 0) {
     await recordNetWorthSnapshot(analytics.netWorth, todayIso);
     const existingIdx = recordedSnapshots.findIndex((s) => s.date === todayIso);
@@ -990,7 +1356,12 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     priceHikes: recurring.priceHikes,
     safeToSpend,
     hasAccounts: accounts.some((a) => !a.hidden),
+    largeTxThreshold: notificationSettings.largeTxThreshold,
   });
+
+  const tagSummaries = computeTagSummaries(transactions);
+  const annualReports = computeAnnualReports(transactions, customCategories);
+  const merchantInsights = computeMerchantInsights(transactions);
 
   const allCategorySet = new Set<string>([
     ...CATEGORIES,
@@ -999,8 +1370,21 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
   const allCategories = Array.from(allCategorySet);
   const expenseCategories = allCategories.filter((c) => c !== "Income" && c !== "Transfer");
 
+  const systemStatus: SystemStatusInfo = {
+    authEnabled: isAuthEnabled(),
+    storageMode: getStorageMode(),
+    isVercel: Boolean(process.env.VERCEL),
+    hasWebhookUrl: Boolean(getPlaidWebhookUrl()),
+    hasAlertChannel: Boolean(
+      notificationSettings.webhookUrl ||
+        (process.env.RESEND_API_KEY?.trim() && notificationSettings.emailTo)
+    ),
+    lastScheduledSyncAt: schedRes.rows[0]?.ran_at ? Number(schedRes.rows[0].ran_at) : null,
+  };
+
   return {
     plaidStatus: getPlaidStatus(),
+    systemStatus,
     hasDemoData: items.some((i) => i.isDemo),
     ...analytics,
     netWorthHistory,
@@ -1008,6 +1392,8 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     items,
     accounts,
     manualAssets,
+    holdings,
+    liabilities,
     transactions,
     recurringExpenses: recurring.expenses,
     recurringIncome: recurring.income,
@@ -1022,5 +1408,9 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     expenseCategories,
     goals,
     alerts,
+    tagSummaries,
+    annualReports,
+    merchantInsights,
+    notificationSettings,
   };
 }

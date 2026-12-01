@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { normalizeTagsList } from "@/lib/analytics";
 import { CATEGORIES, type CategoryName } from "@/types/finance";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +14,8 @@ export async function PATCH(
     const { id } = await context.params;
     const body = (await request.json()) as {
       category?: CategoryName;
+      offsetCategory?: CategoryName | null;
+      tags?: string[];
       isTransfer?: boolean;
       isExcluded?: boolean;
       notes?: string | null;
@@ -21,7 +24,7 @@ export async function PATCH(
 
     const db = await getDb();
     const existingRes = await db.execute({
-      sql: "SELECT id, normalized_merchant, category, is_transfer, is_excluded, notes FROM transactions WHERE id = ?",
+      sql: "SELECT id, normalized_merchant, amount, category, offset_category, tags, is_transfer, is_excluded, notes FROM transactions WHERE id = ?",
       args: [id],
     });
 
@@ -31,6 +34,7 @@ export async function PATCH(
 
     const existing = existingRes.rows[0];
     const merchantKey = String(existing.normalized_merchant);
+    const amount = Number(existing.amount);
     const now = Date.now();
 
     const customRes = await db.execute("SELECT name FROM custom_categories");
@@ -57,17 +61,52 @@ export async function PATCH(
         : Number(existing.is_excluded) === 1;
 
     const nextNotes =
-      body.notes !== undefined ? (body.notes?.trim() || null) : (existing.notes ? String(existing.notes) : null);
+      body.notes !== undefined
+        ? body.notes?.trim() || null
+        : existing.notes
+          ? String(existing.notes)
+          : null;
+
+    // Reimbursement / refund offset category (only applies to inflows, amount < 0)
+    let nextOffsetCategory: string | null = existing.offset_category
+      ? String(existing.offset_category)
+      : null;
+    if (body.offsetCategory !== undefined) {
+      if (
+        amount < 0 &&
+        body.offsetCategory &&
+        validCategories.has(body.offsetCategory) &&
+        body.offsetCategory !== "Income" &&
+        body.offsetCategory !== "Transfer"
+      ) {
+        nextOffsetCategory = body.offsetCategory;
+      } else {
+        nextOffsetCategory = null;
+      }
+    }
+
+    const nextTagsJson =
+      body.tags !== undefined
+        ? (() => {
+            const cleaned = normalizeTagsList(body.tags);
+            return cleaned.length > 0 ? JSON.stringify(cleaned) : null;
+          })()
+        : existing.tags
+          ? String(existing.tags)
+          : null;
 
     await db.execute({
       sql: `
         UPDATE transactions
-        SET category = ?, user_category = ?, is_transfer = ?, is_excluded = ?, notes = ?, updated_at = ?
+        SET category = ?, user_category = ?, offset_category = ?, tags = ?,
+            is_transfer = ?, is_excluded = ?, notes = ?, updated_at = ?
         WHERE id = ?
       `,
       args: [
         nextCategory,
         nextCategory,
+        nextOffsetCategory,
+        nextTagsJson,
         nextIsTransfer ? 1 : 0,
         nextIsExcluded ? 1 : 0,
         nextNotes,

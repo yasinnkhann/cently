@@ -5,6 +5,12 @@ import { createClient, type Client } from "@libsql/client";
 let clientInstance: Client | null = null;
 let initializedPromise: Promise<void> | null = null;
 
+export function getStorageMode(): "cloud" | "local" | "ephemeral" {
+  if (process.env.DATABASE_URL?.trim()) return "cloud";
+  if (process.env.VERCEL) return "ephemeral";
+  return "local";
+}
+
 function resolveDatabaseConfig(): { url: string; authToken?: string } {
   const envUrl = process.env.DATABASE_URL?.trim();
   if (envUrl) {
@@ -206,12 +212,66 @@ async function initSchema(db: Client): Promise<void> {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS investment_holdings (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      security_id TEXT NOT NULL,
+      ticker TEXT,
+      name TEXT NOT NULL,
+      type TEXT,
+      quantity REAL NOT NULL DEFAULT 0,
+      price REAL NOT NULL DEFAULT 0,
+      value REAL NOT NULL DEFAULT 0,
+      cost_basis REAL,
+      iso_currency_code TEXT NOT NULL DEFAULT 'USD',
+      updated_at INTEGER NOT NULL,
+      UNIQUE(account_id, security_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS account_liabilities (
+      account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL DEFAULT 'credit',
+      apr REAL,
+      minimum_payment REAL,
+      next_due_date TEXT,
+      last_statement_balance REAL,
+      origination_principal REAL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS schedule_runs (
+      execution_id TEXT PRIMARY KEY,
+      schedule_name TEXT NOT NULL,
+      status TEXT NOT NULL,
+      summary TEXT,
+      ran_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS notification_settings (
+      id TEXT PRIMARY KEY,
+      webhook_url TEXT,
+      email_to TEXT,
+      notify_price_hikes INTEGER NOT NULL DEFAULT 1,
+      notify_bills_due INTEGER NOT NULL DEFAULT 1,
+      notify_over_budget INTEGER NOT NULL DEFAULT 1,
+      notify_large_tx INTEGER NOT NULL DEFAULT 1,
+      large_tx_threshold REAL NOT NULL DEFAULT 500,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
-  // Idempotent migration for existing databases created before budgets.rollover existed
+  // Idempotent column migrations for existing SQLite/Turso databases
   const budgetCols = await db.execute("PRAGMA table_info(budgets)");
-  const hasRollover = budgetCols.rows.some((r) => String(r.name) === "rollover");
-  if (!hasRollover) {
+  if (!budgetCols.rows.some((r) => String(r.name) === "rollover")) {
     await db.execute("ALTER TABLE budgets ADD COLUMN rollover INTEGER NOT NULL DEFAULT 0");
+  }
+
+  const txCols = await db.execute("PRAGMA table_info(transactions)");
+  if (!txCols.rows.some((r) => String(r.name) === "offset_category")) {
+    await db.execute("ALTER TABLE transactions ADD COLUMN offset_category TEXT");
+  }
+  if (!txCols.rows.some((r) => String(r.name) === "tags")) {
+    await db.execute("ALTER TABLE transactions ADD COLUMN tags TEXT");
   }
 }

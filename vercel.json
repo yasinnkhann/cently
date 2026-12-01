@@ -1,0 +1,19 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "src/app/api/schedules/daily-sync/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
+    }
+  },
+  "schedules": {
+    "daily-sync": {
+      "schedule": "0 8 * * *",
+      "timezone": "America/Los_Angeles",
+      "function": "api/schedules/daily-sync"
+    }
+  }
+}

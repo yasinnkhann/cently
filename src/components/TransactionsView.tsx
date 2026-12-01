@@ -1,18 +1,22 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
   CalendarPlus,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Download,
   EyeOff,
   FileSpreadsheet,
   Filter,
   GitFork,
+  Hash,
   Plus,
   Repeat,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -27,6 +31,7 @@ import {
   type CategoryName,
   type CategoryRule,
   type CustomCategoryRecord,
+  type TagSummaryRecord,
   type TransactionRecord,
 } from "@/types/finance";
 import { formatCurrency, formatShortDate, getLocalIsoDate } from "@/lib/format";
@@ -37,8 +42,10 @@ interface TransactionsViewProps {
   rules: CategoryRule[];
   allCategories: CategoryName[];
   customCategories: CustomCategoryRecord[];
+  tagSummaries: TagSummaryRecord[];
   selectedMonth: string;
   initialCategoryFilter?: CategoryName | "ALL";
+  initialTagFilter?: string | "ALL";
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
 }
@@ -69,20 +76,34 @@ export default function TransactionsView({
   rules,
   allCategories,
   customCategories,
+  tagSummaries,
   selectedMonth,
   initialCategoryFilter = "ALL",
+  initialTagFilter = "ALL",
   onRefresh,
   onNotify,
 }: TransactionsViewProps) {
   const [search, setSearch] = useState("");
-  const [scope, setScope] = useState<"month" | "all">("month");
+  const [scope, setScope] = useState<"month" | "all">(initialTagFilter !== "ALL" ? "all" : "month");
   const [typeFilter, setTypeFilter] = useState<"all" | "expense" | "income" | "transfer">("all");
   const [categoryFilter, setCategoryFilter] = useState<CategoryName | "ALL">(initialCategoryFilter);
   const [accountFilter, setAccountFilter] = useState<string>("ALL");
+  const [tagFilter, setTagFilter] = useState<string>(initialTagFilter);
+  const [page, setPage] = useState(1);
+  const pageSize = 50;
+
+  // Bulk select & edit state
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkCategory, setBulkCategory] = useState<CategoryName>("");
+  const [bulkTagInput, setBulkTagInput] = useState("");
+  const [applyingBulk, setApplyingBulk] = useState(false);
 
   // Editing transaction modal
   const [editingTx, setEditingTx] = useState<TransactionRecord | null>(null);
   const [editCategory, setEditCategory] = useState<CategoryName>("Other");
+  const [editOffsetCategory, setEditOffsetCategory] = useState<string>("");
+  const [editTags, setEditTags] = useState<string[]>([]);
+  const [editTagDraft, setEditTagDraft] = useState("");
   const [editIsTransfer, setEditIsTransfer] = useState(false);
   const [editIsExcluded, setEditIsExcluded] = useState(false);
   const [editNotes, setEditNotes] = useState("");
@@ -133,36 +154,110 @@ export default function TransactionsView({
       if (scope === "month" && !tx.date.startsWith(selectedMonth)) return false;
       if (categoryFilter !== "ALL") {
         const matchesMain = tx.category === categoryFilter;
+        const matchesOffset = tx.offsetCategory === categoryFilter;
         const matchesSplit = tx.splits?.some((s) => s.category === categoryFilter) ?? false;
-        if (!matchesMain && !matchesSplit) return false;
+        if (!matchesMain && !matchesOffset && !matchesSplit) return false;
       }
       if (accountFilter !== "ALL" && tx.accountId !== accountFilter) return false;
+      if (tagFilter !== "ALL" && !(tx.tags ?? []).includes(tagFilter)) return false;
       if (typeFilter === "expense" && (tx.amount <= 0 || tx.isTransfer || tx.isExcluded)) return false;
       if (typeFilter === "income" && (tx.amount >= 0 || tx.isTransfer || tx.isExcluded)) return false;
       if (typeFilter === "transfer" && !tx.isTransfer && !tx.isExcluded) return false;
       if (q) {
         const splitCats = tx.splits?.map((s) => s.category).join(" ") ?? "";
-        const hay = `${tx.name} ${tx.merchantName ?? ""} ${tx.category} ${splitCats} ${tx.accountName} ${tx.notes ?? ""}`.toLowerCase();
+        const tagStr = (tx.tags ?? []).map((t) => `#${t}`).join(" ");
+        const hay = `${tx.name} ${tx.merchantName ?? ""} ${tx.category} ${tx.offsetCategory ?? ""} ${splitCats} ${tagStr} ${tx.accountName} ${tx.notes ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [transactions, scope, selectedMonth, categoryFilter, accountFilter, typeFilter, search]);
+  }, [transactions, scope, selectedMonth, categoryFilter, accountFilter, tagFilter, typeFilter, search]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedRows = useMemo(
+    () => filtered.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filtered, safePage]
+  );
+
+  useEffect(() => {
+    setPage(1);
+    setSelectedIds(new Set());
+  }, [scope, selectedMonth, categoryFilter, accountFilter, tagFilter, typeFilter, search]);
 
   const totals = useMemo(() => {
     let income = 0;
     let spending = 0;
     for (const tx of filtered) {
       if (tx.isTransfer || tx.isExcluded) continue;
-      if (tx.amount < 0) income += Math.abs(tx.amount);
-      else spending += tx.amount;
+      if (tx.amount < 0) {
+        if (tx.offsetCategory) spending -= Math.abs(tx.amount);
+        else income += Math.abs(tx.amount);
+      } else {
+        spending += tx.amount;
+      }
     }
+    spending = Math.max(0, spending);
     return { income, spending, net: income - spending };
   }, [filtered]);
+
+  const toggleSelectRow = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectPage = () => {
+    const pageIds = pagedRows.map((t) => t.id);
+    const allSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        for (const id of pageIds) next.delete(id);
+      } else {
+        for (const id of pageIds) next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const handleBulkAction = async (payload: {
+    category?: string;
+    addTag?: string;
+    isExcluded?: boolean;
+  }) => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setApplyingBulk(true);
+    try {
+      const res = await fetch("/api/transactions/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids, ...payload }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || "Bulk update failed");
+      setSelectedIds(new Set());
+      setBulkCategory("");
+      setBulkTagInput("");
+      await onRefresh();
+      onNotify(`Updated ${ids.length} transaction${ids.length === 1 ? "" : "s"}`, "success");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Bulk update failed", "error");
+    } finally {
+      setApplyingBulk(false);
+    }
+  };
 
   const openEditor = (tx: TransactionRecord) => {
     setEditingTx(tx);
     setEditCategory(tx.category);
+    setEditOffsetCategory(tx.offsetCategory ?? "");
+    setEditTags(tx.tags ?? []);
+    setEditTagDraft("");
     setEditIsTransfer(tx.isTransfer);
     setEditIsExcluded(tx.isExcluded);
     setEditNotes(tx.notes ?? "");
@@ -213,11 +308,23 @@ export default function TransactionsView({
 
     setSavingEdit(true);
     try {
+      const finalTags = Array.from(
+        new Set([
+          ...editTags,
+          ...editTagDraft
+            .split(",")
+            .map((t) => t.replace(/^#/, "").trim().toLowerCase())
+            .filter(Boolean),
+        ])
+      );
+
       const res = await fetch(`/api/transactions/${editingTx.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           category: editCategory,
+          offsetCategory: editingTx.amount < 0 ? editOffsetCategory || null : null,
+          tags: finalTags,
           isTransfer: editIsTransfer || editCategory === "Transfer",
           isExcluded: editIsExcluded,
           notes: editNotes,
@@ -645,6 +752,21 @@ export default function TransactionsView({
                   </option>
                 ))}
               </select>
+
+              {tagSummaries.length > 0 || tagFilter !== "ALL" ? (
+                <select
+                  value={tagFilter}
+                  onChange={(e) => setTagFilter(e.target.value)}
+                  className="px-2 py-1 rounded-lg bg-[#0a0f18] border border-slate-800 text-sky-300 outline-none cursor-pointer max-w-[150px]"
+                >
+                  <option value="ALL">All #Tags</option>
+                  {tagSummaries.map((t) => (
+                    <option key={t.tag} value={t.tag}>
+                      #{t.tag} ({t.transactionCount})
+                    </option>
+                  ))}
+                </select>
+              ) : null}
             </div>
           </div>
 
@@ -654,6 +776,80 @@ export default function TransactionsView({
             <span className="text-rose-400">-{formatCurrency(totals.spending, { decimals: 0 })}</span>
           </div>
         </div>
+
+        {/* Bulk Action Bar when rows are selected */}
+        {selectedIds.size > 0 ? (
+          <div className="pt-2.5 border-t border-indigo-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-mono font-semibold">
+                {selectedIds.size} selected
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1">
+                <select
+                  value={bulkCategory}
+                  onChange={(e) => setBulkCategory(e.target.value)}
+                  className="px-2 py-1 rounded-lg bg-[#0a0f18] border border-slate-700 text-slate-200 text-[11px] outline-none"
+                >
+                  <option value="">Set category...</option>
+                  {allCategories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                {bulkCategory ? (
+                  <button
+                    type="button"
+                    disabled={applyingBulk}
+                    onClick={() => void handleBulkAction({ category: bulkCategory })}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-500 text-[#07110d] font-semibold text-[11px] cursor-pointer"
+                  >
+                    Apply
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="inline-flex items-center gap-1">
+                <input
+                  type="text"
+                  value={bulkTagInput}
+                  onChange={(e) => setBulkTagInput(e.target.value)}
+                  placeholder="Add #tag..."
+                  className="w-28 px-2 py-1 rounded-lg bg-[#0a0f18] border border-slate-700 text-white text-[11px] outline-none"
+                />
+                {bulkTagInput.trim() ? (
+                  <button
+                    type="button"
+                    disabled={applyingBulk}
+                    onClick={() => void handleBulkAction({ addTag: bulkTagInput })}
+                    className="px-2 py-1 rounded-lg bg-sky-500/20 border border-sky-500/40 text-sky-300 text-[11px] cursor-pointer"
+                  >
+                    +Tag
+                  </button>
+                ) : null}
+              </div>
+
+              <button
+                type="button"
+                disabled={applyingBulk}
+                onClick={() => void handleBulkAction({ isExcluded: true })}
+                className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-[11px] cursor-pointer"
+              >
+                Exclude
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       {/* Transaction Table */}
@@ -667,7 +863,16 @@ export default function TransactionsView({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-800/80 text-[11px] uppercase tracking-wider text-slate-500 bg-[#0d121c]">
-                  <th className="py-3 px-4 font-medium">Date</th>
+                  <th className="py-3 pl-4 pr-1 w-8">
+                    <input
+                      type="checkbox"
+                      checked={pagedRows.length > 0 && pagedRows.every((r) => selectedIds.has(r.id))}
+                      onChange={toggleSelectPage}
+                      aria-label="Select all on page"
+                      className="accent-emerald-500 cursor-pointer"
+                    />
+                  </th>
+                  <th className="py-3 px-3 font-medium">Date</th>
                   <th className="py-3 px-4 font-medium">Merchant / Description</th>
                   <th className="py-3 px-4 font-medium">Category</th>
                   <th className="py-3 px-4 font-medium">Account</th>
@@ -675,20 +880,36 @@ export default function TransactionsView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 text-xs">
-                {filtered.slice(0, 250).map((tx) => {
+                {pagedRows.map((tx) => {
                   const isIncome = tx.amount < 0;
                   const dimmed = tx.isTransfer || tx.isExcluded;
                   const catColor = getCategoryColor(tx.category, customCategories);
                   const hasSplits = Boolean(tx.splits && tx.splits.length >= 2);
+                  const isChecked = selectedIds.has(tx.id);
                   return (
                     <tr
                       key={tx.id}
                       onClick={() => openEditor(tx)}
                       className={`hover:bg-slate-800/40 transition-colors cursor-pointer ${
                         dimmed ? "opacity-55" : ""
-                      }`}
+                      } ${isChecked ? "bg-indigo-950/25" : ""}`}
                     >
-                      <td className="py-3 px-4 font-mono text-slate-400 whitespace-nowrap">
+                      <td
+                        className="py-3 pl-4 pr-1"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleSelectRow(tx.id);
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => {}}
+                          aria-label={`Select ${tx.merchantName || tx.name}`}
+                          className="accent-emerald-500 cursor-pointer"
+                        />
+                      </td>
+                      <td className="py-3 px-3 font-mono text-slate-400 whitespace-nowrap">
                         {formatShortDate(tx.date)}
                         {tx.pending ? (
                           <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
@@ -724,14 +945,29 @@ export default function TransactionsView({
                                 {tx.name}
                               </div>
                             ) : null}
-                            {tx.notes ? (
-                              <div className="text-[10px] text-sky-400/90 truncate">Note: {tx.notes}</div>
-                            ) : null}
+                            <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                              {tx.notes ? (
+                                <span className="text-[10px] text-sky-400/90 truncate">Note: {tx.notes}</span>
+                              ) : null}
+                              {(tx.tags ?? []).map((t) => (
+                                <span
+                                  key={t}
+                                  className="px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-300 font-mono text-[9px]"
+                                >
+                                  #{t}
+                                </span>
+                              ))}
+                            </div>
                           </div>
                         </div>
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
-                        {hasSplits ? (
+                        {tx.offsetCategory && isIncome ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-teal-500/15 border border-teal-500/35 text-teal-300">
+                            <RotateCcw className="w-3 h-3" />
+                            Nets {tx.offsetCategory}
+                          </span>
+                        ) : hasSplits ? (
                           <div className="inline-flex items-center gap-1 flex-wrap">
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-500/15 border border-indigo-500/35 text-indigo-300">
                               <GitFork className="w-3 h-3" />
@@ -785,9 +1021,35 @@ export default function TransactionsView({
                 })}
               </tbody>
             </table>
-            {filtered.length > 250 ? (
-              <div className="py-2.5 text-center text-[11px] text-slate-500 border-t border-slate-800/70">
-                Showing first 250 of {filtered.length} matching transactions. Use search or filters to narrow down.
+
+            {/* Pagination Footer */}
+            {totalPages > 1 ? (
+              <div className="px-4 py-2.5 flex items-center justify-between text-[11px] text-slate-400 border-t border-slate-800/70 bg-[#0d121c]">
+                <span>
+                  Showing {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filtered.length)} of{" "}
+                  {filtered.length} transactions
+                </span>
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-30 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" /> Prev
+                  </button>
+                  <span className="font-mono px-2">
+                    Page {safePage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-30 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    Next <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ) : null}
           </div>
@@ -979,6 +1241,92 @@ export default function TransactionsView({
                   />
                   Exclude
                 </label>
+              </div>
+
+              {/* Reimbursement / Refund Netting (for inflows) */}
+              {editingTx.amount < 0 ? (
+                <div className="p-3 rounded-xl bg-teal-950/20 border border-teal-500/30 space-y-1.5">
+                  <label className="flex items-center gap-1.5 text-[11px] font-medium text-teal-300">
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Reimbursement / Refund Netting
+                  </label>
+                  <select
+                    value={editOffsetCategory}
+                    onChange={(e) => setEditOffsetCategory(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                  >
+                    <option value="">None (counts as Income)</option>
+                    {allCategories
+                      .filter((c) => c !== "Income" && c !== "Transfer")
+                      .map((c) => (
+                        <option key={c} value={c}>
+                          Net against {c} spending
+                        </option>
+                      ))}
+                  </select>
+                  <p className="text-[10px] text-slate-400">
+                    Instead of inflating Income, subtracts this inflow from the chosen expense category and total monthly spending.
+                  </p>
+                </div>
+              ) : null}
+
+              {/* Custom #Tags editor */}
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-1 text-[11px] uppercase tracking-wider text-slate-400">
+                  <Hash className="w-3 h-3 text-sky-400" />
+                  Tags (e.g. trip, reimbursable, tax)
+                </label>
+                {editTags.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {editTags.map((t) => (
+                      <span
+                        key={t}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/35 text-sky-300 font-mono text-[11px]"
+                      >
+                        #{t}
+                        <button
+                          type="button"
+                          onClick={() => setEditTags((prev) => prev.filter((x) => x !== t))}
+                          className="hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={editTagDraft}
+                    onChange={(e) => setEditTagDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === ",") {
+                        e.preventDefault();
+                        const cleaned = editTagDraft.replace(/^#/, "").trim().toLowerCase();
+                        if (cleaned && !editTags.includes(cleaned)) {
+                          setEditTags((prev) => [...prev, cleaned]);
+                        }
+                        setEditTagDraft("");
+                      }
+                    }}
+                    placeholder="Type tag and press Enter..."
+                    className="flex-1 px-3 py-1.5 rounded-lg bg-[#0a0f18] border border-slate-700 text-white placeholder-slate-500 outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cleaned = editTagDraft.replace(/^#/, "").trim().toLowerCase();
+                      if (cleaned && !editTags.includes(cleaned)) {
+                        setEditTags((prev) => [...prev, cleaned]);
+                      }
+                      setEditTagDraft("");
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                  >
+                    + Add
+                  </button>
+                </div>
               </div>
 
               <div>

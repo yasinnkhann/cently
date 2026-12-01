@@ -1,0 +1,41 @@
+import { NextResponse } from "next/server";
+import {
+  AUTH_COOKIE_NAME,
+  createSessionToken,
+  isAuthEnabled,
+  verifyPassword,
+} from "@/lib/auth";
+
+export const dynamic = "force-dynamic";
+
+export async function POST(request: Request) {
+  try {
+    if (!isAuthEnabled()) {
+      return NextResponse.json({ ok: true, authEnabled: false });
+    }
+
+    const body = (await request.json()) as { password?: string };
+    const password = typeof body.password === "string" ? body.password : "";
+
+    const valid = await verifyPassword(password);
+    if (!valid) {
+      return NextResponse.json({ error: "Incorrect passcode" }, { status: 401 });
+    }
+
+    const token = await createSessionToken();
+    const res = NextResponse.json({ ok: true });
+    res.cookies.set(AUTH_COOKIE_NAME, token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 30 * 24 * 60 * 60,
+    });
+    return res;
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Login failed" },
+      { status: 500 }
+    );
+  }
+}

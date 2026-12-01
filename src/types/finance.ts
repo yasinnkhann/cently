@@ -130,6 +130,8 @@ export interface TransactionRecord {
   isTransfer: boolean;
   isExcluded: boolean;
   userCategory: CategoryName | null;
+  offsetCategory?: CategoryName | null;
+  tags?: string[];
   notes: string | null;
   source: "plaid" | "csv" | "manual" | "demo";
   splits?: TransactionSplitRecord[];
@@ -322,7 +324,7 @@ export interface SmartAlertRecord {
   kind: AlertKind;
   title: string;
   detail: string;
-  targetTab: "overview" | "transactions" | "recurring" | "budgets" | "goals" | "accounts";
+  targetTab: "overview" | "transactions" | "recurring" | "budgets" | "goals" | "reports" | "accounts";
 }
 
 export interface PlaidStatusInfo {
@@ -331,8 +333,104 @@ export interface PlaidStatusInfo {
   hasRedirectUri: boolean;
 }
 
+export interface SystemStatusInfo {
+  authEnabled: boolean;
+  storageMode: "cloud" | "local" | "ephemeral";
+  isVercel: boolean;
+  hasWebhookUrl: boolean;
+  hasAlertChannel: boolean;
+  lastScheduledSyncAt: number | null;
+}
+
+export interface InvestmentHoldingRecord {
+  id: string;
+  accountId: string;
+  accountName: string;
+  securityId: string;
+  ticker: string | null;
+  name: string;
+  type: string | null;
+  quantity: number;
+  price: number;
+  value: number;
+  costBasis: number | null;
+  gainLoss: number | null;
+  isoCurrencyCode: string;
+  updatedAt: number;
+}
+
+export interface AccountLiabilityRecord {
+  accountId: string;
+  kind: string;
+  apr: number | null;
+  minimumPayment: number | null;
+  nextDueDate: string | null;
+  lastStatementBalance: number | null;
+  originationPrincipal: number | null;
+  updatedAt: number;
+}
+
+export interface NotificationSettingsRecord {
+  webhookUrl: string | null;
+  emailTo: string | null;
+  notifyPriceHikes: boolean;
+  notifyBillsDue: boolean;
+  notifyOverBudget: boolean;
+  notifyLargeTx: boolean;
+  largeTxThreshold: number;
+  updatedAt: number;
+}
+
+export interface TagSummaryRecord {
+  tag: string;
+  totalSpent: number;
+  transactionCount: number;
+}
+
+export interface MerchantInsightRecord {
+  merchantKey: string;
+  merchantName: string;
+  category: CategoryName;
+  totalSpent: number;
+  transactionCount: number;
+  averageAmount: number;
+  firstDate: string;
+  lastDate: string;
+  monthlySeries: Array<{ month: string; spent: number }>;
+}
+
+export interface AnnualReportSummary {
+  year: string;
+  totalIncome: number;
+  totalSpending: number;
+  netSaved: number;
+  savingsRate: number;
+  avgMonthlySpend: number;
+  monthsActive: number;
+  bestSavingsMonth: { label: string; net: number } | null;
+  highestSpendMonth: { label: string; spending: number } | null;
+  categoryTotals: Array<{
+    category: CategoryName;
+    spent: number;
+    monthlyAvg: number;
+    pct: number;
+    color: string;
+  }>;
+  topMerchants: Array<{
+    merchantKey: string;
+    merchantName: string;
+    category: CategoryName;
+    spent: number;
+    count: number;
+    avgTicket: number;
+    pct: number;
+  }>;
+  topTags: TagSummaryRecord[];
+}
+
 export interface DashboardPayload {
   plaidStatus: PlaidStatusInfo;
+  systemStatus: SystemStatusInfo;
   hasDemoData: boolean;
   selectedMonth: string; // YYYY-MM
   availableMonths: string[];
@@ -347,6 +445,8 @@ export interface DashboardPayload {
   items: PlaidItemRecord[];
   accounts: AccountRecord[];
   manualAssets: ManualAssetRecord[];
+  holdings: InvestmentHoldingRecord[];
+  liabilities: AccountLiabilityRecord[];
   transactions: TransactionRecord[];
   recurringExpenses: RecurringStream[];
   recurringIncome: RecurringStream[];
@@ -361,4 +461,8 @@ export interface DashboardPayload {
   expenseCategories: CategoryName[];
   goals: FinancialGoalRecord[];
   alerts: SmartAlertRecord[];
+  tagSummaries: TagSummaryRecord[];
+  annualReports: AnnualReportSummary[];
+  merchantInsights: MerchantInsightRecord[];
+  notificationSettings: NotificationSettingsRecord;
 }

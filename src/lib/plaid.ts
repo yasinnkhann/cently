@@ -46,6 +46,27 @@ export function isPlaidConfigured(): boolean {
   return Boolean(clientId && secret);
 }
 
+export function getPlaidWebhookUrl(): string | undefined {
+  const explicit = process.env.PLAID_WEBHOOK_URL?.trim();
+  if (explicit && explicit.startsWith("https://")) return explicit;
+
+  const redirectUri = process.env.PLAID_REDIRECT_URI?.trim();
+  if (redirectUri && redirectUri.startsWith("https://")) {
+    try {
+      return `${new URL(redirectUri).origin}/api/plaid/webhook`;
+    } catch {
+      // Ignore malformed URI
+    }
+  }
+
+  const prodHost = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (prodHost) {
+    return `https://${prodHost}/api/plaid/webhook`;
+  }
+
+  return undefined;
+}
+
 export function getPlaidStatus(): PlaidStatusInfo {
   return {
     configured: isPlaidConfigured(),
@@ -107,14 +128,20 @@ export async function createPlaidLinkToken(options?: {
     redirectUri = undefined;
   }
 
+  const webhookUrl = getPlaidWebhookUrl();
+
   const response = await client.linkTokenCreate({
     user: { client_user_id: "cently-owner" },
     client_name: "Cently",
     products: options?.accessToken ? undefined : [Products.Transactions],
+    optional_products: options?.accessToken
+      ? undefined
+      : [Products.Investments, Products.Liabilities],
     country_codes: [CountryCode.Us],
     language: "en",
     access_token: options?.accessToken,
     redirect_uri: redirectUri,
+    webhook: webhookUrl,
     transactions: {
       days_requested: 730, // Pull up to 24 months of history on first connect
     },
@@ -360,6 +387,163 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
           sql: "DELETE FROM transactions WHERE plaid_transaction_id = ?",
           args: [rem.transaction_id],
         });
+      }
+    }
+
+    // 3. Optional Plaid Investments Holdings sync (silently skipped if item doesn't support Investments)
+    const hasInvestmentAcc = accountsRes.data.accounts.some((a) => a.type === "investment");
+    if (hasInvestmentAcc) {
+      try {
+        const invRes = await client.investmentsHoldingsGet({ access_token: accessToken });
+        const secMap = new Map(invRes.data.securities.map((s) => [s.security_id, s]));
+        for (const h of invRes.data.holdings) {
+          const internalAccId = accountIdMap.get(h.account_id);
+          if (!internalAccId) continue;
+          const sec = secMap.get(h.security_id);
+          const holdingId = `hold_${crypto
+            .createHash("sha256")
+            .update(`${internalAccId}:${h.security_id}`)
+            .digest("hex")
+            .slice(0, 14)}`;
+          await db.execute({
+            sql: `
+              INSERT INTO investment_holdings (
+                id, account_id, security_id, ticker, name, type,
+                quantity, price, value, cost_basis, iso_currency_code, updated_at
+              )
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(account_id, security_id) DO UPDATE SET
+                ticker = excluded.ticker,
+                name = excluded.name,
+                type = excluded.type,
+                quantity = excluded.quantity,
+                price = excluded.price,
+                value = excluded.value,
+                cost_basis = excluded.cost_basis,
+                updated_at = excluded.updated_at
+            `,
+            args: [
+              holdingId,
+              internalAccId,
+              h.security_id,
+              sec?.ticker_symbol ?? null,
+              sec?.name ?? "Unknown Security",
+              sec?.type ?? null,
+              h.quantity,
+              h.institution_price,
+              h.institution_value,
+              h.cost_basis ?? null,
+              h.iso_currency_code ?? "USD",
+              now,
+            ],
+          });
+        }
+      } catch {
+        // Item may not have Investments enabled — ignore gracefully
+      }
+    }
+
+    // 4. Optional Plaid Liabilities sync (APRs, minimum payments, due dates for credit cards & loans)
+    const hasLiabilityAcc = accountsRes.data.accounts.some(
+      (a) => a.type === "credit" || a.type === "loan"
+    );
+    if (hasLiabilityAcc) {
+      try {
+        const liabRes = await client.liabilitiesGet({ access_token: accessToken });
+        const liab = liabRes.data.liabilities;
+
+        for (const cc of liab.credit ?? []) {
+          if (!cc.account_id) continue;
+          const internalAccId = accountIdMap.get(cc.account_id);
+          if (!internalAccId) continue;
+          const purchaseApr =
+            cc.aprs?.find((a) => a.apr_type === "purchase_apr")?.apr_percentage ??
+            cc.aprs?.[0]?.apr_percentage ??
+            null;
+          await db.execute({
+            sql: `
+              INSERT INTO account_liabilities (
+                account_id, kind, apr, minimum_payment, next_due_date,
+                last_statement_balance, origination_principal, updated_at
+              )
+              VALUES (?, 'credit', ?, ?, ?, ?, NULL, ?)
+              ON CONFLICT(account_id) DO UPDATE SET
+                apr = excluded.apr,
+                minimum_payment = excluded.minimum_payment,
+                next_due_date = excluded.next_due_date,
+                last_statement_balance = excluded.last_statement_balance,
+                updated_at = excluded.updated_at
+            `,
+            args: [
+              internalAccId,
+              purchaseApr,
+              cc.minimum_payment_amount ?? null,
+              cc.next_payment_due_date ?? null,
+              cc.last_statement_balance ?? null,
+              now,
+            ],
+          });
+        }
+
+        for (const sl of liab.student ?? []) {
+          if (!sl.account_id) continue;
+          const internalAccId = accountIdMap.get(sl.account_id);
+          if (!internalAccId) continue;
+          await db.execute({
+            sql: `
+              INSERT INTO account_liabilities (
+                account_id, kind, apr, minimum_payment, next_due_date,
+                last_statement_balance, origination_principal, updated_at
+              )
+              VALUES (?, 'student', ?, ?, ?, NULL, ?, ?)
+              ON CONFLICT(account_id) DO UPDATE SET
+                apr = excluded.apr,
+                minimum_payment = excluded.minimum_payment,
+                next_due_date = excluded.next_due_date,
+                origination_principal = excluded.origination_principal,
+                updated_at = excluded.updated_at
+            `,
+            args: [
+              internalAccId,
+              sl.interest_rate_percentage ?? null,
+              sl.minimum_payment_amount ?? null,
+              sl.next_payment_due_date ?? null,
+              sl.origination_principal_amount ?? null,
+              now,
+            ],
+          });
+        }
+
+        for (const mtg of liab.mortgage ?? []) {
+          if (!mtg.account_id) continue;
+          const internalAccId = accountIdMap.get(mtg.account_id);
+          if (!internalAccId) continue;
+          await db.execute({
+            sql: `
+              INSERT INTO account_liabilities (
+                account_id, kind, apr, minimum_payment, next_due_date,
+                last_statement_balance, origination_principal, updated_at
+              )
+              VALUES (?, 'mortgage', ?, ?, ?, NULL, ?, ?)
+              ON CONFLICT(account_id) DO UPDATE SET
+                apr = excluded.apr,
+                minimum_payment = excluded.minimum_payment,
+                next_due_date = excluded.next_due_date,
+                origination_principal = excluded.origination_principal,
+                updated_at = excluded.updated_at
+            `,
+            args: [
+              internalAccId,
+              mtg.interest_rate?.percentage ?? null,
+              mtg.next_monthly_payment ?? null,
+              mtg.next_payment_due_date ?? null,
+              mtg.origination_principal_amount ?? null,
+              now,
+            ],
+          });
+        }
+      } catch {
+        // Item may not have Liabilities enabled — ignore gracefully
       }
     }
 
