@@ -857,6 +857,7 @@ export function computeSmartAlerts(input: {
       title: `${hike.merchantName} increased by +$${hike.priceChangeAmount.toFixed(2)}`,
       detail: `Now $${hike.lastAmount.toFixed(2)}/${hike.cadence === "monthly" ? "mo" : hike.cadence} (+${hike.priceChangePct}%).`,
       targetTab: "recurring",
+      targetMerchantKey: hike.merchantKey,
     });
   }
 
@@ -926,6 +927,7 @@ export function computeSmartAlerts(input: {
           title: `Possible duplicate charge: ${a.merchantName || a.name}`,
           detail: `Two identical $${a.amount.toFixed(2)} charges on ${a.date} and ${b.date}.`,
           targetTab: "transactions",
+          targetSearch: a.merchantName || a.name,
         });
       }
     }
@@ -949,6 +951,7 @@ export function computeSmartAlerts(input: {
       title: `Large expense: ${largeDiscretionary.merchantName || largeDiscretionary.name} ($${Math.round(largeDiscretionary.amount)})`,
       detail: `${largeDiscretionary.category} charge on ${largeDiscretionary.date}.`,
       targetTab: "transactions",
+      targetTxId: largeDiscretionary.id,
     });
   }
 

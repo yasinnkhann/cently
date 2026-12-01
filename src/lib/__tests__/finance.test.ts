@@ -35,6 +35,10 @@ import {
 } from "@/lib/googleOAuth";
 import { filterAlertsBySettings } from "@/lib/notifications";
 import { getBudgetCategoryContributors } from "@/lib/categoryContributors";
+import {
+  findMatchingTransactionsForMerchantKey,
+  findMatchingTransactionsForRule,
+} from "@/lib/rulePreview";
 import { getCancellationLink } from "@/lib/cancelLinks";
 import { parseBankCsv } from "@/lib/csv";
 import { getDb, resetDbForTests } from "@/lib/db";
@@ -713,8 +717,10 @@ describe("Rocket Money Parity Features (Splits, Rollover, Safe to Spend, Net Wor
       hasAccounts: true,
     });
 
-    expect(alerts.some((a) => a.kind === "over_budget")).toBe(true);
-    expect(alerts.some((a) => a.kind === "duplicate")).toBe(true);
+    const overAlert = alerts.find((a) => a.kind === "over_budget");
+    const dupAlert = alerts.find((a) => a.kind === "duplicate");
+    expect(overAlert?.targetCategory).toBe("Dining");
+    expect(dupAlert?.targetSearch).toBeTruthy();
   });
 
   it("nets reimbursements/refunds against expense categories, aggregates #tags, and builds Annual Reports + Merchant Insights", () => {
@@ -1032,5 +1038,22 @@ describe("Rocket Money Parity Features (Splits, Rollover, Safe to Spend, Net Wor
     expect(contributors.map((c) => c.kind)).toEqual(["charge", "split", "reimbursement"]);
     const netSum = contributors.reduce((s, c) => s + c.amount, 0);
     expect(netSum).toBeCloseTo(89.5, 2);
+  });
+
+  it("previews rule matches across SQL-equivalent patterns and highlights distinct merchants", () => {
+    const txs: TransactionRecord[] = [
+      makeTx({ id: "t1", name: "HONDA PMT 1234", merchantName: "Honda Financial", amount: 315.2, category: "Transportation" }),
+      makeTx({ id: "t2", name: "HONDA PMT 5678", merchantName: "Honda Financial", amount: 315.2, category: "Transportation" }),
+      makeTx({ id: "t3", name: "UBER TRIP", merchantName: "Uber", amount: 18.0, category: "Transportation" }),
+      makeTx({ id: "t4", name: "UBER EATS", merchantName: "Uber Eats", amount: 32.5, category: "Dining" }),
+    ];
+
+    const broadRule = findMatchingTransactionsForRule(txs, "uber");
+    expect(broadRule.totalMatches).toBe(2);
+    expect(broadRule.distinctMerchants).toEqual(["Uber", "Uber Eats"]);
+
+    const hondaByKey = findMatchingTransactionsForMerchantKey(txs, "honda financial");
+    expect(hondaByKey.totalMatches).toBe(2);
+    expect(findMatchingTransactionsForRule(txs, "a").totalMatches).toBe(0);
   });
 });

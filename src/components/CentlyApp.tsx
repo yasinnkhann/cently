@@ -57,7 +57,11 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
   const [selectedMonth, setSelectedMonth] = useState<string>(initialData.selectedMonth);
   const [txCategoryJump, setTxCategoryJump] = useState<CategoryName | "ALL">("ALL");
   const [txTagJump, setTxTagJump] = useState<string | "ALL">("ALL");
+  const [txSearchJump, setTxSearchJump] = useState<string>("");
+  const [txScopeJump, setTxScopeJump] = useState<"month" | "all" | undefined>(undefined);
+  const [txEditIdJump, setTxEditIdJump] = useState<string | null>(null);
   const [budgetInspectJump, setBudgetInspectJump] = useState<CategoryName | null>(null);
+  const [recurringHighlightKey, setRecurringHighlightKey] = useState<string | null>(null);
   const [syncingAll, setSyncingAll] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
   const [toast, setToast] = useState<ToastMsg | null>(null);
@@ -151,16 +155,49 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
     }
   };
 
+  const jumpToTransactions = useCallback(
+    (opts?: {
+      category?: CategoryName | "ALL";
+      tag?: string | "ALL";
+      search?: string;
+      scope?: "month" | "all";
+      openTxId?: string | null;
+    }) => {
+      setTxCategoryJump(opts?.category ?? "ALL");
+      setTxTagJump(opts?.tag ?? "ALL");
+      setTxSearchJump(opts?.search ?? "");
+      setTxScopeJump(opts?.scope);
+      setTxEditIdJump(opts?.openTxId ?? null);
+      setActiveTab("transactions");
+    },
+    []
+  );
+
   // Clear jump filters when leaving their destination tabs
   useEffect(() => {
     if (activeTab !== "transactions") {
       if (txCategoryJump !== "ALL") setTxCategoryJump("ALL");
       if (txTagJump !== "ALL") setTxTagJump("ALL");
+      if (txSearchJump !== "") setTxSearchJump("");
+      if (txScopeJump !== undefined) setTxScopeJump(undefined);
+      if (txEditIdJump !== null) setTxEditIdJump(null);
     }
     if (activeTab !== "budgets" && budgetInspectJump !== null) {
       setBudgetInspectJump(null);
     }
-  }, [activeTab, txCategoryJump, txTagJump, budgetInspectJump]);
+    if (activeTab !== "recurring" && recurringHighlightKey !== null) {
+      setRecurringHighlightKey(null);
+    }
+  }, [
+    activeTab,
+    txCategoryJump,
+    txTagJump,
+    txSearchJump,
+    txScopeJump,
+    txEditIdJump,
+    budgetInspectJump,
+    recurringHighlightKey,
+  ]);
 
   const handleLockApp = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -663,8 +700,18 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                         onClick={() => {
                           if (al.targetTab === "budgets" && al.targetCategory) {
                             setBudgetInspectJump(al.targetCategory);
+                            setActiveTab("budgets");
+                          } else if (al.targetTab === "transactions") {
+                            jumpToTransactions({
+                              search: al.targetSearch,
+                              openTxId: al.targetTxId,
+                            });
+                          } else if (al.targetTab === "recurring") {
+                            setRecurringHighlightKey(al.targetMerchantKey ?? null);
+                            setActiveTab("recurring");
+                          } else {
+                            setActiveTab(al.targetTab);
                           }
-                          setActiveTab(al.targetTab);
                         }}
                         className={`text-left p-3 rounded-xl border text-xs transition-colors cursor-pointer ${
                           al.severity === "danger"
@@ -755,8 +802,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                       categories={data.categoryBreakdown}
                       totalSpending={currentMonth.spending}
                       onSelectCategory={(cat) => {
-                        setTxCategoryJump(cat);
-                        setActiveTab("transactions");
+                        jumpToTransactions({ category: cat });
                       }}
                     />
                   </div>
@@ -844,9 +890,14 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {data.upcomingBills.slice(0, 4).map((bill) => (
-                          <div
+                          <button
                             key={`ov-bill-${bill.merchantKey}`}
-                            className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200/90 text-xs"
+                            type="button"
+                            onClick={() => {
+                              setRecurringHighlightKey(bill.merchantKey);
+                              setActiveTab("recurring");
+                            }}
+                            className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 hover:bg-sky-50/70 border border-slate-200/90 hover:border-sky-300 text-xs text-left cursor-pointer transition-colors"
                           >
                             <div className="min-w-0 pr-2">
                               <div className="font-medium text-slate-900 truncate">
@@ -864,7 +915,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                             <span className="font-mono font-semibold text-slate-900 shrink-0">
                               {formatCurrency(bill.lastAmount)}
                             </span>
-                          </div>
+                          </button>
                         ))}
                       </div>
                     )}
@@ -892,7 +943,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                         return (
                           <div
                             key={tx.id}
-                            onClick={() => setActiveTab("transactions")}
+                            onClick={() => jumpToTransactions({ openTxId: tx.id })}
                             className="py-2 flex items-center justify-between gap-2 text-xs hover:bg-slate-100 rounded-lg px-1.5 -mx-1.5 cursor-pointer transition-colors"
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
@@ -943,6 +994,10 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
               selectedMonth={data.selectedMonth}
               initialCategoryFilter={txCategoryJump}
               initialTagFilter={txTagJump}
+              initialSearchFilter={txSearchJump}
+              initialScope={txScopeJump}
+              initialEditTxId={txEditIdJump}
+              onConsumeInitialEditTx={() => setTxEditIdJump(null)}
               onRefresh={() => refreshData()}
               onNotify={notify}
             />
@@ -959,6 +1014,10 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
               annualTotal={data.annualRecurringTotal}
               allCategories={data.allCategories}
               customCategories={data.customCategories}
+              highlightMerchantKey={recurringHighlightKey}
+              onInspectMerchant={(merchantName) =>
+                jumpToTransactions({ search: merchantName, scope: "all" })
+              }
               onRefresh={() => refreshData()}
               onNotify={notify}
             />
@@ -972,6 +1031,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
               categoryBreakdown={data.categoryBreakdown}
               budgets={data.budgets}
               transactions={data.transactions}
+              allCategories={data.allCategories}
               expenseCategories={data.expenseCategories}
               customCategories={data.customCategories}
               safeToSpend={data.safeToSpend}
@@ -979,8 +1039,10 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
               totalSpending={currentMonth.spending}
               initialInspectCategory={budgetInspectJump}
               onInspectTransactions={(cat) => {
-                setTxCategoryJump(cat);
-                setActiveTab("transactions");
+                jumpToTransactions({ category: cat, scope: "month" });
+              }}
+              onOpenTransaction={(txId) => {
+                jumpToTransactions({ openTxId: txId, scope: "month" });
               }}
               onRefresh={() => refreshData()}
               onNotify={notify}
@@ -1005,8 +1067,10 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
               transactions={data.transactions}
               customCategories={data.customCategories}
               onJumpToTag={(tag) => {
-                setTxTagJump(tag);
-                setActiveTab("transactions");
+                jumpToTransactions({ tag, scope: "all" });
+              }}
+              onInspectMerchant={(merchantName) => {
+                jumpToTransactions({ search: merchantName, scope: "all" });
               }}
             />
           ) : null}

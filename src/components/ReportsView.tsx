@@ -2,9 +2,11 @@
 
 import { useMemo, useState } from "react";
 import {
+  ArrowUpRight,
   Award,
   BarChart3,
   Hash,
+  ListFilter,
   Search,
   Store,
   TrendingDown,
@@ -26,6 +28,7 @@ interface ReportsViewProps {
   transactions: TransactionRecord[];
   customCategories: CustomCategoryRecord[];
   onJumpToTag: (tag: string) => void;
+  onInspectMerchant: (merchantName: string) => void;
 }
 
 export default function ReportsView({
@@ -34,6 +37,7 @@ export default function ReportsView({
   transactions,
   customCategories,
   onJumpToTag,
+  onInspectMerchant,
 }: ReportsViewProps) {
   const [selectedYear, setSelectedYear] = useState<string>(
     annualReports[0]?.year ?? String(new Date().getFullYear())
@@ -416,7 +420,22 @@ export default function ReportsView({
 
             {/* Recent Charges */}
             <div className="space-y-1.5">
-              <div className="text-[10px] uppercase tracking-wider text-slate-500">Recent Charges</div>
+              <div className="flex items-center justify-between">
+                <div className="text-[10px] uppercase tracking-wider text-slate-500">Recent Charges</div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const name = inspectedMerchant.merchantName;
+                    setInspectedMerchantKey(null);
+                    onInspectMerchant(name);
+                  }}
+                  className="text-[11px] font-semibold text-emerald-700 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <ListFilter className="w-3 h-3" />
+                  <span>Edit all in Transactions</span>
+                  <ArrowUpRight className="w-3 h-3" />
+                </button>
+              </div>
               <div className="divide-y divide-slate-200/80 max-h-56 overflow-y-auto">
                 {inspectedMerchantTxs.map((tx) => (
                   <div key={tx.id} className="py-2 flex items-center justify-between gap-2">

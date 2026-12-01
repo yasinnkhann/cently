@@ -35,6 +35,10 @@ import {
   type TransactionRecord,
 } from "@/types/finance";
 import { formatCurrency, formatShortDate, getLocalIsoDate } from "@/lib/format";
+import {
+  findMatchingTransactionsForMerchantKey,
+  findMatchingTransactionsForRule,
+} from "@/lib/rulePreview";
 
 interface TransactionsViewProps {
   transactions: TransactionRecord[];
@@ -46,6 +50,10 @@ interface TransactionsViewProps {
   selectedMonth: string;
   initialCategoryFilter?: CategoryName | "ALL";
   initialTagFilter?: string | "ALL";
+  initialSearchFilter?: string;
+  initialScope?: "month" | "all";
+  initialEditTxId?: string | null;
+  onConsumeInitialEditTx?: () => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
 }
@@ -80,11 +88,17 @@ export default function TransactionsView({
   selectedMonth,
   initialCategoryFilter = "ALL",
   initialTagFilter = "ALL",
+  initialSearchFilter = "",
+  initialScope,
+  initialEditTxId = null,
+  onConsumeInitialEditTx,
   onRefresh,
   onNotify,
 }: TransactionsViewProps) {
-  const [search, setSearch] = useState("");
-  const [scope, setScope] = useState<"month" | "all">(initialTagFilter !== "ALL" ? "all" : "month");
+  const [search, setSearch] = useState(initialSearchFilter);
+  const [scope, setScope] = useState<"month" | "all">(
+    initialScope ?? (initialTagFilter !== "ALL" ? "all" : "month")
+  );
   const [typeFilter, setTypeFilter] = useState<"all" | "expense" | "income" | "transfer">("all");
   const [categoryFilter, setCategoryFilter] = useState<CategoryName | "ALL">(initialCategoryFilter);
   const [accountFilter, setAccountFilter] = useState<string>("ALL");
@@ -287,6 +301,31 @@ export default function TransactionsView({
     () => splitLines.reduce((s, l) => s + (Number(l.amount) || 0), 0),
     [splitLines]
   );
+
+  const editMerchantMatchPreview = useMemo(
+    () =>
+      editingTx
+        ? findMatchingTransactionsForMerchantKey(transactions, editingTx.normalizedMerchant, 3)
+        : null,
+    [editingTx, transactions]
+  );
+
+  const newRulePreview = useMemo(
+    () =>
+      rulesManagerOpen && newRulePattern.trim().length >= 2
+        ? findMatchingTransactionsForRule(transactions, newRulePattern, 4)
+        : null,
+    [rulesManagerOpen, newRulePattern, transactions]
+  );
+
+  useEffect(() => {
+    if (!initialEditTxId) return;
+    const target = transactions.find((t) => t.id === initialEditTxId);
+    if (target) {
+      openEditor(target);
+      onConsumeInitialEditTx?.();
+    }
+  }, [initialEditTxId, transactions, onConsumeInitialEditTx]);
 
   const handleSaveEdit = async () => {
     if (!editingTx) return;
@@ -773,6 +812,28 @@ export default function TransactionsView({
                   ))}
                 </select>
               ) : null}
+
+              {search ||
+              categoryFilter !== "ALL" ||
+              accountFilter !== "ALL" ||
+              tagFilter !== "ALL" ||
+              typeFilter !== "all" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setCategoryFilter("ALL");
+                    setAccountFilter("ALL");
+                    setTagFilter("ALL");
+                    setTypeFilter("all");
+                    setPage(1);
+                  }}
+                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Reset</span>
+                </button>
+              ) : null}
             </div>
           </div>
 
@@ -1207,21 +1268,40 @@ export default function TransactionsView({
                     </select>
                   </div>
 
-                  <label className="flex items-center gap-2.5 p-2.5 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={applyRule}
                       onChange={(e) => setApplyRule(e.target.checked)}
-                      className="accent-emerald-500"
+                      className="accent-emerald-500 mt-0.5"
                     />
-                    <div>
-                      <div className="text-slate-700 font-medium inline-flex items-center gap-1">
-                        <Sparkles className="w-3 h-3 text-emerald-600" />
-                        Always categorize &quot;{editingTx.normalizedMerchant}&quot; as {editCategory}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="text-slate-700 font-medium inline-flex items-center gap-1 flex-wrap">
+                        <Sparkles className="w-3 h-3 text-emerald-600 shrink-0" />
+                        <span>Always categorize &quot;{editingTx.normalizedMerchant}&quot; as {editCategory}</span>
                       </div>
                       <div className="text-[10px] text-slate-500">
-                        Saves a rule and updates all past &amp; future syncs for this merchant.
+                        {editMerchantMatchPreview && editMerchantMatchPreview.totalMatches > 1
+                          ? `Updates ${editMerchantMatchPreview.totalMatches} matching transactions + all future syncs.`
+                          : "Saves a rule and updates all past & future syncs for this merchant."}
                       </div>
+                      {editMerchantMatchPreview && editMerchantMatchPreview.totalMatches > 1 ? (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {editMerchantMatchPreview.samples.map((m) => (
+                            <span
+                              key={m.id}
+                              className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-mono text-slate-600"
+                            >
+                              {formatShortDate(m.date)} {formatCurrency(Math.abs(m.amount))}
+                            </span>
+                          ))}
+                          {editMerchantMatchPreview.totalMatches > editMerchantMatchPreview.samples.length ? (
+                            <span className="text-[10px] text-slate-400 self-center">
+                              +{editMerchantMatchPreview.totalMatches - editMerchantMatchPreview.samples.length} more
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
                   </label>
                 </>
@@ -1529,33 +1609,64 @@ export default function TransactionsView({
               </button>
             </div>
 
-            <form onSubmit={handleCreateRule} className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
-              <input
-                type="text"
-                required
-                value={newRulePattern}
-                onChange={(e) => setNewRulePattern(e.target.value)}
-                placeholder="Merchant keyword (e.g. zelle to aliya)"
-                className="sm:col-span-6 px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
-              />
-              <select
-                value={newRuleCategory}
-                onChange={(e) => setNewRuleCategory(e.target.value)}
-                className="sm:col-span-4 px-2.5 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
-              >
-                {allCategories.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="submit"
-                disabled={savingRule}
-                className="sm:col-span-2 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 font-semibold cursor-pointer disabled:opacity-50"
-              >
-                Add
-              </button>
+            <form onSubmit={handleCreateRule} className="space-y-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <input
+                  type="text"
+                  required
+                  value={newRulePattern}
+                  onChange={(e) => setNewRulePattern(e.target.value)}
+                  placeholder="Merchant keyword (e.g. honda pmt)"
+                  className="sm:col-span-6 px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 outline-none"
+                />
+                <select
+                  value={newRuleCategory}
+                  onChange={(e) => setNewRuleCategory(e.target.value)}
+                  className="sm:col-span-4 px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 outline-none"
+                >
+                  {allCategories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  disabled={savingRule}
+                  className="sm:col-span-2 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Add
+                </button>
+              </div>
+
+              {newRulePreview ? (
+                <div className="pt-1.5 border-t border-slate-200/80 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className={newRulePreview.totalMatches > 0 ? "text-emerald-700 font-medium" : "text-slate-500"}>
+                      {newRulePreview.totalMatches > 0
+                        ? `Matches ${newRulePreview.totalMatches} existing transaction${newRulePreview.totalMatches === 1 ? "" : "s"} across ${newRulePreview.distinctMerchants.length} merchant${newRulePreview.distinctMerchants.length === 1 ? "" : "s"}`
+                        : "No existing matches yet (will apply to future syncs)"}
+                    </span>
+                    {newRulePreview.distinctMerchants.length > 1 ? (
+                      <span className="text-[10px] text-amber-700 font-medium">
+                        Check multiple merchants!
+                      </span>
+                    ) : null}
+                  </div>
+                  {newRulePreview.samples.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {newRulePreview.samples.map((m) => (
+                        <span
+                          key={m.id}
+                          className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] text-slate-600"
+                        >
+                          {m.merchantName || m.name} • {m.category} • {formatCurrency(Math.abs(m.amount))}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
             </form>
 
             <div className="space-y-2 max-h-64 overflow-y-auto">
@@ -1566,12 +1677,22 @@ export default function TransactionsView({
               ) : (
                 rules.map((rule) => {
                   const catColor = getCategoryColor(rule.category, customCategories);
+                  const ruleMatchCount = findMatchingTransactionsForRule(transactions, rule.pattern, 0).totalMatches;
                   return (
                     <div
                       key={rule.id}
                       className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-slate-50 border border-slate-200"
                     >
-                      <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRulesManagerOpen(false);
+                          setSearch(rule.pattern);
+                          setScope("all");
+                        }}
+                        title="Click to inspect all matching transactions"
+                        className="flex items-center gap-2 min-w-0 text-left cursor-pointer hover:opacity-80"
+                      >
                         <span className="font-mono text-slate-700 truncate">
                           &quot;{rule.pattern}&quot;
                         </span>
@@ -1589,7 +1710,10 @@ export default function TransactionsView({
                           />
                           {rule.category}
                         </span>
-                      </div>
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                          ({ruleMatchCount})
+                        </span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => void handleDeleteRule(rule.id)}

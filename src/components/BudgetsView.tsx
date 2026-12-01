@@ -2,9 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  ArrowRightLeft,
   ArrowUpRight,
   Check,
   ChevronRight,
+  EyeOff,
   GitFork,
   ListFilter,
   Pencil,
@@ -13,6 +15,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  Tag,
   Trash2,
   X,
 } from "lucide-react";
@@ -26,6 +29,7 @@ import {
   type TransactionRecord,
 } from "@/types/finance";
 import { getBudgetCategoryContributors } from "@/lib/categoryContributors";
+import { findMatchingTransactionsForMerchantKey } from "@/lib/rulePreview";
 import { formatCurrency, formatShortDate } from "@/lib/format";
 
 interface BudgetsViewProps {
@@ -34,6 +38,7 @@ interface BudgetsViewProps {
   categoryBreakdown: CategoryBreakdown[];
   budgets: BudgetRecord[];
   transactions: TransactionRecord[];
+  allCategories: CategoryName[];
   expenseCategories: CategoryName[];
   customCategories: CustomCategoryRecord[];
   safeToSpend: SafeToSpendSummary;
@@ -41,6 +46,7 @@ interface BudgetsViewProps {
   totalSpending: number;
   initialInspectCategory?: CategoryName | null;
   onInspectTransactions: (category: CategoryName) => void;
+  onOpenTransaction: (txId: string) => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
 }
@@ -51,6 +57,7 @@ export default function BudgetsView({
   categoryBreakdown,
   budgets,
   transactions,
+  allCategories,
   expenseCategories,
   customCategories,
   safeToSpend,
@@ -58,6 +65,7 @@ export default function BudgetsView({
   totalSpending,
   initialInspectCategory = null,
   onInspectTransactions,
+  onOpenTransaction,
   onRefresh,
   onNotify,
 }: BudgetsViewProps) {
@@ -68,9 +76,16 @@ export default function BudgetsView({
   const [saving, setSaving] = useState(false);
   const [autoSuggesting, setAutoSuggesting] = useState(false);
 
+  // Inline transaction recategorization inside breakdown modal
+  const [movingTxId, setMovingTxId] = useState<string | null>(null);
+  const [moveCategory, setMoveCategory] = useState<CategoryName>("Other");
+  const [moveApplyRule, setMoveApplyRule] = useState(true);
+  const [savingMove, setSavingMove] = useState(false);
+
   useEffect(() => {
     if (initialInspectCategory) {
       setInspectCat(initialInspectCategory);
+      setMovingTxId(null);
     }
   }, [initialInspectCategory]);
 
@@ -97,8 +112,13 @@ export default function BudgetsView({
     (c) => !budgetMap.has(c.category) && c.suggestedLimit != null && c.suggestedLimit > 0
   );
 
-  const startEdit = (cat: CategoryName) => {
+  const closeInspect = () => {
     setInspectCat(null);
+    setMovingTxId(null);
+  };
+
+  const startEdit = (cat: CategoryName) => {
+    closeInspect();
     setEditingCat(cat);
     const existing = budgetMap.get(cat);
     const suggested = spentMap.get(cat)?.suggestedLimit;
@@ -167,6 +187,51 @@ export default function BudgetsView({
     }
   };
 
+  const handleInlineMove = async (
+    txId: string,
+    merchant: string,
+    payload: {
+      category?: CategoryName;
+      isTransfer?: boolean;
+      isExcluded?: boolean;
+      applyRuleToMerchant?: boolean;
+    }
+  ) => {
+    setSavingMove(true);
+    try {
+      const res = await fetch(`/api/transactions/${txId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || "Failed to update transaction");
+      setMovingTxId(null);
+      await onRefresh();
+      if (payload.isExcluded) {
+        onNotify(`Excluded ${merchant} from spending`, "info");
+      } else if (payload.isTransfer || payload.category === "Transfer") {
+        onNotify(
+          payload.applyRuleToMerchant && body.backfilled > 1
+            ? `Marked ${body.backfilled} ${merchant} items as Transfers`
+            : `Marked ${merchant} as Internal Transfer`,
+          "success"
+        );
+      } else {
+        onNotify(
+          payload.applyRuleToMerchant && body.backfilled > 1
+            ? `Moved ${merchant} → ${payload.category} (saved rule across ${body.backfilled} rows)`
+            : `Moved ${merchant} → ${payload.category}`,
+          "success"
+        );
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Update failed", "error");
+    } finally {
+      setSavingMove(false);
+    }
+  };
+
   const inspectedStats = inspectCat ? spentMap.get(inspectCat) ?? null : null;
   const inspectedBudget = inspectCat ? budgetMap.get(inspectCat) ?? null : null;
   const inspectedLimit =
@@ -222,7 +287,7 @@ export default function BudgetsView({
             <div>
               <h3 className="text-sm font-semibold text-slate-900">{monthLabel} Budget Tracker</h3>
               <p className="text-xs text-slate-500">
-                Click any category card to see its underlying charges, or edit limits and rollover.
+                Click any category card to inspect and re-categorize charges inline without leaving Budgets.
               </p>
             </div>
           </div>
@@ -318,7 +383,10 @@ export default function BudgetsView({
             <div
               key={category}
               onClick={() => {
-                if (!isEditing) setInspectCat(category);
+                if (!isEditing) {
+                  setInspectCat(category);
+                  setMovingTxId(null);
+                }
               }}
               className={`p-4 rounded-2xl bg-white shadow-xs border transition-all space-y-3 ${
                 !isEditing ? "cursor-pointer hover:shadow-md hover:border-slate-300" : ""
@@ -497,15 +565,15 @@ export default function BudgetsView({
         })}
       </div>
 
-      {/* Category Spend Breakdown Modal */}
+      {/* Category Spend Breakdown Modal with Inline Recategorize */}
       {inspectCat ? (
         <div
           className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setInspectCat(null)}
+          onClick={closeInspect}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl bg-white border border-slate-300 shadow-2xl p-5 space-y-4 text-xs"
+            className="w-full max-w-xl max-h-[88vh] overflow-y-auto rounded-2xl bg-white border border-slate-300 shadow-2xl p-5 space-y-4 text-xs"
           >
             {/* Header */}
             <div className="flex items-start justify-between gap-3">
@@ -526,12 +594,12 @@ export default function BudgetsView({
                   ) : null}
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Exact transactions, splits, and refund offsets counted in your {monthLabel} {inspectCat} total.
+                  Exact transactions, splits, and refund offsets in {monthLabel} {inspectCat}. Fix any mis-categorized row right here.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setInspectCat(null)}
+                onClick={closeInspect}
                 className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer shrink-0"
                 title="Close"
               >
@@ -593,46 +661,177 @@ export default function BudgetsView({
                   No expenses categorized as {inspectCat} in {monthLabel}.
                 </div>
               ) : (
-                <div className="divide-y divide-slate-200/80 max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/40 px-3">
+                <div className="divide-y divide-slate-200/80 max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/40 px-3">
                   {inspectedContributors.map((item) => {
                     const isOffset = item.amount < 0;
+                    const isMovingThis = movingTxId === item.transactionId;
+                    const matchSummary = isMovingThis
+                      ? findMatchingTransactionsForMerchantKey(transactions, item.normalizedMerchant)
+                      : null;
+
                     return (
-                      <div key={item.key} className="py-2.5 flex items-start justify-between gap-3">
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-semibold text-slate-900 truncate">
-                              {item.merchant}
-                            </span>
-                            {item.kind === "split" ? (
-                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[9px] font-medium inline-flex items-center gap-0.5">
-                                <GitFork className="w-2.5 h-2.5" /> Split
-                              </span>
-                            ) : item.kind === "reimbursement" ? (
-                              <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[9px] font-medium inline-flex items-center gap-0.5">
-                                <RotateCcw className="w-2.5 h-2.5" /> Offset
-                              </span>
-                            ) : null}
-                          </div>
-                          {item.rawName && item.rawName.toLowerCase() !== item.merchant.toLowerCase() ? (
-                            <div className="text-[10px] text-slate-500 font-mono truncate">
-                              {item.rawName}
+                      <div key={item.key} className="py-2.5 space-y-2">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  closeInspect();
+                                  onOpenTransaction(item.transactionId);
+                                }}
+                                title="Open full transaction editor (splits, tags, notes)"
+                                className="font-semibold text-slate-900 hover:text-emerald-700 hover:underline truncate text-left cursor-pointer"
+                              >
+                                {item.merchant}
+                              </button>
+                              {item.kind === "split" ? (
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[9px] font-medium inline-flex items-center gap-0.5">
+                                  <GitFork className="w-2.5 h-2.5" /> Split
+                                </span>
+                              ) : item.kind === "reimbursement" ? (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[9px] font-medium inline-flex items-center gap-0.5">
+                                  <RotateCcw className="w-2.5 h-2.5" /> Offset
+                                </span>
+                              ) : null}
                             </div>
-                          ) : null}
-                          <div className="text-[10px] text-slate-500">
-                            {formatShortDate(item.date)} • {item.accountName}
-                            {item.notes ? ` • "${item.notes}"` : ""}
+                            {item.rawName && item.rawName.toLowerCase() !== item.merchant.toLowerCase() ? (
+                              <div className="text-[10px] text-slate-500 font-mono truncate">
+                                {item.rawName}
+                              </div>
+                            ) : null}
+                            <div className="text-[10px] text-slate-500">
+                              {formatShortDate(item.date)} • {item.accountName}
+                              {item.notes ? ` • "${item.notes}"` : ""}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span
+                              className={`font-mono font-semibold ${
+                                isOffset ? "text-emerald-600" : "text-slate-900"
+                              }`}
+                            >
+                              {isOffset
+                                ? `+${formatCurrency(Math.abs(item.amount))}`
+                                : `-${formatCurrency(item.amount)}`}
+                            </span>
+
+                            {item.kind === "charge" ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isMovingThis) {
+                                    setMovingTxId(null);
+                                  } else {
+                                    setMovingTxId(item.transactionId);
+                                    setMoveCategory(
+                                      inspectCat === "Loans & Debt" ? "Other" : "Loans & Debt"
+                                    );
+                                    setMoveApplyRule(true);
+                                  }
+                                }}
+                                title="Re-categorize or exclude right here"
+                                className={`px-2 py-1 rounded-lg border text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                  isMovingThis
+                                    ? "bg-emerald-50 border-emerald-300 text-emerald-700"
+                                    : "bg-white hover:bg-slate-100 border-slate-200 text-slate-600"
+                                }`}
+                              >
+                                <Tag className="w-3 h-3" />
+                                <span>{isMovingThis ? "Close" : "Move"}</span>
+                              </button>
+                            ) : null}
                           </div>
                         </div>
 
-                        <span
-                          className={`font-mono font-semibold shrink-0 flex items-center gap-0.5 ${
-                            isOffset ? "text-emerald-600" : "text-slate-900"
-                          }`}
-                        >
-                          {isOffset
-                            ? `+${formatCurrency(Math.abs(item.amount))}`
-                            : `-${formatCurrency(item.amount)}`}
-                        </span>
+                        {/* Inline Quick Re-categorizer */}
+                        {isMovingThis ? (
+                          <div className="p-2.5 rounded-xl bg-white border border-emerald-200 shadow-2xs space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                value={moveCategory}
+                                onChange={(e) => setMoveCategory(e.target.value as CategoryName)}
+                                className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-300 text-xs text-slate-900 outline-none"
+                              >
+                                {allCategories
+                                  .filter((c) => c !== "Income")
+                                  .map((c) => (
+                                    <option key={c} value={c}>
+                                      Move to {c}
+                                    </option>
+                                  ))}
+                              </select>
+
+                              <button
+                                type="button"
+                                disabled={savingMove}
+                                onClick={() =>
+                                  void handleInlineMove(item.transactionId, item.merchant, {
+                                    category: moveCategory,
+                                    isTransfer: moveCategory === "Transfer",
+                                    applyRuleToMerchant: moveApplyRule,
+                                  })
+                                }
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <Check className="w-3 h-3" />
+                                <span>{savingMove ? "Saving..." : "Apply"}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={savingMove}
+                                onClick={() =>
+                                  void handleInlineMove(item.transactionId, item.merchant, {
+                                    category: "Transfer",
+                                    isTransfer: true,
+                                    applyRuleToMerchant: moveApplyRule,
+                                  })
+                                }
+                                title="Mark as Internal Transfer (excluded from cash flow & budgets)"
+                                className="px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-600 text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <ArrowRightLeft className="w-3 h-3" />
+                                <span>Transfer</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={savingMove}
+                                onClick={() =>
+                                  void handleInlineMove(item.transactionId, item.merchant, {
+                                    isExcluded: true,
+                                  })
+                                }
+                                title="Exclude from spending totals"
+                                className="px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-600 text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <EyeOff className="w-3 h-3" />
+                                <span>Exclude</span>
+                              </button>
+                            </div>
+
+                            {item.normalizedMerchant && item.normalizedMerchant !== "unknown" ? (
+                              <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={moveApplyRule}
+                                  onChange={(e) => setMoveApplyRule(e.target.checked)}
+                                  className="accent-emerald-600"
+                                />
+                                <span>
+                                  Always categorize <strong>&quot;{item.merchant}&quot;</strong> this way
+                                  {matchSummary && matchSummary.totalMatches > 1 ? (
+                                    <span className="ml-1 text-emerald-700 font-medium">
+                                      (updates {matchSummary.totalMatches} matching transactions)
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </label>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </div>
                     );
                   })}
@@ -642,8 +841,7 @@ export default function BudgetsView({
 
             {inspectedOver ? (
               <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
-                Spot a flight, transfer, or mis-categorized charge? Open this view in{" "}
-                <strong>Transactions</strong> to re-categorize, split, or exclude it.
+                Click <strong>Move</strong> on any row above to re-categorize it right here, or click the merchant name to split/tag it.
               </div>
             ) : null}
 
@@ -662,13 +860,13 @@ export default function BudgetsView({
                 type="button"
                 onClick={() => {
                   const cat = inspectCat;
-                  setInspectCat(null);
+                  closeInspect();
                   onInspectTransactions(cat);
                 }}
                 className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
               >
                 <ListFilter className="w-3.5 h-3.5" />
-                <span>Edit in Transactions</span>
+                <span>Filter in Transactions</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </button>
             </div>

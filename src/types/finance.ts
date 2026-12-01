@@ -326,6 +326,9 @@ export interface SmartAlertRecord {
   detail: string;
   targetTab: "overview" | "transactions" | "recurring" | "budgets" | "goals" | "reports" | "accounts";
   targetCategory?: CategoryName;
+  targetTxId?: string;
+  targetSearch?: string;
+  targetMerchantKey?: string;
 }
 
 export interface CategoryContributorItem {
@@ -333,6 +336,7 @@ export interface CategoryContributorItem {
   transactionId: string;
   date: string;
   merchant: string;
+  normalizedMerchant: string;
   rawName: string;
   accountName: string;
   amount: number;
