@@ -133,7 +133,7 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     `),
     db.execute("SELECT category, monthly_limit, rollover, updated_at FROM budgets ORDER BY category ASC"),
     db.execute("SELECT id, pattern, category, is_transfer, created_at FROM category_rules ORDER BY created_at DESC"),
-    db.execute("SELECT merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category FROM recurring_overrides"),
+    db.execute("SELECT merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount FROM recurring_overrides"),
     db.execute("SELECT name, color, created_at FROM custom_categories ORDER BY name ASC"),
     db.execute("SELECT id, transaction_id, category, amount, notes FROM transaction_splits ORDER BY created_at ASC"),
     db.execute("SELECT id, name, kind, subtype, balance, notes, updated_at FROM manual_assets ORDER BY kind ASC, balance DESC"),
@@ -386,6 +386,10 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
       customCadence: r.custom_cadence ? (String(r.custom_cadence) as RecurringCadence) : null,
       customNextDueDate: r.custom_next_due_date ? String(r.custom_next_due_date) : null,
       customCategory: r.custom_category ? String(r.custom_category) : null,
+      acknowledgedHikeAmount:
+        r.acknowledged_hike_amount !== null && r.acknowledged_hike_amount !== undefined
+          ? Number(r.acknowledged_hike_amount)
+          : null,
     });
   }
 

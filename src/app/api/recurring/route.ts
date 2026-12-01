@@ -23,6 +23,7 @@ export async function PATCH(request: Request) {
       customCadence?: RecurringCadence | null;
       customNextDueDate?: string | null;
       customCategory?: string | null;
+      acknowledgedHikeAmount?: number | null;
       resetOverrides?: boolean;
     };
 
@@ -63,7 +64,7 @@ export async function PATCH(request: Request) {
     const db = await getDb();
     const existingRes = await db.execute({
       sql: `
-        SELECT status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category
+        SELECT status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount
         FROM recurring_overrides
         WHERE merchant_key = ?
       `,
@@ -84,9 +85,9 @@ export async function PATCH(request: Request) {
         await db.execute({
           sql: `
             INSERT INTO recurring_overrides (
-              merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, updated_at
+              merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, updated_at
             )
-            VALUES (?, ?, NULL, NULL, NULL, NULL, NULL, ?)
+            VALUES (?, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?)
             ON CONFLICT(merchant_key) DO UPDATE SET
               status = excluded.status,
               custom_name = NULL,
@@ -94,6 +95,7 @@ export async function PATCH(request: Request) {
               custom_cadence = NULL,
               custom_next_due_date = NULL,
               custom_category = NULL,
+              acknowledged_hike_amount = NULL,
               updated_at = excluded.updated_at
           `,
           args: [merchantKey, nextStatus, Date.now()],
@@ -139,12 +141,22 @@ export async function PATCH(request: Request) {
           ? String(existing.custom_category)
           : null;
 
+    const nextAckHike =
+      body.acknowledgedHikeAmount !== undefined
+        ? body.acknowledgedHikeAmount === null
+          ? null
+          : Number(Number(body.acknowledgedHikeAmount).toFixed(2))
+        : existing?.acknowledged_hike_amount !== null &&
+            existing?.acknowledged_hike_amount !== undefined
+          ? Number(existing.acknowledged_hike_amount)
+          : null;
+
     await db.execute({
       sql: `
         INSERT INTO recurring_overrides (
-          merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, updated_at
+          merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(merchant_key) DO UPDATE SET
           status = excluded.status,
           custom_name = excluded.custom_name,
@@ -152,6 +164,7 @@ export async function PATCH(request: Request) {
           custom_cadence = excluded.custom_cadence,
           custom_next_due_date = excluded.custom_next_due_date,
           custom_category = excluded.custom_category,
+          acknowledged_hike_amount = excluded.acknowledged_hike_amount,
           updated_at = excluded.updated_at
       `,
       args: [
@@ -162,6 +175,7 @@ export async function PATCH(request: Request) {
         nextCustomCadence,
         nextCustomDue,
         nextCustomCategory,
+        nextAckHike,
         Date.now(),
       ],
     });

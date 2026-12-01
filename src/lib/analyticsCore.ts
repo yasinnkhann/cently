@@ -924,13 +924,20 @@ export function computeSmartAlerts(input: {
 }): SmartAlertRecord[] {
   const alerts: SmartAlertRecord[] = [];
 
+  const currentCalMonth = getLocalIsoDate().slice(0, 7);
   for (const hike of input.priceHikes.slice(0, 2)) {
+    if (
+      hike.lastDate.slice(0, 7) !== input.selectedMonth &&
+      input.selectedMonth !== currentCalMonth
+    ) {
+      continue;
+    }
     alerts.push({
       id: `hike-${hike.merchantKey}`,
       severity: "warning",
       kind: "price_hike",
       title: `${hike.merchantName} increased by +$${hike.priceChangeAmount.toFixed(2)}`,
-      detail: `Now $${hike.lastAmount.toFixed(2)}/${hike.cadence === "monthly" ? "mo" : hike.cadence} (+${hike.priceChangePct}%).`,
+      detail: `Now $${hike.lastAmount.toFixed(2)}/${hike.cadence === "monthly" ? "mo" : hike.cadence} (+${hike.priceChangePct}% vs. prior charge).`,
       targetTab: "recurring",
       targetMerchantKey: hike.merchantKey,
     });

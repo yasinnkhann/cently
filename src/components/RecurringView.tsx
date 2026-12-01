@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Calendar,
   CalendarClock,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -201,6 +202,28 @@ export default function RecurringView({
     }
   };
 
+  const handleAcknowledgeHike = async (item: RecurringStream) => {
+    setUpdatingKey(item.merchantKey);
+    try {
+      const res = await fetch("/api/recurring", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          merchantKey: item.merchantKey,
+          status: item.status,
+          acknowledgedHikeAmount: item.lastAmount,
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to dismiss alert");
+      await onRefresh();
+      onNotify(`Dismissed price-increase notice for "${item.merchantName}"`, "info");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Dismiss failed", "error");
+    } finally {
+      setUpdatingKey(null);
+    }
+  };
+
   const handleDeleteManual = async (item: RecurringStream) => {
     if (!item.manualId) return;
     try {
@@ -389,12 +412,17 @@ export default function RecurringView({
         </div>
       </div>
 
-      {/* Price Hike Alert Banner */}
+      {/* Recent Price & Bill Increase Banner */}
       {priceHikes.length > 0 ? (
         <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 space-y-2.5">
-          <div className="flex items-center gap-2 text-amber-700 text-xs font-semibold uppercase tracking-wider">
-            <AlertTriangle className="w-4 h-4" />
-            Subscription Price Increases Detected
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-amber-700 text-xs font-semibold uppercase tracking-wider">
+              <AlertTriangle className="w-4 h-4" />
+              Recent Price &amp; Bill Increases Detected
+            </div>
+            <span className="text-[11px] text-amber-800/80">
+              Latest charge vs. prior billing cycle
+            </span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {priceHikes.map((hike) => (
@@ -402,21 +430,38 @@ export default function RecurringView({
                 key={hike.merchantKey}
                 className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white border border-amber-200 text-xs"
               >
-                <div>
-                  <div className="font-semibold text-slate-900">{hike.merchantName}</div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-semibold text-slate-900 truncate">{hike.merchantName}</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                      {hike.category}
+                    </span>
+                  </div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
-                    Increased by{" "}
+                    Up{" "}
                     <span className="text-amber-700 font-mono font-semibold">
                       +{formatCurrency(hike.priceChangeAmount)} (+{hike.priceChangePct}%)
                     </span>{" "}
-                    on {formatShortDate(hike.lastDate)}
+                    on {formatShortDate(hike.lastDate)} vs. prior cycle
                   </div>
                 </div>
-                <div className="text-right font-mono">
-                  <div className="text-slate-500 line-through text-[10px]">
-                    {formatCurrency(hike.lastAmount - hike.priceChangeAmount)}
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <div className="text-right font-mono">
+                    <div className="text-slate-500 line-through text-[10px]">
+                      {formatCurrency(hike.lastAmount - hike.priceChangeAmount)}
+                    </div>
+                    <div className="text-amber-700 font-bold">{formatCurrency(hike.lastAmount)}</div>
                   </div>
-                  <div className="text-amber-700 font-bold">{formatCurrency(hike.lastAmount)}</div>
+                  <button
+                    type="button"
+                    disabled={updatingKey === hike.merchantKey}
+                    onClick={() => void handleAcknowledgeHike(hike)}
+                    title="Dismiss this price increase alert"
+                    className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <Check className="w-3 h-3" />
+                    <span>Got it</span>
+                  </button>
                 </div>
               </div>
             ))}

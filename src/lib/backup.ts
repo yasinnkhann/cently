@@ -56,6 +56,7 @@ export interface CentlyBackupPayload {
     customCadence: string | null;
     customNextDueDate: string | null;
     customCategory: string | null;
+    acknowledgedHikeAmount?: number | null;
     updatedAt: number;
   }>;
   goals: Array<{
@@ -186,7 +187,7 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
     `),
     db.execute(`
       SELECT merchant_key, status, custom_name, custom_amount, custom_cadence,
-             custom_next_due_date, custom_category, updated_at
+             custom_next_due_date, custom_category, acknowledged_hike_amount, updated_at
       FROM recurring_overrides
     `),
     db.execute(`
@@ -354,6 +355,10 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
       customCadence: r.custom_cadence ? String(r.custom_cadence) : null,
       customNextDueDate: r.custom_next_due_date ? String(r.custom_next_due_date) : null,
       customCategory: r.custom_category ? String(r.custom_category) : null,
+      acknowledgedHikeAmount:
+        r.acknowledged_hike_amount !== null && r.acknowledged_hike_amount !== undefined
+          ? Number(r.acknowledged_hike_amount)
+          : null,
       updatedAt: Number(r.updated_at),
     })),
     goals: goalsRes.rows.map((r) => ({
@@ -565,9 +570,9 @@ export async function restoreCentlyBackup(
       sql: `
         INSERT INTO recurring_overrides (
           merchant_key, status, custom_name, custom_amount, custom_cadence,
-          custom_next_due_date, custom_category, updated_at
+          custom_next_due_date, custom_category, acknowledged_hike_amount, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(merchant_key) DO UPDATE SET
           status = excluded.status,
           custom_name = excluded.custom_name,
@@ -575,6 +580,7 @@ export async function restoreCentlyBackup(
           custom_cadence = excluded.custom_cadence,
           custom_next_due_date = excluded.custom_next_due_date,
           custom_category = excluded.custom_category,
+          acknowledged_hike_amount = excluded.acknowledged_hike_amount,
           updated_at = excluded.updated_at
       `,
       args: [
@@ -585,6 +591,7 @@ export async function restoreCentlyBackup(
         o.customCadence ?? null,
         o.customNextDueDate ?? null,
         o.customCategory ?? null,
+        o.acknowledgedHikeAmount ?? null,
         Number(o.updatedAt) || now,
       ],
     });

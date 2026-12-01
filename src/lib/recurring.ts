@@ -227,6 +227,48 @@ export function detectRecurringStreams(
     const merchantKey = latestTx.normalizedMerchant;
     const override = overrides.get(merchantKey);
 
+    const daysSinceLatest = Math.round((refMs - parseDateUtc(latestTx.date)) / MS_PER_DAY);
+    const effectiveCadenceCandidate =
+      override?.customCadence && CADENCE_META[override.customCadence]
+        ? override.customCadence
+        : cadenceInfo.cadence;
+    const hasCustomAmountForHike =
+      override?.customAmount !== undefined &&
+      override?.customAmount !== null &&
+      Number.isFinite(override.customAmount) &&
+      override.customAmount > 0;
+
+    // Recent price-hike detection:
+    // 1. Only flag if the *latest* charge actually stepped up vs BOTH the immediately prior charge
+    //    AND the recent prior median (prevents historical hikes from lingering forever on future bills
+    //    and prevents 1-month promo dips from false-triggering).
+    // 2. Skip stale hikes (>45 days old) and hikes already acknowledged by the user at >= this amount.
+    let priceChangeAmount = 0;
+    let priceChangePct = 0;
+    if (
+      !hasCustomAmountForHike &&
+      direction === "expense" &&
+      deduped.length >= 3 &&
+      prevAmount !== null &&
+      daysSinceLatest <= 45
+    ) {
+      const recentWindow = absAmounts.slice(Math.max(0, absAmounts.length - 6), -1);
+      const recentMedian = median(recentWindow);
+      const baseline = Math.max(prevAmount, recentMedian);
+      const ackAmt = override?.acknowledgedHikeAmount;
+      const alreadyAcknowledged =
+        ackAmt !== undefined &&
+        ackAmt !== null &&
+        Number.isFinite(ackAmt) &&
+        lastAmount <= ackAmt + 0.49;
+
+      const diff = lastAmount - baseline;
+      if (!alreadyAcknowledged && diff >= 0.5 && diff / Math.max(baseline, 1) >= 0.03) {
+        priceChangeAmount = Number(diff.toFixed(2));
+        priceChangePct = Number(((diff / baseline) * 100).toFixed(1));
+      }
+    }
+
     const detectedName = normalizeMerchant(latestTx.name, latestTx.merchantName).display;
     const detectedAmount = Number(lastAmount.toFixed(2));
     const detectedCadence = cadenceInfo.cadence;
@@ -240,17 +282,10 @@ export function detectRecurringStreams(
       guard += 1;
     }
 
-    const effectiveCadence: RecurringCadence =
-      override?.customCadence && CADENCE_META[override.customCadence]
-        ? override.customCadence
-        : detectedCadence;
+    const effectiveCadence: RecurringCadence = effectiveCadenceCandidate;
     const effectiveMeta = CADENCE_META[effectiveCadence];
 
-    const hasCustomAmount =
-      override?.customAmount !== undefined &&
-      override?.customAmount !== null &&
-      Number.isFinite(override.customAmount) &&
-      override.customAmount > 0;
+    const hasCustomAmount = hasCustomAmountForHike;
     const effectiveAmount = hasCustomAmount ? Number(override!.customAmount) : lastAmount;
 
     let effectiveNextDate: string;
@@ -276,19 +311,6 @@ export function detectRecurringStreams(
     const avgAmount = absAmounts.reduce((s, v) => s + v, 0) / absAmounts.length;
     const monthlyEquivalent = effectiveAmount * effectiveMeta.monthlyMultiplier;
     const annualEquivalent = monthlyEquivalent * 12;
-
-    // Price hike detection: compare latest charge against median of prior charges (skip when amount is manually pinned)
-    let priceChangeAmount = 0;
-    let priceChangePct = 0;
-    if (!hasCustomAmount && direction === "expense" && deduped.length >= 3) {
-      const priorAmounts = absAmounts.slice(0, -1);
-      const priorMedian = median(priorAmounts);
-      const diff = lastAmount - priorMedian;
-      if (diff >= 0.5 && diff / Math.max(priorMedian, 1) >= 0.03) {
-        priceChangeAmount = Number(diff.toFixed(2));
-        priceChangePct = Number(((diff / priorMedian) * 100).toFixed(1));
-      }
-    }
 
     const displayMerchant = override?.customName || detectedName;
     const effectiveCategory = (override?.customCategory || detectedCategory) as CategoryName;

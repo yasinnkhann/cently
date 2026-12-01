@@ -373,6 +373,52 @@ describe("Recurring Subscriptions & Price Hike Detector", () => {
     expect(recurring.expenses).toHaveLength(0);
     expect(recurring.priceHikes).toHaveLength(0);
   });
+
+  it("ignores historical settled hikes, promo dip bounce-backs, stale charges, and acknowledged hikes", () => {
+    // Spotify increased months ago (Aug), and already billed at $12.99 in Sep, Oct, Nov -> NOT a Nov 30 hike
+    const historicalSpotify: TransactionRecord[] = [
+      makeTx({ date: "2026-04-30", name: "SPOTIFY USA", amount: 11.99, category: "Subscriptions" }),
+      makeTx({ date: "2026-05-30", name: "SPOTIFY USA", amount: 11.99, category: "Subscriptions" }),
+      makeTx({ date: "2026-06-30", name: "SPOTIFY USA", amount: 11.99, category: "Subscriptions" }),
+      makeTx({ date: "2026-07-30", name: "SPOTIFY USA", amount: 11.99, category: "Subscriptions" }),
+      makeTx({ date: "2026-08-30", name: "SPOTIFY USA", amount: 12.99, category: "Subscriptions" }),
+      makeTx({ date: "2026-09-30", name: "SPOTIFY USA", amount: 12.99, category: "Subscriptions" }),
+      makeTx({ date: "2026-10-30", name: "SPOTIFY USA", amount: 12.99, category: "Subscriptions" }),
+      makeTx({ date: "2026-11-30", name: "SPOTIFY USA", amount: 12.99, category: "Subscriptions" }),
+    ];
+    const rHist = detectRecurringStreams(historicalSpotify, new Map(), "2026-12-01");
+    expect(rHist.expenses).toHaveLength(1);
+    expect(rHist.priceHikes).toHaveLength(0);
+
+    // One-month promo discount ($7.99 in Oct) returning to normal $15.99 in Nov -> NOT a price hike
+    const promoDip: TransactionRecord[] = [
+      makeTx({ date: "2026-08-15", name: "ICLOUD+", amount: 15.99, category: "Subscriptions" }),
+      makeTx({ date: "2026-09-15", name: "ICLOUD+", amount: 15.99, category: "Subscriptions" }),
+      makeTx({ date: "2026-10-15", name: "ICLOUD+", amount: 7.99, category: "Subscriptions" }),
+      makeTx({ date: "2026-11-15", name: "ICLOUD+", amount: 15.99, category: "Subscriptions" }),
+    ];
+    expect(detectRecurringStreams(promoDip, new Map(), "2026-12-01").priceHikes).toHaveLength(0);
+
+    // Fresh hike on Nov 25 ($572 -> $687.54) is flagged until acknowledged at $687.54
+    const freshHike: TransactionRecord[] = [
+      makeTx({ date: "2026-09-27", name: "LAUNCH SERVICING", amount: 572, category: "Loans & Debt" }),
+      makeTx({ date: "2026-10-27", name: "LAUNCH SERVICING", amount: 572, category: "Loans & Debt" }),
+      makeTx({ date: "2026-11-27", name: "LAUNCH SERVICING", amount: 687.54, category: "Loans & Debt" }),
+    ];
+    const beforeAck = detectRecurringStreams(freshHike, new Map(), "2026-12-01");
+    expect(beforeAck.priceHikes).toHaveLength(1);
+    expect(beforeAck.priceHikes[0].priceChangeAmount).toBeCloseTo(115.54, 2);
+
+    const ackKey = freshHike[0].normalizedMerchant;
+    const afterAck = detectRecurringStreams(
+      freshHike,
+      new Map<string, RecurringOverride>([
+        [ackKey, { merchantKey: ackKey, status: "active", customName: null, acknowledgedHikeAmount: 687.54 }],
+      ]),
+      "2026-12-01"
+    );
+    expect(afterAck.priceHikes).toHaveLength(0);
+  });
 });
 
 describe("Multi-Bank CSV Importer", () => {

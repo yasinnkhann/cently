@@ -146,6 +146,7 @@ async function initSchema(db: Client): Promise<void> {
       custom_cadence TEXT,
       custom_next_due_date TEXT,
       custom_category TEXT,
+      acknowledged_hike_amount REAL,
       updated_at INTEGER NOT NULL
     );
 
@@ -304,5 +305,8 @@ async function initSchema(db: Client): Promise<void> {
   }
   if (!recOverrideCols.rows.some((r) => String(r.name) === "custom_category")) {
     await db.execute("ALTER TABLE recurring_overrides ADD COLUMN custom_category TEXT");
+  }
+  if (!recOverrideCols.rows.some((r) => String(r.name) === "acknowledged_hike_amount")) {
+    await db.execute("ALTER TABLE recurring_overrides ADD COLUMN acknowledged_hike_amount REAL");
   }
 }

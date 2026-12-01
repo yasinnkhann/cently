@@ -182,6 +182,7 @@ export interface RecurringOverride {
   customCadence?: RecurringCadence | null;
   customNextDueDate?: string | null;
   customCategory?: CategoryName | null;
+  acknowledgedHikeAmount?: number | null;
 }
 
 export interface RecurringStream {
