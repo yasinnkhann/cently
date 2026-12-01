@@ -36,6 +36,7 @@ import { computeReviewQueue } from "@/lib/refundMatcher";
 import {
   computeAnalytics,
   computeNeedsWantsSavings,
+  computePeriodInvestmentFlows,
   computeSafeToSpend,
   computeSmartAlerts,
   getCurrentMonthKey,
@@ -176,12 +177,20 @@ export default function CentlyApp({
           priceHikes: prev.priceHikes,
           safeToSpend: nextSafeToSpend,
           cashYield: prev.cashYield,
+          investmentInsights: prev.investmentInsights,
           hasAccounts: prev.accounts.some((a) => !a.hidden),
           largeTxThreshold: prev.notificationSettings.largeTxThreshold,
+        });
+        const monthInvFlows = computePeriodInvestmentFlows({
+          periodPrefix: month,
+          accounts: prev.accounts,
+          transactions: prev.transactions,
+          investmentTransactions: prev.investmentTransactions ?? [],
         });
         const nextNeedsWants = computeNeedsWantsSavings({
           income: analytics.currentMonth.income,
           categoryTotals: analytics.categoryBreakdown,
+          periodInvestmentFlows: monthInvFlows,
         });
         return {
           ...prev,
@@ -1118,10 +1127,15 @@ export default function CentlyApp({
                 </div>
               </div>
 
-              {/* Compact Financial Health Strip: Emergency Runway + 50/30/20 Snapshot */}
+              {/* Compact Financial Health Strip: Emergency Runway + 50/30/20 + Roth IRA */}
               {(data.emergencyRunway && data.emergencyRunway.liquidCash > 0) ||
-              data.needsWantsSavings ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              data.needsWantsSavings ||
+              data.investmentInsights?.hasRothAccount ? (
+                <div
+                  className={`grid grid-cols-1 gap-4 ${
+                    data.investmentInsights?.hasRothAccount ? "md:grid-cols-3" : "md:grid-cols-2"
+                  }`}
+                >
                   {data.emergencyRunway && data.emergencyRunway.liquidCash > 0 ? (
                     <button
                       type="button"
@@ -1137,7 +1151,7 @@ export default function CentlyApp({
                             {data.emergencyRunway.monthsTotalRunway.toFixed(1)} mo
                           </span>
                           <span className="text-[11px] text-slate-500 truncate">
-                            ({data.emergencyRunway.monthsEssentialsRunway.toFixed(1)} mo essentials-only)
+                            ({data.emergencyRunway.monthsEssentialsRunway.toFixed(1)} mo essentials)
                           </span>
                         </div>
                       </div>
@@ -1211,6 +1225,64 @@ export default function CentlyApp({
                       })()}
                     </button>
                   ) : null}
+
+                  {data.investmentInsights?.hasRothAccount
+                    ? (() => {
+                        const inv = data.investmentInsights;
+                        const activeYr =
+                          inv.rothTaxYears.find((y) => y.taxYear === inv.activeRothTaxYear) ??
+                          inv.rothTaxYears[0];
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab("accounts")}
+                            className="p-4 rounded-2xl bg-white hover:border-emerald-300 shadow-xs border border-slate-200/90 flex flex-col justify-between gap-2 text-left cursor-pointer transition-colors"
+                          >
+                            <div className="flex items-center justify-between w-full">
+                              <span className="text-[11px] uppercase tracking-wider font-semibold text-slate-500">
+                                Roth IRA ({activeYr?.taxYear ?? inv.activeRothTaxYear})
+                              </span>
+                              <span className="text-[10px] text-emerald-700 font-medium">
+                                Planner →
+                              </span>
+                            </div>
+                            {activeYr ? (
+                              <>
+                                <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full ${
+                                      activeYr.overContributionAmount > 0
+                                        ? "bg-rose-500"
+                                        : "bg-emerald-500"
+                                    }`}
+                                    style={{ width: `${Math.min(100, activeYr.pctOfLimit)}%` }}
+                                  />
+                                </div>
+                                <div className="flex items-center justify-between text-[11px] font-mono text-slate-600">
+                                  <span>
+                                    <strong className="text-slate-900">
+                                      {formatMoney(activeYr.contributedYtd, { decimals: 0 })}
+                                    </strong>{" "}
+                                    / {formatMoney(activeYr.annualLimit, { decimals: 0 })}
+                                  </span>
+                                  <span
+                                    className={
+                                      inv.rothUninvestedCash >= 100
+                                        ? "text-amber-700 font-sans font-semibold"
+                                        : "text-emerald-700 font-semibold"
+                                    }
+                                  >
+                                    {inv.rothUninvestedCash >= 100
+                                      ? `${formatMoney(inv.rothUninvestedCash, { decimals: 0 })} cash idle`
+                                      : `${formatMoney(inv.rothBalance, { decimals: 0 })} bal`}
+                                  </span>
+                                </div>
+                              </>
+                            ) : null}
+                          </button>
+                        );
+                      })()
+                    : null}
                 </div>
               ) : null}
 
@@ -1510,6 +1582,8 @@ export default function CentlyApp({
               annualReports={data.annualReports}
               merchantInsights={data.merchantInsights}
               transactions={data.transactions}
+              accounts={data.accounts}
+              investmentTransactions={data.investmentTransactions}
               customCategories={data.customCategories}
               emergencyRunway={data.emergencyRunway}
               selectedMonthLabel={currentMonth.label}
@@ -1532,6 +1606,9 @@ export default function CentlyApp({
               accounts={data.accounts}
               manualAssets={data.manualAssets}
               holdings={data.holdings}
+              investmentTransactions={data.investmentTransactions}
+              rothSettings={data.rothSettings}
+              investmentInsights={data.investmentInsights}
               liabilities={data.liabilities}
               notificationSettings={data.notificationSettings}
               netWorth={data.netWorth}

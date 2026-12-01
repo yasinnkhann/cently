@@ -145,6 +145,32 @@ export interface CentlyBackupPayload {
     createdAt: number;
     updatedAt: number;
   }>;
+  rothSettings?: {
+    isCatchUp50: boolean;
+    priorContributionsBasis: number;
+    expectedReturnPct: number;
+    yearsToRetirement: number;
+    updatedAt: number;
+  } | null;
+  manualInvestmentTransactions?: Array<{
+    id: string;
+    accountId: string;
+    accountName: string;
+    date: string;
+    name: string;
+    ticker: string | null;
+    type: string;
+    subtype: string | null;
+    quantity: number;
+    price: number;
+    amount: number;
+    taxYear: number | null;
+    createdAt: number;
+  }>;
+  investmentTaxYearOverrides?: Array<{
+    plaidInvestmentTransactionId: string;
+    taxYear: number;
+  }>;
 }
 
 export interface RestoreBackupResult {
@@ -175,6 +201,8 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
     accountsRes,
     txRes,
     splitsRes,
+    rothSettingsRes,
+    invTxRes,
   ] = await Promise.all([
     db.execute("SELECT category, monthly_limit, rollover, updated_at FROM budgets"),
     db.execute("SELECT id, pattern, category, is_transfer, created_at FROM category_rules"),
@@ -216,6 +244,18 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
       ORDER BY t.date DESC
     `),
     db.execute("SELECT id, transaction_id, category, amount, notes FROM transaction_splits"),
+    db.execute(`
+      SELECT is_catch_up_50, prior_contributions_basis, expected_return_pct, years_to_retirement, updated_at
+      FROM roth_settings WHERE id = 'default'
+    `),
+    db.execute(`
+      SELECT it.id, it.account_id, a.name AS account_name, it.plaid_investment_transaction_id,
+             it.date, it.name, it.ticker, it.type, it.subtype, it.quantity, it.price,
+             it.amount, it.tax_year, it.source, it.created_at
+      FROM investment_transactions it
+      JOIN accounts a ON a.id = it.account_id
+      ORDER BY it.date DESC
+    `),
   ]);
 
   const splitsByTx = new Map<
@@ -300,6 +340,39 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
   }
 
   const notifRow = notifRes.rows[0];
+  const rothRow = rothSettingsRes.rows[0];
+
+  const manualInvestmentTransactions: NonNullable<CentlyBackupPayload["manualInvestmentTransactions"]> = [];
+  const investmentTaxYearOverrides: NonNullable<CentlyBackupPayload["investmentTaxYearOverrides"]> = [];
+
+  for (const r of invTxRes.rows) {
+    if (String(r.source) === "manual") {
+      manualInvestmentTransactions.push({
+        id: String(r.id),
+        accountId: String(r.account_id),
+        accountName: String(r.account_name),
+        date: String(r.date),
+        name: String(r.name),
+        ticker: r.ticker ? String(r.ticker) : null,
+        type: String(r.type),
+        subtype: r.subtype ? String(r.subtype) : null,
+        quantity: Number(r.quantity),
+        price: Number(r.price),
+        amount: Number(r.amount),
+        taxYear: r.tax_year !== null && r.tax_year !== undefined ? Number(r.tax_year) : null,
+        createdAt: Number(r.created_at),
+      });
+    } else if (
+      r.plaid_investment_transaction_id &&
+      r.tax_year !== null &&
+      r.tax_year !== undefined
+    ) {
+      investmentTaxYearOverrides.push({
+        plaidInvestmentTransactionId: String(r.plaid_investment_transaction_id),
+        taxYear: Number(r.tax_year),
+      });
+    }
+  }
 
   return {
     version: 1,
@@ -417,6 +490,17 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
       })),
     transactionOverrides,
     manualTransactions,
+    rothSettings: rothRow
+      ? {
+          isCatchUp50: Number(rothRow.is_catch_up_50) === 1,
+          priorContributionsBasis: Number(rothRow.prior_contributions_basis) || 0,
+          expectedReturnPct: Number(rothRow.expected_return_pct) || 8,
+          yearsToRetirement: Number(rothRow.years_to_retirement) || 25,
+          updatedAt: Number(rothRow.updated_at),
+        }
+      : null,
+    manualInvestmentTransactions,
+    investmentTaxYearOverrides,
   };
 }
 
@@ -857,6 +941,69 @@ export async function restoreCentlyBackup(
     }
 
     counts.transactionOverridesApplied += 1;
+  }
+
+  if (data.rothSettings) {
+    const rs = data.rothSettings;
+    await db.execute({
+      sql: `
+        INSERT INTO roth_settings (
+          id, is_catch_up_50, prior_contributions_basis, expected_return_pct, years_to_retirement, updated_at
+        )
+        VALUES ('default', ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          is_catch_up_50 = excluded.is_catch_up_50,
+          prior_contributions_basis = excluded.prior_contributions_basis,
+          expected_return_pct = excluded.expected_return_pct,
+          years_to_retirement = excluded.years_to_retirement,
+          updated_at = excluded.updated_at
+      `,
+      args: [
+        rs.isCatchUp50 ? 1 : 0,
+        Number(rs.priorContributionsBasis) || 0,
+        Number(rs.expectedReturnPct) || 8,
+        Number(rs.yearsToRetirement) || 25,
+        Number(rs.updatedAt) || now,
+      ],
+    });
+  }
+
+  for (const ov of data.investmentTaxYearOverrides ?? []) {
+    if (!ov?.plaidInvestmentTransactionId || !Number.isFinite(Number(ov.taxYear))) continue;
+    await db.execute({
+      sql: "UPDATE investment_transactions SET tax_year = ? WHERE plaid_investment_transaction_id = ?",
+      args: [Math.round(Number(ov.taxYear)), String(ov.plaidInvestmentTransactionId)],
+    });
+  }
+
+  for (const mit of data.manualInvestmentTransactions ?? []) {
+    if (!mit?.id || !mit?.date || !mit?.name) continue;
+    const accId = validAccIds.has(mit.accountId) ? mit.accountId : null;
+    if (!accId) continue;
+    await db.execute({
+      sql: `
+        INSERT OR IGNORE INTO investment_transactions (
+          id, account_id, plaid_investment_transaction_id, security_id, ticker, name,
+          date, type, subtype, quantity, price, amount, fees, iso_currency_code,
+          tax_year, source, created_at
+        )
+        VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'USD', ?, 'manual', ?)
+      `,
+      args: [
+        String(mit.id),
+        accId,
+        mit.ticker ?? null,
+        String(mit.name),
+        String(mit.date),
+        String(mit.type || "cash"),
+        mit.subtype ?? null,
+        Number(mit.quantity) || 0,
+        Number(mit.price) || 0,
+        Number(mit.amount) || 0,
+        mit.taxYear ?? null,
+        Number(mit.createdAt) || now,
+      ],
+    });
   }
 
   return counts;

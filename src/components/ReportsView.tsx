@@ -17,14 +17,16 @@ import {
 } from "lucide-react";
 import {
   getCategoryColor,
+  type AccountRecord,
   type AnnualReportSummary,
   type CustomCategoryRecord,
   type EmergencyFundSummary,
+  type InvestmentTransactionRecord,
   type MerchantInsightRecord,
   type NeedsWantsSavingsSummary,
   type TransactionRecord,
 } from "@/types/finance";
-import { computeNeedsWantsSavings } from "@/lib/analyticsCore";
+import { computeNeedsWantsSavings, computePeriodInvestmentFlows } from "@/lib/analyticsCore";
 import { formatShortDate } from "@/lib/format";
 import { useMoney } from "@/components/PrivacyProvider";
 
@@ -32,6 +34,8 @@ interface ReportsViewProps {
   annualReports: AnnualReportSummary[];
   merchantInsights: MerchantInsightRecord[];
   transactions: TransactionRecord[];
+  accounts?: AccountRecord[];
+  investmentTransactions?: InvestmentTransactionRecord[];
   customCategories: CustomCategoryRecord[];
   emergencyRunway?: EmergencyFundSummary;
   selectedMonthLabel?: string;
@@ -44,6 +48,8 @@ export default function ReportsView({
   annualReports,
   merchantInsights,
   transactions,
+  accounts = [],
+  investmentTransactions = [],
   customCategories,
   emergencyRunway,
   selectedMonthLabel,
@@ -62,16 +68,20 @@ export default function ReportsView({
   const report =
     annualReports.find((r) => r.year === selectedYear) ?? annualReports[0] ?? null;
 
-  const annualNeedsWantsSavings = useMemo(
-    () =>
-      report
-        ? computeNeedsWantsSavings({
-            income: report.totalIncome,
-            categoryTotals: report.categoryTotals,
-          })
-        : null,
-    [report]
-  );
+  const annualNeedsWantsSavings = useMemo(() => {
+    if (!report) return null;
+    const annualInvFlows = computePeriodInvestmentFlows({
+      periodPrefix: report.year,
+      accounts,
+      transactions,
+      investmentTransactions,
+    });
+    return computeNeedsWantsSavings({
+      income: report.totalIncome,
+      categoryTotals: report.categoryTotals,
+      periodInvestmentFlows: annualInvFlows,
+    });
+  }, [report, accounts, transactions, investmentTransactions]);
 
   const activeSplit =
     splitScope === "month" && monthNeedsWantsSavings
@@ -468,9 +478,21 @@ export default function ReportsView({
                     {formatCurrency(activeSplit.savingsAmount, { decimals: 0 })}
                   </div>
                   <div className="text-[10px] text-slate-500 truncate">
-                    {activeSplit.investedAmount > 0
-                      ? `${formatCurrency(activeSplit.cashSavedAmount, { decimals: 0 })} cash + ${formatCurrency(activeSplit.investedAmount, { decimals: 0 })} inv`
-                      : "Retained cash after spend"}
+                    {(() => {
+                      const roth = activeSplit.rothSavedAmount ?? 0;
+                      const brok = activeSplit.brokerageSavedAmount ?? 0;
+                      const remCash = Math.max(0, activeSplit.savingsAmount - roth - brok);
+                      if (roth > 0 || brok > 0) {
+                        const parts: string[] = [];
+                        if (roth > 0) parts.push(`${formatCurrency(roth, { decimals: 0 })} Roth`);
+                        if (brok > 0) parts.push(`${formatCurrency(brok, { decimals: 0 })} Brokerage`);
+                        if (remCash > 0) parts.push(`${formatCurrency(remCash, { decimals: 0 })} Cash`);
+                        return parts.join(" • ");
+                      }
+                      return activeSplit.investedAmount > 0
+                        ? `${formatCurrency(activeSplit.cashSavedAmount, { decimals: 0 })} cash + ${formatCurrency(activeSplit.investedAmount, { decimals: 0 })} inv`
+                        : "Retained cash after spend";
+                    })()}
                   </div>
                 </div>
               </div>

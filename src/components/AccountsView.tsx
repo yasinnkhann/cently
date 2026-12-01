@@ -38,6 +38,8 @@ import type {
   AccountRecord,
   CashYieldSummary,
   InvestmentHoldingRecord,
+  InvestmentInsightsSummary,
+  InvestmentTransactionRecord,
   ManualAssetKind,
   ManualAssetRecord,
   ManualAssetSubtype,
@@ -46,10 +48,13 @@ import type {
   NotificationSettingsRecord,
   PlaidItemRecord,
   PlaidStatusInfo,
+  RothSettingsRecord,
   SystemStatusInfo,
 } from "@/types/finance";
 import PlaidLinkButton from "@/components/PlaidLinkButton";
+import InvestmentRothSection from "@/components/InvestmentRothSection";
 import { NetWorthHistoryChart } from "@/components/Charts";
+import { classifyTaxBucket } from "@/lib/analyticsCore";
 import { computeDebtPayoffPlan } from "@/lib/cashflowPlanner";
 import { formatRelativeTime, formatShortDate } from "@/lib/format";
 import { useMoney } from "@/components/PrivacyProvider";
@@ -61,6 +66,9 @@ interface AccountsViewProps {
   accounts: AccountRecord[];
   manualAssets: ManualAssetRecord[];
   holdings: InvestmentHoldingRecord[];
+  investmentTransactions?: InvestmentTransactionRecord[];
+  rothSettings?: RothSettingsRecord;
+  investmentInsights?: InvestmentInsightsSummary;
   liabilities: AccountLiabilityRecord[];
   notificationSettings: NotificationSettingsRecord;
   netWorth: NetWorthSummary;
@@ -105,6 +113,9 @@ export default function AccountsView({
   accounts,
   manualAssets,
   holdings,
+  investmentTransactions = [],
+  rothSettings,
+  investmentInsights,
   liabilities,
   notificationSettings,
   netWorth,
@@ -137,7 +148,21 @@ export default function AccountsView({
   const [testingNotif, setTestingNotif] = useState(false);
 
   const liabilityByAcc = new Map(liabilities.map((l) => [l.accountId, l]));
-  const totalHoldingsValue = holdings.reduce((s, h) => s + h.value, 0);
+  const [holdingsBucketFilter, setHoldingsBucketFilter] = useState<
+    "all" | "tax_free" | "tax_deferred" | "taxable"
+  >("all");
+  const accById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
+  const filteredHoldings = useMemo(() => {
+    if (holdingsBucketFilter === "all") return holdings;
+    return holdings.filter((h) => {
+      const acc = accById.get(h.accountId);
+      const bucket = acc
+        ? classifyTaxBucket(acc)
+        : classifyTaxBucket({ name: h.accountName, subtype: h.accountSubtype ?? null });
+      return bucket === holdingsBucketFilter;
+    });
+  }, [holdings, holdingsBucketFilter, accById]);
+  const totalHoldingsValue = filteredHoldings.reduce((s, h) => s + h.value, 0);
 
   const [payoffStrategy, setPayoffStrategy] = useState<"avalanche" | "snowball">("avalanche");
   const [extraMonthlyStr, setExtraMonthlyStr] = useState("250");
@@ -957,6 +982,17 @@ export default function AccountsView({
         )}
       </div>
 
+      {/* Roth IRA Planner, Tax-Free vs Taxable Allocation & Investment Activity */}
+      <InvestmentRothSection
+        accounts={accounts}
+        holdings={holdings}
+        investmentTransactions={investmentTransactions}
+        rothSettings={rothSettings}
+        investmentInsights={investmentInsights}
+        onRefresh={onRefresh}
+        onNotify={onNotify}
+      />
+
       {/* Investment Holdings (Plaid Investments) */}
       {holdings.length > 0 ? (
         <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3">
@@ -970,9 +1006,44 @@ export default function AccountsView({
                 </p>
               </div>
             </div>
-            <span className="font-mono text-sm font-bold text-slate-900">
-              {formatCurrency(totalHoldingsValue)}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {(investmentInsights?.taxBuckets.length ?? 0) > 1 ? (
+                <div className="inline-flex rounded-lg bg-slate-100 border border-slate-200 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setHoldingsBucketFilter("all")}
+                    className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                      holdingsBucketFilter === "all"
+                        ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                        : "text-slate-500 hover:text-slate-900"
+                    }`}
+                  >
+                    All
+                  </button>
+                  {investmentInsights!.taxBuckets.map((b) => (
+                    <button
+                      key={b.bucket}
+                      type="button"
+                      onClick={() => setHoldingsBucketFilter(b.bucket)}
+                      className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                        holdingsBucketFilter === b.bucket
+                          ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                          : "text-slate-500 hover:text-slate-900"
+                      }`}
+                    >
+                      {b.bucket === "tax_free"
+                        ? "Roth IRA"
+                        : b.bucket === "tax_deferred"
+                          ? "Tax-Deferred"
+                          : "Brokerage"}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <span className="font-mono text-sm font-bold text-slate-900">
+                {formatCurrency(totalHoldingsValue)}
+              </span>
+            </div>
           </div>
 
           <div className="overflow-x-auto">
@@ -987,40 +1058,47 @@ export default function AccountsView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/70">
-                {holdings.map((h) => (
-                  <tr key={h.id}>
-                    <td className="py-2.5 pr-3">
-                      <div className="font-semibold text-slate-900">
-                        {h.ticker ? (
-                          <span className="font-mono text-sky-700 mr-1.5">{h.ticker}</span>
-                        ) : null}
-                        {h.name}
-                      </div>
-                      {h.type ? (
-                        <div className="text-[10px] text-slate-500 capitalize">{h.type}</div>
-                      ) : null}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-500">{h.accountName}</td>
-                    <td className="py-2.5 px-3 text-right font-mono text-slate-600">
-                      {h.quantity.toLocaleString("en-US", { maximumFractionDigits: 4 })}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono text-slate-600">
-                      {formatCurrency(h.price)}
-                    </td>
-                    <td className="py-2.5 pl-3 text-right font-mono">
-                      <div className="font-semibold text-slate-900">{formatCurrency(h.value)}</div>
-                      {h.gainLoss !== null ? (
-                        <div
-                          className={`text-[10px] ${
-                            h.gainLoss >= 0 ? "text-emerald-600" : "text-rose-600"
-                          }`}
-                        >
-                          {formatCurrency(h.gainLoss, { signed: true, decimals: 0 })} vs basis
+                {filteredHoldings.map((h) => {
+                  const gainPct =
+                    h.gainLoss !== null && h.costBasis && h.costBasis > 0
+                      ? Number(((h.gainLoss / h.costBasis) * 100).toFixed(1))
+                      : null;
+                  return (
+                    <tr key={h.id}>
+                      <td className="py-2.5 pr-3">
+                        <div className="font-semibold text-slate-900">
+                          {h.ticker ? (
+                            <span className="font-mono text-sky-700 mr-1.5">{h.ticker}</span>
+                          ) : null}
+                          {h.name}
                         </div>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))}
+                        {h.type ? (
+                          <div className="text-[10px] text-slate-500 capitalize">{h.type}</div>
+                        ) : null}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-500">{h.accountName}</td>
+                      <td className="py-2.5 px-3 text-right font-mono text-slate-600">
+                        {h.quantity.toLocaleString("en-US", { maximumFractionDigits: 4 })}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-slate-600">
+                        {formatCurrency(h.price)}
+                      </td>
+                      <td className="py-2.5 pl-3 text-right font-mono">
+                        <div className="font-semibold text-slate-900">{formatCurrency(h.value)}</div>
+                        {h.gainLoss !== null ? (
+                          <div
+                            className={`text-[10px] ${
+                              h.gainLoss >= 0 ? "text-emerald-600" : "text-rose-600"
+                            }`}
+                          >
+                            {formatCurrency(h.gainLoss, { signed: true, decimals: 0 })}
+                            {gainPct !== null ? ` (${gainPct >= 0 ? "+" : ""}${gainPct}%)` : ""} vs basis
+                          </div>
+                        ) : null}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

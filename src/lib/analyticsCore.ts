@@ -3,16 +3,21 @@ import {
   getCategoryColor,
   type AccountRecord,
   type AnnualReportSummary,
+  type AssetClassSlice,
   type BudgetRecord,
   type CashYieldAccountItem,
   type CashYieldSummary,
   type CategoryBreakdown,
   type CategoryName,
+  type CompoundGrowthPoint,
   type CustomCategoryRecord,
   type DailyPacePoint,
   type EmergencyFundSummary,
   type FinancialGoalRecord,
   type GoalType,
+  type InvestmentHoldingRecord,
+  type InvestmentInsightsSummary,
+  type InvestmentTransactionRecord,
   type ManualAssetRecord,
   type MerchantInsightRecord,
   type MonthlySummary,
@@ -20,10 +25,15 @@ import {
   type NetWorthSnapshotRecord,
   type NetWorthSummary,
   type RecurringStream,
+  type RothSettingsRecord,
+  type RothTaxYearSummary,
   type SafeToSpendSummary,
   type SmartAlertRecord,
   type TagSummaryRecord,
+  type TaxBucketKind,
+  type TaxBucketSummary,
   type TransactionRecord,
+  type UninvestedCashHoldingItem,
 } from "@/types/finance";
 
 const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -870,6 +880,7 @@ export function classifyBudgetBucket(category: string): "needs" | "savings" | "w
 export function computeNeedsWantsSavings(input: {
   income: number;
   categoryTotals: Array<{ category: CategoryName; spent: number }>;
+  periodInvestmentFlows?: { rothAmount: number; brokerageAmount: number };
 }): NeedsWantsSavingsSummary {
   let needsAmount = 0;
   let wantsAmount = 0;
@@ -902,6 +913,15 @@ export function computeNeedsWantsSavings(input: {
 
   const hasAny = input.income > 0 || totalTrackedOut > 0;
 
+  const rothFlowRaw = Math.max(0, Number(input.periodInvestmentFlows?.rothAmount ?? 0) || 0);
+  const brokerageFlowRaw = Math.max(0, Number(input.periodInvestmentFlows?.brokerageAmount ?? 0) || 0);
+  const rothSavedAmount = Math.min(savingsAmount, rothFlowRaw);
+  const brokerageCandidate = brokerageFlowRaw > 0 ? brokerageFlowRaw : investedAmount;
+  const brokerageSavedAmount = Math.min(
+    Math.max(0, savingsAmount - rothSavedAmount),
+    Math.max(investedAmount, brokerageCandidate)
+  );
+
   return {
     income: Number(input.income.toFixed(2)),
     needsAmount: Number(needsAmount.toFixed(2)),
@@ -909,6 +929,10 @@ export function computeNeedsWantsSavings(input: {
     investedAmount: Number(investedAmount.toFixed(2)),
     cashSavedAmount: Number(cashSavedAmount.toFixed(2)),
     savingsAmount: Number(savingsAmount.toFixed(2)),
+    rothSavedAmount: Number(rothSavedAmount.toFixed(2)),
+    brokerageSavedAmount: Number(brokerageSavedAmount.toFixed(2)),
+    rothContributedPeriod: Number(rothFlowRaw.toFixed(2)),
+    brokerageContributedPeriod: Number(brokerageFlowRaw.toFixed(2)),
     needsPct: hasAny ? Number(((needsAmount / denom) * 100).toFixed(1)) : 0,
     wantsPct: hasAny ? Number(((wantsAmount / denom) * 100).toFixed(1)) : 0,
     savingsPct: hasAny ? Number(((savingsAmount / denom) * 100).toFixed(1)) : 0,
@@ -1085,6 +1109,7 @@ export function computeSmartAlerts(input: {
   priceHikes: RecurringStream[];
   safeToSpend: SafeToSpendSummary;
   cashYield?: CashYieldSummary;
+  investmentInsights?: InvestmentInsightsSummary;
   hasAccounts: boolean;
   largeTxThreshold?: number;
 }): SmartAlertRecord[] {
@@ -1232,7 +1257,664 @@ export function computeSmartAlerts(input: {
     });
   }
 
+  if (input.investmentInsights?.hasRothAccount) {
+    const activeRothSummary = input.investmentInsights.rothTaxYears.find(
+      (r) => r.taxYear === input.investmentInsights!.activeRothTaxYear
+    );
+    if (activeRothSummary && activeRothSummary.overContributionAmount > 0) {
+      alerts.push({
+        id: `roth-over-${activeRothSummary.taxYear}`,
+        severity: "danger",
+        kind: "roth_limit",
+        title: `Roth IRA ${activeRothSummary.taxYear} over IRS limit by $${Math.round(
+          activeRothSummary.overContributionAmount
+        ).toLocaleString()}`,
+        detail: `Contributed $${Math.round(
+          activeRothSummary.contributedYtd
+        ).toLocaleString()} vs. $${activeRothSummary.annualLimit.toLocaleString()} limit.`,
+        targetTab: "accounts",
+      });
+    }
+
+    if (input.investmentInsights.rothUninvestedCash >= 100) {
+      const tickers = input.investmentInsights.rothUninvestedItems
+        .map((i) => i.ticker || i.name)
+        .slice(0, 2)
+        .join(", ");
+      alerts.push({
+        id: "uninvested-roth-cash",
+        severity: "info",
+        kind: "uninvested_roth_cash",
+        title: `$${Math.round(input.investmentInsights.rothUninvestedCash).toLocaleString()} uninvested cash in Roth IRA`,
+        detail: `Sitting in settlement/core (${tickers || "Core Cash"}) — ready to allocate toward target funds.`,
+        targetTab: "accounts",
+      });
+    }
+  }
+
   return alerts.slice(0, 6);
+}
+
+const CASH_EQUIVALENT_TICKERS = new Set([
+  "SPAXX",
+  "FDRXX",
+  "FDLXX",
+  "FCASH",
+  "FZFXX",
+  "VMFXX",
+  "VMMXX",
+  "SWVXX",
+  "SNVXX",
+  "SPRXX",
+  "SNOXX",
+  "TTTXX",
+  "USDXX",
+  "CORE",
+]);
+
+const TAX_BUCKET_LABELS: Record<TaxBucketKind, string> = {
+  tax_free: "Tax-Free (Roth)",
+  tax_deferred: "Tax-Deferred Retirement",
+  taxable: "Taxable Brokerage",
+};
+
+/**
+ * Official IRS Roth IRA annual contribution caps by tax year.
+ */
+export function getRothAnnualLimit(
+  taxYear: number,
+  isCatchUp50: boolean
+): { annualLimit: number; standardLimit: number; catchUpAllowance: number } {
+  const standardLimit = taxYear >= 2026 ? 7500 : taxYear >= 2024 ? 7000 : taxYear === 2023 ? 6500 : 6000;
+  const catchUpAllowance = taxYear >= 2026 ? 1100 : 1000;
+  return {
+    standardLimit,
+    catchUpAllowance: isCatchUp50 ? catchUpAllowance : 0,
+    annualLimit: standardLimit + (isCatchUp50 ? catchUpAllowance : 0),
+  };
+}
+
+export function classifyTaxBucket(account: Pick<AccountRecord, "subtype" | "name">): TaxBucketKind {
+  const combined = `${account.subtype ?? ""} ${account.name}`.toLowerCase();
+  if (/\broth\b/.test(combined)) return "tax_free";
+  if (/\b(ira|401k|401\(k\)|403b|457b|sep|simple|pension|annuity|retirement)\b/.test(combined)) {
+    return "tax_deferred";
+  }
+  return "taxable";
+}
+
+export function isCashEquivalentHolding(
+  holding: Pick<InvestmentHoldingRecord, "type" | "ticker" | "name" | "value">
+): boolean {
+  if (holding.value <= 0) return false;
+  const type = (holding.type ?? "").toLowerCase();
+  const ticker = (holding.ticker ?? "").toUpperCase().trim();
+  const name = holding.name.toLowerCase();
+
+  if (type === "cash") return true;
+  if (ticker && CASH_EQUIVALENT_TICKERS.has(ticker)) return true;
+  if (/\b(cash|money market|government cash reserves|treasury only money|settlement|sweep)\b/i.test(name)) {
+    return true;
+  }
+  return false;
+}
+
+export function classifyHoldingAssetClass(
+  holding: Pick<InvestmentHoldingRecord, "type" | "ticker" | "name" | "value">
+): string {
+  if (isCashEquivalentHolding(holding)) return "Cash & Money Market";
+  const type = (holding.type ?? "").toLowerCase();
+  if (type === "etf") return "ETFs";
+  if (type === "mutual fund" || type === "mutual_fund") return "Mutual Funds";
+  if (type === "equity") return "Stocks";
+  if (type === "fixed income" || /\b(bond|treasury|fixed income)\b/i.test(holding.name)) {
+    return "Bonds & Fixed Income";
+  }
+  if (type === "cryptocurrency" || type === "crypto") return "Crypto";
+  return "Other";
+}
+
+function getInvestmentTxContributionDelta(itx: InvestmentTransactionRecord): number {
+  const t = itx.type.toLowerCase();
+  const sub = (itx.subtype ?? "").toLowerCase();
+  const nm = itx.name.toLowerCase();
+
+  if (t === "buy" || t === "sell" || t === "cancel" || t === "fee") return 0;
+  if (
+    sub.includes("dividend") ||
+    sub.includes("interest") ||
+    sub.includes("capital gain") ||
+    sub.includes("split") ||
+    sub.includes("merger") ||
+    sub.includes("spin")
+  ) {
+    return 0;
+  }
+
+  if (sub === "withdrawal" || sub === "distribution") {
+    return itx.amount >= 0 ? -Math.abs(itx.amount) : 0;
+  }
+
+  if (sub === "contribution") {
+    if (/\b(reversal|withdraw|distribution|fee)\b/i.test(nm) && itx.amount > 0) {
+      return -Math.abs(itx.amount);
+    }
+    return Math.abs(itx.amount);
+  }
+
+  if (sub === "deposit" && t === "cash") {
+    return Math.abs(itx.amount);
+  }
+
+  if (
+    (t === "cash" || t === "transfer") &&
+    itx.amount < 0 &&
+    !/\b(dividend|interest|reinvest|split|merger|journal|spin|rebate)\b/i.test(nm)
+  ) {
+    return Math.abs(itx.amount);
+  }
+
+  return 0;
+}
+
+function getInvestmentTxDividendAmount(
+  itx: InvestmentTransactionRecord,
+  cashDividendSignatures: Set<string>
+): number {
+  const t = itx.type.toLowerCase();
+  const sub = (itx.subtype ?? "").toLowerCase();
+  const nm = itx.name.toLowerCase();
+
+  const isDivSub =
+    sub === "dividend" ||
+    sub === "qualified dividend" ||
+    sub === "non-qualified dividend" ||
+    sub === "interest" ||
+    sub === "short-term capital gain" ||
+    sub === "long-term capital gain";
+
+  if (t === "cash" && (isDivSub || /\b(dividend|interest received)\b/i.test(nm))) {
+    return Math.abs(itx.amount);
+  }
+
+  // Only count reinvestment buy if no corresponding cash dividend exists in the same account/date/amount
+  if (t === "buy" && (sub === "dividend reinvestment" || sub === "interest reinvestment")) {
+    const key = `${itx.accountId}:${itx.date}:${Math.abs(itx.amount).toFixed(2)}`;
+    if (!cashDividendSignatures.has(key)) {
+      return Math.abs(itx.amount);
+    }
+  }
+
+  return 0;
+}
+
+function dayDistanceIso(a: string, b: string): number {
+  const ta = new Date(`${a.slice(0, 10)}T12:00:00Z`).getTime();
+  const tb = new Date(`${b.slice(0, 10)}T12:00:00Z`).getTime();
+  return Math.abs(ta - tb) / 86_400_000;
+}
+
+export interface NormalizedContributionEvent {
+  date: string;
+  taxYear: number;
+  bucket: "tax_free" | "taxable_or_other";
+  amount: number; // >0 inflow, <0 withdrawal
+  source: "investment_tx" | "bank_transfer";
+}
+
+export function extractDeduplicatedContributions(input: {
+  accounts: AccountRecord[];
+  transactions: TransactionRecord[];
+  investmentTransactions: InvestmentTransactionRecord[];
+}): NormalizedContributionEvent[] {
+  const visibleInvAccounts = input.accounts.filter((a) => !a.hidden && a.type === "investment");
+  const accById = new Map(visibleInvAccounts.map((a) => [a.id, a]));
+  const hasVisibleInvestmentAcc = visibleInvAccounts.length > 0;
+
+  const events: NormalizedContributionEvent[] = [];
+  const syncedBuckets: Array<{ bucket: "tax_free" | "taxable_or_other"; date: string; absAmt: number }> = [];
+
+  for (const itx of input.investmentTransactions) {
+    const acc = accById.get(itx.accountId);
+    if (!acc) continue;
+    const delta = getInvestmentTxContributionDelta(itx);
+    if (Math.abs(delta) < 0.01) continue;
+
+    const bucket = classifyTaxBucket(acc) === "tax_free" ? "tax_free" : "taxable_or_other";
+    const resolvedTaxYear = itx.taxYear ?? Number(itx.date.slice(0, 4));
+    events.push({
+      date: itx.date,
+      taxYear: Number.isFinite(resolvedTaxYear) ? resolvedTaxYear : Number(itx.date.slice(0, 4)),
+      bucket,
+      amount: Number(delta.toFixed(2)),
+      source: "investment_tx",
+    });
+
+    if (delta > 0) {
+      syncedBuckets.push({ bucket, date: itx.date, absAmt: Math.abs(delta) });
+    }
+  }
+
+  // Fallback / attribution from bank-side outflows (checking -> Fidelity Roth/Brokerage) when not already matched
+  const bankAccMap = new Map(input.accounts.map((a) => [a.id, a]));
+  for (const tx of input.transactions) {
+    if (tx.isExcluded || tx.amount <= 0) continue;
+    const srcAcc = bankAccMap.get(tx.accountId);
+    if (srcAcc && srcAcc.type === "investment") continue;
+
+    const text = `${tx.name} ${tx.merchantName ?? ""} ${tx.notes ?? ""}`;
+    const hasRothTagOrText = Boolean(tx.tags?.includes("roth")) || /\broth\b/i.test(text);
+    const isBrokerageOutflow =
+      tx.category === "Investments" ||
+      (tx.isTransfer &&
+        hasVisibleInvestmentAcc &&
+        /\b(fidelity|fid\s*bkg|vanguard|schwab|robinhood|wealthfront|betterment|etrade)\b/i.test(text));
+
+    if (!hasRothTagOrText && !isBrokerageOutflow) continue;
+
+    const bucket: "tax_free" | "taxable_or_other" = hasRothTagOrText ? "tax_free" : "taxable_or_other";
+    const matched = syncedBuckets.some(
+      (s) =>
+        Math.abs(s.absAmt - tx.amount) <= 1.0 &&
+        dayDistanceIso(s.date, tx.date) <= 5 &&
+        (bucket === "tax_free" ? s.bucket === "tax_free" : true)
+    );
+    if (matched) continue;
+
+    events.push({
+      date: tx.date,
+      taxYear: Number(tx.date.slice(0, 4)),
+      bucket,
+      amount: Number(tx.amount.toFixed(2)),
+      source: "bank_transfer",
+    });
+  }
+
+  return events;
+}
+
+export function computePeriodInvestmentFlows(input: {
+  periodPrefix: string; // YYYY-MM or YYYY
+  accounts: AccountRecord[];
+  transactions: TransactionRecord[];
+  investmentTransactions: InvestmentTransactionRecord[];
+}): { rothAmount: number; brokerageAmount: number } {
+  const events = extractDeduplicatedContributions({
+    accounts: input.accounts,
+    transactions: input.transactions,
+    investmentTransactions: input.investmentTransactions,
+  });
+
+  let rothAmount = 0;
+  let brokerageAmount = 0;
+  for (const ev of events) {
+    if (!ev.date.startsWith(input.periodPrefix) || ev.amount <= 0) continue;
+    if (ev.bucket === "tax_free") rothAmount += ev.amount;
+    else brokerageAmount += ev.amount;
+  }
+
+  return {
+    rothAmount: Number(rothAmount.toFixed(2)),
+    brokerageAmount: Number(brokerageAmount.toFixed(2)),
+  };
+}
+
+export function projectCompoundGrowth(input: {
+  currentBalance: number;
+  monthlyContribution: number;
+  annualReturnPct: number;
+  years: number;
+  startYear?: number;
+}): CompoundGrowthPoint[] {
+  const years = Math.max(1, Math.min(60, Math.round(input.years || 25)));
+  const startYear = input.startYear ?? Number(getLocalIsoDate().slice(0, 4));
+  const initial = Math.max(0, Number(input.currentBalance) || 0);
+  const monthly = Math.max(0, Number(input.monthlyContribution) || 0);
+  const annualRate = Math.max(0, Number(input.annualReturnPct) || 0) / 100;
+  const rMonth = annualRate / 12;
+
+  const points: CompoundGrowthPoint[] = [
+    {
+      yearOffset: 0,
+      year: startYear,
+      balance: Number(initial.toFixed(2)),
+      principal: Number(initial.toFixed(2)),
+      earnings: 0,
+    },
+  ];
+
+  let balance = initial;
+  let principal = initial;
+
+  for (let y = 1; y <= years; y++) {
+    for (let m = 0; m < 12; m++) {
+      balance = balance * (1 + rMonth) + monthly;
+      principal += monthly;
+    }
+    points.push({
+      yearOffset: y,
+      year: startYear + y,
+      balance: Number(balance.toFixed(2)),
+      principal: Number(principal.toFixed(2)),
+      earnings: Number(Math.max(0, balance - principal).toFixed(2)),
+    });
+  }
+
+  return points;
+}
+
+export function computeInvestmentInsights(input: {
+  accounts: AccountRecord[];
+  holdings: InvestmentHoldingRecord[];
+  transactions: TransactionRecord[];
+  investmentTransactions: InvestmentTransactionRecord[];
+  rothSettings?: RothSettingsRecord;
+  todayIso?: string;
+}): InvestmentInsightsSummary {
+  const todayIso = input.todayIso ?? getLocalIsoDate();
+  const currentYear = Number(todayIso.slice(0, 4));
+  const currentMonthNum = Number(todayIso.slice(5, 7));
+  const currentDayNum = Number(todayIso.slice(8, 10));
+  const priorYearWindowOpen = currentMonthNum < 4 || (currentMonthNum === 4 && currentDayNum <= 15);
+
+  const visibleInvAccounts = input.accounts.filter((a) => !a.hidden && a.type === "investment");
+  const totalInvestments = visibleInvAccounts.reduce((s, a) => s + a.currentBalance, 0);
+
+  const holdingsByAcc = new Map<string, InvestmentHoldingRecord[]>();
+  for (const h of input.holdings) {
+    const arr = holdingsByAcc.get(h.accountId) ?? [];
+    arr.push(h);
+    holdingsByAcc.set(h.accountId, arr);
+  }
+
+  const bucketMap = new Map<TaxBucketKind, TaxBucketSummary>([
+    [
+      "tax_free",
+      {
+        bucket: "tax_free",
+        label: TAX_BUCKET_LABELS.tax_free,
+        balance: 0,
+        pctOfInvestments: 0,
+        costBasis: null,
+        gainLoss: null,
+        accounts: [],
+      },
+    ],
+    [
+      "tax_deferred",
+      {
+        bucket: "tax_deferred",
+        label: TAX_BUCKET_LABELS.tax_deferred,
+        balance: 0,
+        pctOfInvestments: 0,
+        costBasis: null,
+        gainLoss: null,
+        accounts: [],
+      },
+    ],
+    [
+      "taxable",
+      {
+        bucket: "taxable",
+        label: TAX_BUCKET_LABELS.taxable,
+        balance: 0,
+        pctOfInvestments: 0,
+        costBasis: null,
+        gainLoss: null,
+        accounts: [],
+      },
+    ],
+  ]);
+
+  let totalCostBasisSum = 0;
+  let hasAnyCostBasis = false;
+  let totalHoldingsValue = 0;
+
+  for (const acc of visibleInvAccounts) {
+    const kind = classifyTaxBucket(acc);
+    const bucket = bucketMap.get(kind)!;
+    const accHoldings = holdingsByAcc.get(acc.id) ?? [];
+
+    let accBasis = 0;
+    let accHasBasis = false;
+    let accHoldingsVal = 0;
+    for (const h of accHoldings) {
+      accHoldingsVal += h.value;
+      if (h.costBasis !== null && Number.isFinite(h.costBasis)) {
+        accBasis += h.costBasis;
+        accHasBasis = true;
+      }
+    }
+
+    const accGainLoss = accHasBasis ? Number((accHoldingsVal - accBasis).toFixed(2)) : null;
+    if (accHasBasis) {
+      hasAnyCostBasis = true;
+      totalCostBasisSum += accBasis;
+      bucket.costBasis = Number(((bucket.costBasis ?? 0) + accBasis).toFixed(2));
+      bucket.gainLoss = Number(((bucket.gainLoss ?? 0) + (accGainLoss ?? 0)).toFixed(2));
+    }
+
+    bucket.balance = Number((bucket.balance + acc.currentBalance).toFixed(2));
+    bucket.accounts.push({
+      accountId: acc.id,
+      name: acc.name,
+      mask: acc.mask,
+      subtype: acc.subtype,
+      balance: Number(acc.currentBalance.toFixed(2)),
+      holdingCount: accHoldings.length,
+      gainLoss: accGainLoss,
+    });
+  }
+
+  const taxBuckets = Array.from(bucketMap.values())
+    .filter((b) => b.accounts.length > 0)
+    .map((b) => ({
+      ...b,
+      pctOfInvestments:
+        totalInvestments > 0 ? Number(((b.balance / totalInvestments) * 100).toFixed(1)) : 0,
+    }))
+    .sort((a, b) => b.balance - a.balance);
+
+  // Asset Mix & Uninvested Roth Cash across holdings belonging to visible accounts
+  const visibleAccIds = new Set(visibleInvAccounts.map((a) => a.id));
+  const rothAccIds = new Set(
+    visibleInvAccounts.filter((a) => classifyTaxBucket(a) === "tax_free").map((a) => a.id)
+  );
+  const visibleHoldings = input.holdings.filter((h) => visibleAccIds.has(h.accountId));
+  totalHoldingsValue = visibleHoldings.reduce((s, h) => s + Math.max(0, h.value), 0);
+
+  const assetClassAgg = new Map<string, { value: number; count: number }>();
+  const rothUninvestedItems: UninvestedCashHoldingItem[] = [];
+  let rothUninvestedCash = 0;
+
+  for (const h of visibleHoldings) {
+    if (h.value > 0) {
+      const cls = classifyHoldingAssetClass(h);
+      const prev = assetClassAgg.get(cls) ?? { value: 0, count: 0 };
+      prev.value += h.value;
+      prev.count += 1;
+      assetClassAgg.set(cls, prev);
+    }
+    if (rothAccIds.has(h.accountId) && isCashEquivalentHolding(h)) {
+      rothUninvestedCash += h.value;
+      rothUninvestedItems.push({
+        holdingId: h.id,
+        accountId: h.accountId,
+        accountName: h.accountName,
+        ticker: h.ticker,
+        name: h.name,
+        value: Number(h.value.toFixed(2)),
+      });
+    }
+  }
+
+  const assetMix: AssetClassSlice[] = Array.from(assetClassAgg.entries())
+    .map(([assetClass, info]) => ({
+      assetClass,
+      value: Number(info.value.toFixed(2)),
+      pct: totalHoldingsValue > 0 ? Number(((info.value / totalHoldingsValue) * 100).toFixed(1)) : 0,
+      holdingCount: info.count,
+    }))
+    .sort((a, b) => b.value - a.value);
+
+  // Roth IRA contribution & tax-year limits
+  const settings: RothSettingsRecord = input.rothSettings ?? {
+    isCatchUp50: false,
+    priorContributionsBasis: 0,
+    expectedReturnPct: 8,
+    yearsToRetirement: 25,
+    updatedAt: 0,
+  };
+
+  const contributionEvents = extractDeduplicatedContributions({
+    accounts: input.accounts,
+    transactions: input.transactions,
+    investmentTransactions: input.investmentTransactions,
+  });
+
+  const rothEvents = contributionEvents.filter((e) => e.bucket === "tax_free");
+  const rothByYear = new Map<number, { net: number; count: number }>();
+  let rothTrackedContributions = 0;
+
+  for (const ev of rothEvents) {
+    rothTrackedContributions += ev.amount;
+    const prev = rothByYear.get(ev.taxYear) ?? { net: 0, count: 0 };
+    prev.net += ev.amount;
+    if (ev.amount > 0) prev.count += 1;
+    rothByYear.set(ev.taxYear, prev);
+  }
+
+  const yearsToBuild = new Set<number>([currentYear]);
+  if (priorYearWindowOpen || rothByYear.has(currentYear - 1)) {
+    yearsToBuild.add(currentYear - 1);
+  }
+  for (const yr of rothByYear.keys()) {
+    if (yr >= currentYear - 2 && yr <= currentYear + 1) yearsToBuild.add(yr);
+  }
+
+  const rothTaxYears: RothTaxYearSummary[] = Array.from(yearsToBuild)
+    .sort((a, b) => b - a)
+    .map((taxYear) => {
+      const limits = getRothAnnualLimit(taxYear, settings.isCatchUp50);
+      const rec = rothByYear.get(taxYear) ?? { net: 0, count: 0 };
+      const contributedYtd = Number(Math.max(0, rec.net).toFixed(2));
+      const remainingRoom = Number(Math.max(0, limits.annualLimit - contributedYtd).toFixed(2));
+      const overContributionAmount = Number(Math.max(0, contributedYtd - limits.annualLimit).toFixed(2));
+      const pctOfLimit =
+        limits.annualLimit > 0 ? Number(((contributedYtd / limits.annualLimit) * 100).toFixed(1)) : 0;
+
+      const isPriorWindow = taxYear === currentYear - 1 && priorYearWindowOpen;
+      const monthsLeftInYear =
+        taxYear > currentYear
+          ? 12
+          : taxYear === currentYear
+            ? Math.max(1, 13 - currentMonthNum)
+            : isPriorWindow
+              ? Math.max(1, 4 - currentMonthNum + (currentDayNum <= 15 ? 1 : 0))
+              : 0;
+
+      const suggestedMonthlyPace =
+        monthsLeftInYear > 0 && remainingRoom > 0
+          ? Number((remainingRoom / monthsLeftInYear).toFixed(2))
+          : 0;
+      const periodsBiweekly = Math.max(1, monthsLeftInYear * 2);
+      const suggestedBiweeklyPace =
+        monthsLeftInYear > 0 && remainingRoom > 0
+          ? Number((remainingRoom / periodsBiweekly).toFixed(2))
+          : 0;
+
+      return {
+        taxYear,
+        annualLimit: limits.annualLimit,
+        standardLimit: limits.standardLimit,
+        catchUpAllowance: limits.catchUpAllowance,
+        isCatchUp50: settings.isCatchUp50,
+        contributedYtd,
+        remainingRoom,
+        overContributionAmount,
+        pctOfLimit,
+        monthsLeftInYear,
+        suggestedMonthlyPace,
+        suggestedBiweeklyPace,
+        taxDayDeadline: `${taxYear + 1}-04-15`,
+        isPriorYearWindowOpen: isPriorWindow,
+        contributionCount: rec.count,
+      };
+    });
+
+  // Dividends across visible investment transactions
+  const cashDivSigs = new Set<string>();
+  for (const itx of input.investmentTransactions) {
+    if (!visibleAccIds.has(itx.accountId)) continue;
+    const t = itx.type.toLowerCase();
+    const sub = (itx.subtype ?? "").toLowerCase();
+    if (
+      t === "cash" &&
+      (sub.includes("dividend") || sub.includes("interest") || sub.includes("capital gain"))
+    ) {
+      cashDivSigs.add(`${itx.accountId}:${itx.date}:${Math.abs(itx.amount).toFixed(2)}`);
+    }
+  }
+
+  let dividendsYtd = 0;
+  let dividendsAllTime = 0;
+  for (const itx of input.investmentTransactions) {
+    if (!visibleAccIds.has(itx.accountId)) continue;
+    const divAmt = getInvestmentTxDividendAmount(itx, cashDivSigs);
+    if (divAmt <= 0) continue;
+    dividendsAllTime += divAmt;
+    if (itx.date.startsWith(String(currentYear))) {
+      dividendsYtd += divAmt;
+    }
+  }
+
+  const rothBucket = bucketMap.get("tax_free");
+  const rothBalance = Number((rothBucket?.balance ?? 0).toFixed(2));
+  const trackedClamped = Number(Math.max(0, rothTrackedContributions).toFixed(2));
+  const rothPrincipalBasis = Number(
+    (trackedClamped + settings.priorContributionsBasis).toFixed(2)
+  );
+  const rothEstimatedEarnings = Number((rothBalance - rothPrincipalBasis).toFixed(2));
+
+  const currentYearSummary = rothTaxYears.find((y) => y.taxYear === currentYear);
+  const defaultMonthlyForProjection =
+    currentYearSummary && currentYearSummary.suggestedMonthlyPace > 0
+      ? Math.min(currentYearSummary.annualLimit / 12, currentYearSummary.suggestedMonthlyPace)
+      : getRothAnnualLimit(currentYear, settings.isCatchUp50).annualLimit / 12;
+
+  const rothGrowthProjection = projectCompoundGrowth({
+    currentBalance: rothBalance,
+    monthlyContribution: defaultMonthlyForProjection,
+    annualReturnPct: settings.expectedReturnPct,
+    years: settings.yearsToRetirement,
+    startYear: currentYear,
+  });
+
+  const totalGainLoss = hasAnyCostBasis
+    ? Number((totalHoldingsValue - totalCostBasisSum).toFixed(2))
+    : null;
+
+  return {
+    totalInvestments: Number(totalInvestments.toFixed(2)),
+    totalHoldingsValue: Number(totalHoldingsValue.toFixed(2)),
+    totalCostBasis: hasAnyCostBasis ? Number(totalCostBasisSum.toFixed(2)) : null,
+    totalGainLoss,
+    taxBuckets,
+    assetMix,
+    hasRothAccount: rothAccIds.size > 0,
+    rothBalance,
+    rothPrincipalBasis,
+    rothTrackedContributions: trackedClamped,
+    rothPriorContributionsBasis: settings.priorContributionsBasis,
+    rothEstimatedEarnings,
+    rothUninvestedCash: Number(rothUninvestedCash.toFixed(2)),
+    rothUninvestedItems,
+    rothTaxYears,
+    activeRothTaxYear: currentYear,
+    dividendsYtd: Number(dividendsYtd.toFixed(2)),
+    dividendsAllTime: Number(dividendsAllTime.toFixed(2)),
+    rothGrowthProjection,
+  };
 }
 
 export { getLocalIsoDate };

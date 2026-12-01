@@ -10,8 +10,10 @@ import {
   computeCashYieldSummary,
   computeEmergencyRunway,
   computeGoalsProgress,
+  computeInvestmentInsights,
   computeMerchantInsights,
   computeNeedsWantsSavings,
+  computePeriodInvestmentFlows,
   computeSafeToSpend,
   computeSmartAlerts,
   computeTagSummaries,
@@ -28,6 +30,7 @@ import {
   type DashboardPayload,
   type GoalType,
   type InvestmentHoldingRecord,
+  type InvestmentTransactionRecord,
   type ManualAssetKind,
   type ManualAssetRecord,
   type ManualAssetSubtype,
@@ -38,6 +41,7 @@ import {
   type PlaidItemRecord,
   type RecurringCadence,
   type RecurringOverride,
+  type RothSettingsRecord,
   type ScheduleRunRecord,
   type ScheduleRunSummary,
   type SystemStatusInfo,
@@ -107,6 +111,8 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     liabilitiesRes,
     notifRes,
     schedRes,
+    invTxRes,
+    rothSettingsRes,
   ] = await Promise.all([
     db.execute(`
       SELECT id, item_id, institution_id, institution_name, status, error_message, is_demo, last_synced_at, created_at
@@ -158,7 +164,8 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
       ORDER BY created_at DESC
     `),
     db.execute(`
-      SELECT h.id, h.account_id, COALESCE(NULLIF(TRIM(a.custom_name), ''), a.name) AS account_name, h.security_id, h.ticker, h.name,
+      SELECT h.id, h.account_id, COALESCE(NULLIF(TRIM(a.custom_name), ''), a.name) AS account_name,
+             a.subtype AS account_subtype, h.security_id, h.ticker, h.name,
              h.type, h.quantity, h.price, h.value, h.cost_basis, h.iso_currency_code, h.updated_at
       FROM investment_holdings h
       JOIN accounts a ON a.id = h.account_id
@@ -179,6 +186,20 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
       FROM schedule_runs
       ORDER BY ran_at DESC
       LIMIT 7
+    `),
+    db.execute(`
+      SELECT it.id, it.account_id, COALESCE(NULLIF(TRIM(a.custom_name), ''), a.name) AS account_name,
+             a.subtype AS account_subtype, it.plaid_investment_transaction_id,
+             it.security_id, it.ticker, it.name, it.date, it.type, it.subtype,
+             it.quantity, it.price, it.amount, it.fees, it.iso_currency_code,
+             it.tax_year, it.source
+      FROM investment_transactions it
+      JOIN accounts a ON a.id = it.account_id
+      ORDER BY it.date DESC, it.created_at DESC
+    `),
+    db.execute(`
+      SELECT is_catch_up_50, prior_contributions_basis, expected_return_pct, years_to_retirement, updated_at
+      FROM roth_settings WHERE id = 'default'
     `),
   ]);
 
@@ -303,6 +324,7 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
       id: String(r.id),
       accountId: String(r.account_id),
       accountName: String(r.account_name),
+      accountSubtype: r.account_subtype ? String(r.account_subtype) : null,
       securityId: String(r.security_id),
       ticker: r.ticker ? String(r.ticker) : null,
       name: String(r.name),
@@ -316,6 +338,38 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
       updatedAt: Number(r.updated_at),
     };
   });
+
+  const investmentTransactions: InvestmentTransactionRecord[] = invTxRes.rows.map((r) => ({
+    id: String(r.id),
+    accountId: String(r.account_id),
+    accountName: String(r.account_name),
+    accountSubtype: r.account_subtype ? String(r.account_subtype) : null,
+    plaidInvestmentTransactionId: r.plaid_investment_transaction_id
+      ? String(r.plaid_investment_transaction_id)
+      : null,
+    securityId: r.security_id ? String(r.security_id) : null,
+    ticker: r.ticker ? String(r.ticker) : null,
+    name: String(r.name),
+    date: String(r.date),
+    type: String(r.type),
+    subtype: r.subtype ? String(r.subtype) : null,
+    quantity: Number(r.quantity),
+    price: Number(r.price),
+    amount: Number(r.amount),
+    fees: r.fees !== null && r.fees !== undefined ? Number(r.fees) : null,
+    isoCurrencyCode: String(r.iso_currency_code),
+    taxYear: r.tax_year !== null && r.tax_year !== undefined ? Number(r.tax_year) : null,
+    source: String(r.source) as "plaid" | "manual" | "demo",
+  }));
+
+  const rothRow = rothSettingsRes.rows[0];
+  const rothSettings: RothSettingsRecord = {
+    isCatchUp50: rothRow ? Number(rothRow.is_catch_up_50) === 1 : false,
+    priorContributionsBasis: rothRow ? Number(rothRow.prior_contributions_basis) || 0 : 0,
+    expectedReturnPct: rothRow ? Number(rothRow.expected_return_pct) || 8 : 8,
+    yearsToRetirement: rothRow ? Math.round(Number(rothRow.years_to_retirement)) || 25 : 25,
+    updatedAt: rothRow ? Number(rothRow.updated_at) || 0 : 0,
+  };
 
   const liabilities: AccountLiabilityRecord[] = liabilitiesRes.rows.map((r) => ({
     accountId: String(r.account_id),
@@ -461,9 +515,24 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     transactions,
     todayYm: todayIso.slice(0, 7),
   });
+  const monthInvFlows = computePeriodInvestmentFlows({
+    periodPrefix: analytics.selectedMonth,
+    accounts,
+    transactions,
+    investmentTransactions,
+  });
   const needsWantsSavings = computeNeedsWantsSavings({
     income: analytics.currentMonth.income,
     categoryTotals: analytics.categoryBreakdown,
+    periodInvestmentFlows: monthInvFlows,
+  });
+  const investmentInsights = computeInvestmentInsights({
+    accounts,
+    holdings,
+    transactions,
+    investmentTransactions,
+    rothSettings,
+    todayIso,
   });
 
   const alerts = computeSmartAlerts({
@@ -474,6 +543,7 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     priceHikes: recurring.priceHikes,
     safeToSpend,
     cashYield,
+    investmentInsights,
     hasAccounts: accounts.some((a) => !a.hidden),
     largeTxThreshold: notificationSettings.largeTxThreshold,
   });
@@ -531,10 +601,13 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     cashYield,
     emergencyRunway,
     needsWantsSavings,
+    investmentInsights,
     items,
     accounts,
     manualAssets,
     holdings,
+    investmentTransactions,
+    rothSettings,
     liabilities,
     transactions,
     recurringExpenses: recurring.expenses,

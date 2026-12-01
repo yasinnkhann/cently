@@ -11,6 +11,7 @@ import {
 } from "plaid";
 import { getDb } from "@/lib/db";
 import { decryptSecret } from "@/lib/crypto";
+import { getLocalIsoDate } from "@/lib/format";
 import {
   categorizeTransaction,
   isLikelyTrueIncomeDescriptor,
@@ -457,9 +458,22 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
       try {
         const invRes = await client.investmentsHoldingsGet({ access_token: accessToken });
         const secMap = new Map(invRes.data.securities.map((s) => [s.security_id, s]));
+        const seenSecurityByAcc = new Map<string, Set<string>>();
+
+        for (const a of invRes.data.accounts) {
+          const internalAccId = accountIdMap.get(a.account_id);
+          if (internalAccId && !seenSecurityByAcc.has(internalAccId)) {
+            seenSecurityByAcc.set(internalAccId, new Set<string>());
+          }
+        }
+
         for (const h of invRes.data.holdings) {
           const internalAccId = accountIdMap.get(h.account_id);
           if (!internalAccId) continue;
+          const accSeen = seenSecurityByAcc.get(internalAccId) ?? new Set<string>();
+          accSeen.add(h.security_id);
+          seenSecurityByAcc.set(internalAccId, accSeen);
+
           const sec = secMap.get(h.security_id);
           const holdingId = `hold_${crypto
             .createHash("sha256")
@@ -499,8 +513,110 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
             ],
           });
         }
+
+        // Prune fully sold positions so closed holdings don't linger in Allocation / Settlement checks
+        for (const [internalAccId, seenSecs] of seenSecurityByAcc.entries()) {
+          if (seenSecs.size === 0) {
+            await db.execute({
+              sql: "DELETE FROM investment_holdings WHERE account_id = ?",
+              args: [internalAccId],
+            });
+          } else {
+            const placeholders = Array.from(seenSecs).map(() => "?").join(", ");
+            await db.execute({
+              sql: `DELETE FROM investment_holdings WHERE account_id = ? AND security_id NOT IN (${placeholders})`,
+              args: [internalAccId, ...seenSecs],
+            });
+          }
+        }
       } catch {
         // Item may not have Investments enabled — ignore gracefully
+      }
+
+      // 3b. Optional Plaid Investment Transactions sync (contributions, buys, sells, dividends)
+      try {
+        const endDate = getLocalIsoDate();
+        const startDt = new Date(`${endDate}T12:00:00Z`);
+        startDt.setUTCDate(startDt.getUTCDate() - 730);
+        const startDate = startDt.toISOString().slice(0, 10);
+
+        let offset = 0;
+        let totalAvailable = Infinity;
+        const pageSize = 250;
+        const maxRows = 1000;
+
+        while (offset < totalAvailable && offset < maxRows) {
+          const invTxRes = await client.investmentsTransactionsGet({
+            access_token: accessToken,
+            start_date: startDate,
+            end_date: endDate,
+            options: {
+              count: pageSize,
+              offset,
+            },
+          });
+
+          totalAvailable = invTxRes.data.total_investment_transactions;
+          const txSecMap = new Map(invTxRes.data.securities.map((s) => [s.security_id, s]));
+          const batch = invTxRes.data.investment_transactions ?? [];
+
+          for (const itx of batch) {
+            const internalAccId = accountIdMap.get(itx.account_id);
+            if (!internalAccId) continue;
+            const sec = itx.security_id ? txSecMap.get(itx.security_id) : undefined;
+            const rowId = `itx_${crypto
+              .createHash("sha256")
+              .update(itx.investment_transaction_id)
+              .digest("hex")
+              .slice(0, 16)}`;
+
+            await db.execute({
+              sql: `
+                INSERT INTO investment_transactions (
+                  id, account_id, plaid_investment_transaction_id, security_id, ticker, name,
+                  date, type, subtype, quantity, price, amount, fees, iso_currency_code,
+                  tax_year, source, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'plaid', ?)
+                ON CONFLICT(plaid_investment_transaction_id) DO UPDATE SET
+                  account_id = excluded.account_id,
+                  security_id = excluded.security_id,
+                  ticker = excluded.ticker,
+                  name = excluded.name,
+                  date = excluded.date,
+                  type = excluded.type,
+                  subtype = excluded.subtype,
+                  quantity = excluded.quantity,
+                  price = excluded.price,
+                  amount = excluded.amount,
+                  fees = excluded.fees,
+                  iso_currency_code = excluded.iso_currency_code
+              `,
+              args: [
+                rowId,
+                internalAccId,
+                itx.investment_transaction_id,
+                itx.security_id ?? null,
+                sec?.ticker_symbol ?? null,
+                itx.name,
+                itx.date,
+                itx.type,
+                itx.subtype ?? null,
+                itx.quantity,
+                itx.price,
+                itx.amount,
+                itx.fees ?? null,
+                itx.iso_currency_code ?? itx.unofficial_currency_code ?? "USD",
+                now,
+              ],
+            });
+          }
+
+          if (batch.length < pageSize) break;
+          offset += batch.length;
+        }
+      } catch {
+        // Institution may support Holdings without Investment Transactions, or extraction still pending
       }
     }
 

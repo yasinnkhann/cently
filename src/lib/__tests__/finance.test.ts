@@ -6,17 +6,23 @@ import { categorizeTransaction, normalizeMerchant } from "@/lib/categorizer";
 import { detectRecurringStreams, projectRecurringEventsForMonth } from "@/lib/recurring";
 import {
   buildNetWorthHistory,
+  classifyTaxBucket,
   computeAnalytics,
   computeAnnualReports,
   computeCashYieldSummary,
   computeEmergencyRunway,
   computeGoalsProgress,
+  computeInvestmentInsights,
   computeMerchantInsights,
   computeNeedsWantsSavings,
+  computePeriodInvestmentFlows,
   computeSafeToSpend,
   computeSmartAlerts,
   computeTagSummaries,
+  getRothAnnualLimit,
+  isCashEquivalentHolding,
   loadDashboardPayload,
+  projectCompoundGrowth,
 } from "@/lib/analytics";
 import {
   createGoogleSessionToken,
@@ -54,7 +60,13 @@ import { filterTransactions, getDatePresetRange } from "@/lib/transactionFilters
 import { isSameOriginMutationRequest } from "@/lib/security";
 import { exportCentlyBackup, restoreCentlyBackup } from "@/lib/backup";
 import { maskCurrencyValue, redactDollarText } from "@/components/PrivacyProvider";
-import type { AccountRecord, RecurringOverride, TransactionRecord } from "@/types/finance";
+import type {
+  AccountRecord,
+  InvestmentHoldingRecord,
+  InvestmentTransactionRecord,
+  RecurringOverride,
+  TransactionRecord,
+} from "@/types/finance";
 
 function makeTx(partial: Partial<TransactionRecord>): TransactionRecord {
   const name = partial.name ?? "Sample Merchant";
@@ -1953,5 +1965,423 @@ describe("Cash Yield, Backup/Restore, Schedule History, Security & Privacy", () 
         payload.needsWantsSavings!.wantsAmount +
         payload.needsWantsSavings!.savingsAmount
     ).toBeGreaterThan(0);
+  });
+
+  it("computes Roth IRA limits, tax buckets, uninvested cash alerts, dividend deduplication, and 50/30/20 savings split", () => {
+    expect(getRothAnnualLimit(2025, false).annualLimit).toBe(7000);
+    expect(getRothAnnualLimit(2025, true).annualLimit).toBe(8000);
+    expect(getRothAnnualLimit(2026, false).annualLimit).toBe(7500);
+    expect(getRothAnnualLimit(2026, true).annualLimit).toBe(8600);
+
+    const checkingAcc: AccountRecord = {
+      id: "acc_chk",
+      itemId: "item_wf",
+      institutionName: "Wells Fargo",
+      plaidAccountId: "p_chk",
+      name: "Everyday Checking",
+      officialName: null,
+      mask: "1100",
+      type: "depository",
+      subtype: "checking",
+      currentBalance: 4500,
+      availableBalance: 4500,
+      limitAmount: null,
+      isoCurrencyCode: "USD",
+      hidden: false,
+      updatedAt: 1,
+    };
+
+    const rothAcc: AccountRecord = {
+      id: "acc_roth",
+      itemId: "item_fid",
+      institutionName: "Fidelity",
+      plaidAccountId: "p_roth",
+      name: "ROTH IRA",
+      officialName: "FIDELITY ROTH IRA",
+      mask: "7571",
+      type: "investment",
+      subtype: "roth",
+      currentBalance: 7235.49,
+      availableBalance: null,
+      limitAmount: null,
+      isoCurrencyCode: "USD",
+      hidden: false,
+      updatedAt: 1,
+    };
+
+    const brokAcc: AccountRecord = {
+      id: "acc_brok",
+      itemId: "item_fid",
+      institutionName: "Fidelity",
+      plaidAccountId: "p_brok",
+      name: "Individual",
+      officialName: "FIDELITY INDIVIDUAL BROKERAGE",
+      mask: "7944",
+      type: "investment",
+      subtype: "brokerage",
+      currentBalance: 2764.51,
+      availableBalance: null,
+      limitAmount: null,
+      isoCurrencyCode: "USD",
+      hidden: false,
+      updatedAt: 1,
+    };
+
+    expect(classifyTaxBucket(rothAcc)).toBe("tax_free");
+    expect(classifyTaxBucket(brokAcc)).toBe("taxable");
+
+    const holdings: InvestmentHoldingRecord[] = [
+      {
+        id: "h1",
+        accountId: "acc_roth",
+        accountName: "ROTH IRA",
+        accountSubtype: "roth",
+        securityId: "sec_spaxx",
+        ticker: "SPAXX",
+        name: "Fidelity Government Money Market",
+        type: "mutual fund",
+        quantity: 600,
+        price: 1,
+        value: 600,
+        costBasis: 600,
+        gainLoss: 0,
+        isoCurrencyCode: "USD",
+        updatedAt: 1,
+      },
+      {
+        id: "h2",
+        accountId: "acc_roth",
+        accountName: "ROTH IRA",
+        accountSubtype: "roth",
+        securityId: "sec_fxaix",
+        ticker: "FXAIX",
+        name: "Fidelity 500 Index Fund",
+        type: "mutual fund",
+        quantity: 32.5,
+        price: 204.17,
+        value: 6635.49,
+        costBasis: 5900,
+        gainLoss: 735.49,
+        isoCurrencyCode: "USD",
+        updatedAt: 1,
+      },
+      {
+        id: "h3",
+        accountId: "acc_brok",
+        accountName: "Individual",
+        accountSubtype: "brokerage",
+        securityId: "sec_vti",
+        ticker: "VTI",
+        name: "Vanguard Total Stock Market ETF",
+        type: "etf",
+        quantity: 9.8,
+        price: 282.09,
+        value: 2764.51,
+        costBasis: 2400,
+        gainLoss: 364.51,
+        isoCurrencyCode: "USD",
+        updatedAt: 1,
+      },
+    ];
+
+    expect(isCashEquivalentHolding(holdings[0])).toBe(true);
+    expect(isCashEquivalentHolding(holdings[1])).toBe(false);
+
+    const invTxs: InvestmentTransactionRecord[] = [
+      // Prior-year Roth contribution made in Feb 2026 assigned to TY 2025
+      {
+        id: "itx_prior",
+        accountId: "acc_roth",
+        accountName: "ROTH IRA",
+        accountSubtype: "roth",
+        plaidInvestmentTransactionId: "p_itx_1",
+        securityId: null,
+        ticker: null,
+        name: "Electronic Funds Transfer Received",
+        date: "2026-02-10",
+        type: "cash",
+        subtype: "contribution",
+        quantity: 0,
+        price: 0,
+        amount: -1000,
+        fees: null,
+        isoCurrencyCode: "USD",
+        taxYear: 2025,
+        source: "plaid",
+      },
+      // 2026 Roth contribution in Nov 2026
+      {
+        id: "itx_2026",
+        accountId: "acc_roth",
+        accountName: "ROTH IRA",
+        accountSubtype: "roth",
+        plaidInvestmentTransactionId: "p_itx_2",
+        securityId: null,
+        ticker: null,
+        name: "Roth IRA Contribution",
+        date: "2026-11-05",
+        type: "cash",
+        subtype: "contribution",
+        quantity: 0,
+        price: 0,
+        amount: -1500,
+        fees: null,
+        isoCurrencyCode: "USD",
+        taxYear: 2026,
+        source: "plaid",
+      },
+      // Internal ETF buy inside Roth must NOT count against IRS contribution limit
+      {
+        id: "itx_buy",
+        accountId: "acc_roth",
+        accountName: "ROTH IRA",
+        accountSubtype: "roth",
+        plaidInvestmentTransactionId: "p_itx_3",
+        securityId: "sec_fxaix",
+        ticker: "FXAIX",
+        name: "Buy FXAIX",
+        date: "2026-11-06",
+        type: "buy",
+        subtype: "buy",
+        quantity: 4,
+        price: 200,
+        amount: 800,
+        fees: 0,
+        isoCurrencyCode: "USD",
+        taxYear: null,
+        source: "plaid",
+      },
+      // Dividend + matching DRIP reinvestment on same date/amount must NOT double count dividends
+      {
+        id: "itx_div_cash",
+        accountId: "acc_roth",
+        accountName: "ROTH IRA",
+        accountSubtype: "roth",
+        plaidInvestmentTransactionId: "p_itx_4",
+        securityId: "sec_fxaix",
+        ticker: "FXAIX",
+        name: "FXAIX Dividend",
+        date: "2026-10-01",
+        type: "cash",
+        subtype: "dividend",
+        quantity: 0,
+        price: 0,
+        amount: -45,
+        fees: null,
+        isoCurrencyCode: "USD",
+        taxYear: null,
+        source: "plaid",
+      },
+      {
+        id: "itx_div_reinv",
+        accountId: "acc_roth",
+        accountName: "ROTH IRA",
+        accountSubtype: "roth",
+        plaidInvestmentTransactionId: "p_itx_5",
+        securityId: "sec_fxaix",
+        ticker: "FXAIX",
+        name: "FXAIX Dividend Reinvestment",
+        date: "2026-10-01",
+        type: "buy",
+        subtype: "dividend reinvestment",
+        quantity: 0.22,
+        price: 204.5,
+        amount: 45,
+        fees: 0,
+        isoCurrencyCode: "USD",
+        taxYear: null,
+        source: "plaid",
+      },
+      // Brokerage deposit
+      {
+        id: "itx_brok",
+        accountId: "acc_brok",
+        accountName: "Individual",
+        accountSubtype: "brokerage",
+        plaidInvestmentTransactionId: "p_itx_6",
+        securityId: null,
+        ticker: null,
+        name: "Brokerage Deposit",
+        date: "2026-11-12",
+        type: "cash",
+        subtype: "deposit",
+        quantity: 0,
+        price: 0,
+        amount: -400,
+        fees: null,
+        isoCurrencyCode: "USD",
+        taxYear: null,
+        source: "plaid",
+      },
+    ];
+
+    const bankTxs = [
+      // Duplicate bank-side view of the $1500 Fidelity transfer within 1 day — must deduplicate!
+      makeTx({
+        id: "tx_chk_fid",
+        accountId: "acc_chk",
+        accountName: "Everyday Checking",
+        date: "2026-11-04",
+        name: "FID BKG SVC LLC MONEYLINE",
+        amount: 1500,
+        category: "Transfer",
+        isTransfer: true,
+      }),
+    ];
+
+    const insights = computeInvestmentInsights({
+      accounts: [checkingAcc, rothAcc, brokAcc],
+      holdings,
+      transactions: bankTxs,
+      investmentTransactions: invTxs,
+      rothSettings: {
+        isCatchUp50: false,
+        priorContributionsBasis: 4000,
+        expectedReturnPct: 8,
+        yearsToRetirement: 20,
+        updatedAt: 1,
+      },
+      todayIso: "2026-11-15",
+    });
+
+    expect(insights.totalInvestments).toBe(10000);
+    expect(insights.hasRothAccount).toBe(true);
+    expect(insights.rothUninvestedCash).toBe(600);
+    expect(insights.dividendsYtd).toBe(45);
+    expect(insights.rothPrincipalBasis).toBe(6500); // $4000 prior + $1000 + $1500
+    expect(insights.rothEstimatedEarnings).toBeCloseTo(735.49, 2);
+
+    const ty2026 = insights.rothTaxYears.find((y) => y.taxYear === 2026)!;
+    expect(ty2026.contributedYtd).toBe(1500);
+    expect(ty2026.remainingRoom).toBe(6000);
+    const ty2025 = insights.rothTaxYears.find((y) => y.taxYear === 2025)!;
+    expect(ty2025.contributedYtd).toBe(1000);
+
+    // 50/30/20 savings decomposition for Nov 2026 ($1500 Roth + $400 Brokerage without double counting checking transfer)
+    const novFlows = computePeriodInvestmentFlows({
+      periodPrefix: "2026-11",
+      accounts: [checkingAcc, rothAcc, brokAcc],
+      transactions: bankTxs,
+      investmentTransactions: invTxs,
+    });
+    expect(novFlows.rothAmount).toBe(1500);
+    expect(novFlows.brokerageAmount).toBe(400);
+
+    const splitNov = computeNeedsWantsSavings({
+      income: 6000,
+      categoryTotals: [
+        { category: "Housing", spent: 2000 },
+        { category: "Dining", spent: 1000 },
+      ],
+      periodInvestmentFlows: novFlows,
+    });
+    expect(splitNov.savingsAmount).toBe(3000);
+    expect(splitNov.rothSavedAmount).toBe(1500);
+    expect(splitNov.brokerageSavedAmount).toBe(400);
+
+    // Uninvested Roth cash smart alert triggers cleanly
+    const alerts = computeSmartAlerts({
+      transactions: bankTxs,
+      selectedMonth: "2026-11",
+      categoryBreakdown: [],
+      upcomingBills: [],
+      priceHikes: [],
+      safeToSpend: {
+        liquidCash: 4500,
+        checkingCash: 4500,
+        savingsCash: 0,
+        creditCardDebt: 0,
+        upcomingBills30d: 0,
+        monthlyGoalSavings: 0,
+        remainingBudgets: 0,
+        safeToSpend: 4500,
+        checkingSafeToSpend: 4500,
+      },
+      investmentInsights: insights,
+      hasAccounts: true,
+    });
+    expect(alerts.some((a) => a.kind === "uninvested_roth_cash")).toBe(true);
+
+    // Compound growth simulator progression
+    const proj = projectCompoundGrowth({
+      currentBalance: 7235.49,
+      monthlyContribution: 625,
+      annualReturnPct: 8,
+      years: 20,
+      startYear: 2026,
+    });
+    expect(proj.length).toBe(21);
+    expect(proj[0].balance).toBeCloseTo(7235.49, 2);
+    expect(proj[20].earnings).toBeGreaterThan(proj[20].principal);
+  });
+
+  it("persists and backs up rothSettings and investment_transactions tax-year overrides cleanly", async () => {
+    const dbClient = createClient({ url: ":memory:" });
+    resetDbForTests(dbClient);
+    const db = await getDb();
+    await seedDemoData();
+
+    await db.execute({
+      sql: `
+        INSERT INTO accounts (id, item_id, plaid_account_id, name, mask, type, subtype, current_balance, updated_at)
+        VALUES ('acc_fid_roth', 'item_demo_cently', 'plaid_fid_roth', 'ROTH IRA', '7571', 'investment', 'roth', 7235.49, ?)
+      `,
+      args: [Date.now()],
+    });
+    await db.execute({
+      sql: `
+        INSERT INTO investment_transactions (
+          id, account_id, plaid_investment_transaction_id, name, date, type, subtype,
+          quantity, price, amount, tax_year, source, created_at
+        )
+        VALUES
+          ('itx_plaid_1', 'acc_fid_roth', 'ptx_1', 'Prior Year Roth Contribution', '2026-03-01', 'cash', 'contribution', 0, 0, -1200, 2025, 'plaid', ?),
+          ('itx_man_1', 'acc_fid_roth', NULL, 'Manual Roth Deposit', '2026-11-10', 'cash', 'contribution', 0, 0, -500, 2026, 'manual', ?)
+      `,
+      args: [Date.now(), Date.now()],
+    });
+    await db.execute({
+      sql: `
+        INSERT INTO roth_settings (id, is_catch_up_50, prior_contributions_basis, expected_return_pct, years_to_retirement, updated_at)
+        VALUES ('default', 1, 3500, 9.5, 22, ?)
+      `,
+      args: [Date.now()],
+    });
+
+    const payload = await loadDashboardPayload();
+    expect(payload.rothSettings?.isCatchUp50).toBe(true);
+    expect(payload.rothSettings?.priorContributionsBasis).toBe(3500);
+    expect(payload.investmentInsights?.hasRothAccount).toBe(true);
+    expect(payload.investmentInsights?.rothTrackedContributions).toBe(1700);
+    expect(payload.investmentInsights?.rothPrincipalBasis).toBe(5200);
+
+    const backup = await exportCentlyBackup(db);
+    expect(backup.rothSettings?.expectedReturnPct).toBe(9.5);
+    expect(backup.manualInvestmentTransactions?.length).toBe(1);
+    expect(backup.investmentTaxYearOverrides?.length).toBe(1);
+
+    // Restore into a fresh DB (simulating Plaid re-sync before restore)
+    const db2Client = createClient({ url: ":memory:" });
+    resetDbForTests(db2Client);
+    const db2 = await getDb();
+    await db2.execute({
+      sql: "INSERT INTO plaid_items (id, item_id, institution_name, access_token_enc, status, is_demo, created_at) VALUES ('item_fid', 'pfid', 'Fidelity', 'enc', 'active', 0, ?)",
+      args: [Date.now()],
+    });
+    await db2.execute({
+      sql: "INSERT INTO accounts (id, item_id, plaid_account_id, name, type, subtype, current_balance, updated_at) VALUES ('acc_fid_roth', 'item_fid', 'plaid_fid_roth', 'ROTH IRA', 'investment', 'roth', 7235.49, ?)",
+      args: [Date.now()],
+    });
+    await db2.execute({
+      sql: "INSERT INTO investment_transactions (id, account_id, plaid_investment_transaction_id, name, date, type, subtype, amount, tax_year, source, created_at) VALUES ('itx_plaid_1', 'acc_fid_roth', 'ptx_1', 'Prior Year Roth Contribution', '2026-03-01', 'cash', 'contribution', -1200, NULL, 'plaid', ?)",
+      args: [Date.now()],
+    });
+
+    await restoreCentlyBackup(db2, backup);
+    const restored = await loadDashboardPayload();
+    expect(restored.rothSettings?.isCatchUp50).toBe(true);
+    expect(restored.rothSettings?.priorContributionsBasis).toBe(3500);
+    expect(restored.investmentTransactions?.find((t) => t.id === "itx_plaid_1")?.taxYear).toBe(2025);
+    expect(restored.investmentTransactions?.some((t) => t.id === "itx_man_1")).toBe(true);
   });
 });

@@ -114,6 +114,7 @@ export async function POST(request: Request) {
     if (
       (body.webhook_type === "TRANSACTIONS" && body.webhook_code && syncCodes.has(body.webhook_code)) ||
       body.webhook_type === "HOLDINGS" ||
+      body.webhook_type === "INVESTMENTS_TRANSACTIONS" ||
       body.webhook_type === "LIABILITIES"
     ) {
       if (body.item_id) {

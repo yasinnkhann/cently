@@ -269,6 +269,38 @@ async function initSchema(db: Client): Promise<void> {
       large_tx_threshold REAL NOT NULL DEFAULT 500,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS investment_transactions (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      plaid_investment_transaction_id TEXT UNIQUE,
+      security_id TEXT,
+      ticker TEXT,
+      name TEXT NOT NULL,
+      date TEXT NOT NULL,
+      type TEXT NOT NULL,
+      subtype TEXT,
+      quantity REAL NOT NULL DEFAULT 0,
+      price REAL NOT NULL DEFAULT 0,
+      amount REAL NOT NULL DEFAULT 0,
+      fees REAL,
+      iso_currency_code TEXT NOT NULL DEFAULT 'USD',
+      tax_year INTEGER,
+      source TEXT NOT NULL DEFAULT 'plaid',
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_inv_tx_account_date
+      ON investment_transactions(account_id, date DESC);
+
+    CREATE TABLE IF NOT EXISTS roth_settings (
+      id TEXT PRIMARY KEY,
+      is_catch_up_50 INTEGER NOT NULL DEFAULT 0,
+      prior_contributions_basis REAL NOT NULL DEFAULT 0,
+      expected_return_pct REAL NOT NULL DEFAULT 8,
+      years_to_retirement INTEGER NOT NULL DEFAULT 25,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
   // Idempotent column migrations for existing SQLite/Turso databases

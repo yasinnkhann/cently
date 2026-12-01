@@ -378,7 +378,9 @@ export type AlertKind =
   | "duplicate"
   | "large_tx"
   | "low_safe_to_spend"
-  | "low_yield_cash";
+  | "low_yield_cash"
+  | "uninvested_roth_cash"
+  | "roth_limit";
 
 export interface SmartAlertRecord {
   id: string;
@@ -472,6 +474,10 @@ export interface NeedsWantsSavingsSummary {
   investedAmount: number;
   cashSavedAmount: number;
   savingsAmount: number;
+  rothSavedAmount?: number;
+  brokerageSavedAmount?: number;
+  rothContributedPeriod?: number;
+  brokerageContributedPeriod?: number;
   needsPct: number;
   wantsPct: number;
   savingsPct: number;
@@ -494,6 +500,7 @@ export interface InvestmentHoldingRecord {
   id: string;
   accountId: string;
   accountName: string;
+  accountSubtype?: string | null;
   securityId: string;
   ticker: string | null;
   name: string;
@@ -505,6 +512,119 @@ export interface InvestmentHoldingRecord {
   gainLoss: number | null;
   isoCurrencyCode: string;
   updatedAt: number;
+}
+
+export interface InvestmentTransactionRecord {
+  id: string;
+  accountId: string;
+  accountName: string;
+  accountSubtype: string | null;
+  plaidInvestmentTransactionId: string | null;
+  securityId: string | null;
+  ticker: string | null;
+  name: string;
+  date: string; // YYYY-MM-DD
+  type: string; // buy | sell | cancel | cash | fee | transfer
+  subtype: string | null; // contribution | dividend | dividend reinvestment | interest | etc.
+  quantity: number;
+  price: number;
+  amount: number; // Plaid sign: >0 debit/buy, <0 credit/dividend/contribution
+  fees: number | null;
+  isoCurrencyCode: string;
+  taxYear: number | null; // Optional IRS tax-year override for Jan–Apr Roth contributions
+  source: "plaid" | "manual" | "demo";
+}
+
+export interface RothSettingsRecord {
+  isCatchUp50: boolean;
+  priorContributionsBasis: number;
+  expectedReturnPct: number;
+  yearsToRetirement: number;
+  updatedAt: number;
+}
+
+export type TaxBucketKind = "tax_free" | "tax_deferred" | "taxable";
+
+export interface TaxBucketSummary {
+  bucket: TaxBucketKind;
+  label: string;
+  balance: number;
+  pctOfInvestments: number;
+  costBasis: number | null;
+  gainLoss: number | null;
+  accounts: Array<{
+    accountId: string;
+    name: string;
+    mask: string | null;
+    subtype: string | null;
+    balance: number;
+    holdingCount: number;
+    gainLoss: number | null;
+  }>;
+}
+
+export interface AssetClassSlice {
+  assetClass: string;
+  value: number;
+  pct: number;
+  holdingCount: number;
+}
+
+export interface RothTaxYearSummary {
+  taxYear: number;
+  annualLimit: number;
+  standardLimit: number;
+  catchUpAllowance: number;
+  isCatchUp50: boolean;
+  contributedYtd: number;
+  remainingRoom: number;
+  overContributionAmount: number;
+  pctOfLimit: number;
+  monthsLeftInYear: number;
+  suggestedMonthlyPace: number;
+  suggestedBiweeklyPace: number;
+  taxDayDeadline: string; // YYYY-MM-DD (April 15 of taxYear + 1)
+  isPriorYearWindowOpen: boolean;
+  contributionCount: number;
+}
+
+export interface UninvestedCashHoldingItem {
+  holdingId: string;
+  accountId: string;
+  accountName: string;
+  ticker: string | null;
+  name: string;
+  value: number;
+}
+
+export interface CompoundGrowthPoint {
+  yearOffset: number;
+  year: number;
+  balance: number;
+  principal: number;
+  earnings: number;
+}
+
+export interface InvestmentInsightsSummary {
+  totalInvestments: number;
+  totalHoldingsValue: number;
+  totalCostBasis: number | null;
+  totalGainLoss: number | null;
+  taxBuckets: TaxBucketSummary[];
+  assetMix: AssetClassSlice[];
+  hasRothAccount: boolean;
+  rothBalance: number;
+  rothPrincipalBasis: number;
+  rothTrackedContributions: number;
+  rothPriorContributionsBasis: number;
+  rothEstimatedEarnings: number;
+  rothUninvestedCash: number;
+  rothUninvestedItems: UninvestedCashHoldingItem[];
+  rothTaxYears: RothTaxYearSummary[];
+  activeRothTaxYear: number;
+  dividendsYtd: number;
+  dividendsAllTime: number;
+  rothGrowthProjection: CompoundGrowthPoint[];
 }
 
 export interface AccountLiabilityRecord {
@@ -597,6 +717,9 @@ export interface DashboardPayload {
   accounts: AccountRecord[];
   manualAssets: ManualAssetRecord[];
   holdings: InvestmentHoldingRecord[];
+  investmentTransactions?: InvestmentTransactionRecord[];
+  rothSettings?: RothSettingsRecord;
+  investmentInsights?: InvestmentInsightsSummary;
   liabilities: AccountLiabilityRecord[];
   transactions: TransactionRecord[];
   recurringExpenses: RecurringStream[];
