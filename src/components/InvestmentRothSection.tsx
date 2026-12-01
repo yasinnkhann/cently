@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownUp,
+  ChevronDown,
+  ChevronUp,
   Coins,
   Landmark,
   Layers,
@@ -59,6 +61,51 @@ const ASSET_MIX_COLORS: Record<string, string> = {
   Crypto: "bg-orange-500",
   Other: "bg-slate-400",
 };
+
+function formatInvestmentTxLabel(tx: InvestmentTransactionRecord): string {
+  let raw = tx.name.trim();
+  // Strip noisy Fidelity suffixes and prospectus boilerplate
+  raw = raw
+    .replace(/\s*\(Cash\)\s*$/i, "")
+    .replace(/\s+PROSPECTUS\s+UNDER\s+SEPARATE\s+COVER\b/gi, "")
+    .replace(/\s*\([A-Z]{1,6}\)\s*$/g, "")
+    .trim();
+
+  // Deduplicate repeated fund names like "FIDELITY 500 INDEX FUND - YOU BOUGHT FIDELITY 500 INDEX FUND"
+  const dashIdx = raw.indexOf(" - ");
+  if (dashIdx > 0) {
+    const prefix = raw.slice(0, dashIdx).trim();
+    const suffix = raw.slice(dashIdx + 3).trim();
+    const cleanedSuffix = suffix
+      .replace(/^YOU BOUGHT\s*/i, "")
+      .replace(/^YOU SOLD\s*/i, "")
+      .replace(/^DIVIDEND RECEIVED\s*/i, "")
+      .replace(/^REINVESTMENT\s*/i, "")
+      .trim();
+
+    if (
+      cleanedSuffix.toLowerCase() === prefix.toLowerCase() ||
+      cleanedSuffix.toLowerCase().startsWith(prefix.toLowerCase())
+    ) {
+      raw = prefix;
+    } else if (/^DIVIDEND RECEIVED/i.test(suffix)) {
+      raw = `${prefix} Dividend`;
+    } else if (/^REINVESTMENT/i.test(suffix)) {
+      raw = `${prefix} Reinvestment`;
+    }
+  }
+
+  if (raw === raw.toUpperCase() && raw.length > 5) {
+    raw = raw
+      .toLowerCase()
+      .replace(/\b\w/g, (ch) => ch.toUpperCase())
+      .replace(/\bIrs\b/g, "IRS")
+      .replace(/\bIra\b/g, "IRA")
+      .replace(/\bEtf\b/g, "ETF");
+  }
+
+  return raw || tx.name;
+}
 
 export default function InvestmentRothSection({
   accounts,
@@ -139,7 +186,8 @@ export default function InvestmentRothSection({
   const [addTaxYear, setAddTaxYear] = useState(String(selectedTaxYear));
   const [submittingEntry, setSubmittingEntry] = useState(false);
 
-  // Activity filter
+  // Activity panel & filter (collapsed by default to keep Accounts page compact)
+  const [activityExpanded, setActivityExpanded] = useState(false);
   const [activityFilter, setActivityFilter] = useState<
     "all" | "contribution" | "dividend" | "trade"
   >("all");
@@ -561,7 +609,14 @@ export default function InvestmentRothSection({
 
               <button
                 type="button"
-                onClick={() => setShowAddForm((prev) => !prev)}
+                onClick={() => {
+                  setShowAddForm(true);
+                  requestAnimationFrame(() =>
+                    document
+                      .getElementById("inv-add-form")
+                      ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+                  );
+                }}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -693,122 +748,6 @@ export default function InvestmentRothSection({
                 </div>
               )}
             </div>
-          ) : null}
-
-          {/* Manual Contribution / Dividend Entry Form */}
-          {showAddForm ? (
-            <form
-              onSubmit={(e) => void handleAddEntry(e)}
-              className="p-4 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-6 gap-3 text-xs"
-            >
-              <div className="sm:col-span-2">
-                <label className="block text-[10px] uppercase text-slate-500 mb-1">Account</label>
-                <select
-                  value={addAccountId}
-                  onChange={(e) => setAddAccountId(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-900 outline-none"
-                >
-                  {visibleInvAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name} {a.mask ? `••${a.mask}` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-[10px] uppercase text-slate-500 mb-1">Type</label>
-                <select
-                  value={addSubtype}
-                  onChange={(e) =>
-                    setAddSubtype(e.target.value as "contribution" | "dividend" | "withdrawal")
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-900 outline-none"
-                >
-                  <option value="contribution">Contribution</option>
-                  <option value="dividend">Dividend</option>
-                  <option value="withdrawal">Withdrawal</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[10px] uppercase text-slate-500 mb-1">Date</label>
-                <input
-                  type="date"
-                  required
-                  value={addDate}
-                  onChange={(e) => setAddDate(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-900 outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] uppercase text-slate-500 mb-1">Amount ($)</label>
-                <input
-                  type="number"
-                  required
-                  min="1"
-                  step="0.01"
-                  placeholder="500"
-                  value={addAmount}
-                  onChange={(e) => setAddAmount(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-slate-900 outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] uppercase text-slate-500 mb-1">Tax Year</label>
-                <select
-                  value={addTaxYear}
-                  disabled={addSubtype !== "contribution"}
-                  onChange={(e) => setAddTaxYear(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-900 outline-none disabled:opacity-50"
-                >
-                  <option value={String(investmentInsights.activeRothTaxYear)}>
-                    {investmentInsights.activeRothTaxYear}
-                  </option>
-                  <option value={String(investmentInsights.activeRothTaxYear - 1)}>
-                    {investmentInsights.activeRothTaxYear - 1}
-                  </option>
-                </select>
-              </div>
-              <div className="sm:col-span-3">
-                <label className="block text-[10px] uppercase text-slate-500 mb-1">
-                  Description (optional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Fidelity Roth ACH Deposit"
-                  value={addName}
-                  onChange={(e) => setAddName(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-900 outline-none"
-                />
-              </div>
-              <div className="sm:col-span-1">
-                <label className="block text-[10px] uppercase text-slate-500 mb-1">
-                  Ticker (opt.)
-                </label>
-                <input
-                  type="text"
-                  placeholder="FXAIX"
-                  value={addTicker}
-                  onChange={(e) => setAddTicker(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-mono uppercase text-slate-900 outline-none"
-                />
-              </div>
-              <div className="sm:col-span-2 flex items-end justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddForm(false)}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submittingEntry}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer disabled:opacity-50"
-                >
-                  {submittingEntry ? "Saving..." : "Save Entry"}
-                </button>
-              </div>
-            </form>
           ) : null}
 
           {/* Principal Basis vs. Tax-Free Growth + Interactive Growth Simulator */}
@@ -1039,195 +978,346 @@ export default function InvestmentRothSection({
         </div>
       ) : null}
 
-      {/* 3. Investment Activity & Dividends Feed */}
-      <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
-              <Coins className="w-5 h-5" />
+      {/* 3. Investment Activity & Dividends Feed (Collapsible compact drawer) */}
+      <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <button
+            type="button"
+            onClick={() => setActivityExpanded((v) => !v)}
+            className="flex items-center gap-2.5 text-left cursor-pointer group"
+          >
+            <div className="w-8 h-8 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+              <Coins className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">
-                Investment Activity &amp; Dividends
-              </h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold text-slate-900 group-hover:text-sky-700 transition-colors">
+                  Investment Activity &amp; Dividends
+                </h3>
+                <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                  {investmentTransactions.length}
+                </span>
+              </div>
               <p className="text-[11px] text-slate-500">
-                Synced contributions, ETF/stock buys, sells, and dividend payouts ({investmentTransactions.length} events)
+                Contributions, buys, sells &amp; dividends
+                {investmentTransactions[0]
+                  ? ` • Latest: ${formatShortDate(investmentTransactions[0].date)} (${formatMoney(
+                      Math.abs(investmentTransactions[0].amount)
+                    )})`
+                  : ""}
               </p>
             </div>
-          </div>
+          </button>
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
-              All-Time Dividends: +{formatMoney(investmentInsights.dividendsAllTime)}
+              Dividends: +{formatMoney(investmentInsights.dividendsAllTime)}
             </span>
             {visibleInvAccounts.length > 0 ? (
               <button
                 type="button"
-                onClick={() => setShowAddForm(true)}
+                onClick={() => setShowAddForm((v) => !v)}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Log Contribution / Dividend
+                Log
               </button>
             ) : null}
+            <button
+              type="button"
+              onClick={() => setActivityExpanded((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200/70 text-xs font-medium text-slate-700 cursor-pointer"
+            >
+              {activityExpanded ? (
+                <>
+                  Hide <ChevronUp className="w-3.5 h-3.5" />
+                </>
+              ) : (
+                <>
+                  Show <ChevronDown className="w-3.5 h-3.5" />
+                </>
+              )}
+            </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex rounded-lg bg-slate-100 border border-slate-200 p-0.5 text-[11px]">
-            {(
-              [
-                ["all", "All"],
-                ["contribution", "Contributions"],
-                ["dividend", "Dividends"],
-                ["trade", "Buys & Sells"],
-              ] as const
-            ).map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => setActivityFilter(val)}
-                className={`px-2.5 py-1 rounded-md cursor-pointer transition-all ${
-                  activityFilter === val
-                    ? "bg-white text-slate-900 font-semibold shadow-2xs"
-                    : "text-slate-500 hover:text-slate-900"
-                }`}
+        {showAddForm ? (
+          <form
+            id="inv-add-form"
+            onSubmit={(e) => void handleAddEntry(e)}
+            className="p-4 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-6 gap-3 text-xs"
+          >
+            <div className="sm:col-span-2">
+              <label className="block text-[10px] uppercase text-slate-500 mb-1">Account</label>
+              <select
+                value={addAccountId}
+                onChange={(e) => setAddAccountId(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-900 outline-none"
               >
-                {label}
+                {visibleInvAccounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} {a.mask ? `••${a.mask}` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[10px] uppercase text-slate-500 mb-1">Type</label>
+              <select
+                value={addSubtype}
+                onChange={(e) =>
+                  setAddSubtype(e.target.value as "contribution" | "dividend" | "withdrawal")
+                }
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-900 outline-none"
+              >
+                <option value="contribution">Contribution</option>
+                <option value="dividend">Dividend</option>
+                <option value="withdrawal">Withdrawal</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[10px] uppercase text-slate-500 mb-1">Date</label>
+              <input
+                type="date"
+                required
+                value={addDate}
+                onChange={(e) => setAddDate(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-900 outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] uppercase text-slate-500 mb-1">Amount ($)</label>
+              <input
+                type="number"
+                required
+                min="1"
+                step="0.01"
+                placeholder="500"
+                value={addAmount}
+                onChange={(e) => setAddAmount(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-slate-900 outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] uppercase text-slate-500 mb-1">Tax Year</label>
+              <select
+                value={addTaxYear}
+                disabled={addSubtype !== "contribution"}
+                onChange={(e) => setAddTaxYear(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-900 outline-none disabled:opacity-50"
+              >
+                <option value={String(investmentInsights.activeRothTaxYear)}>
+                  {investmentInsights.activeRothTaxYear}
+                </option>
+                <option value={String(investmentInsights.activeRothTaxYear - 1)}>
+                  {investmentInsights.activeRothTaxYear - 1}
+                </option>
+              </select>
+            </div>
+            <div className="sm:col-span-3">
+              <label className="block text-[10px] uppercase text-slate-500 mb-1">
+                Description (optional)
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. Fidelity Roth ACH Deposit"
+                value={addName}
+                onChange={(e) => setAddName(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-900 outline-none"
+              />
+            </div>
+            <div className="sm:col-span-1">
+              <label className="block text-[10px] uppercase text-slate-500 mb-1">
+                Ticker (opt.)
+              </label>
+              <input
+                type="text"
+                placeholder="FXAIX"
+                value={addTicker}
+                onChange={(e) => setAddTicker(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-mono uppercase text-slate-900 outline-none"
+              />
+            </div>
+            <div className="sm:col-span-2 flex items-end justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 cursor-pointer"
+              >
+                Cancel
               </button>
-            ))}
-          </div>
+              <button
+                type="submit"
+                disabled={submittingEntry}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {submittingEntry ? "Saving..." : "Save Entry"}
+              </button>
+            </div>
+          </form>
+        ) : null}
 
-          <input
-            type="text"
-            value={activitySearch}
-            onChange={(e) => setActivitySearch(e.target.value)}
-            placeholder="Search ticker, account, description..."
-            className="w-full sm:w-64 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 outline-none focus:bg-white focus:border-emerald-400"
-          />
-        </div>
+        {activityExpanded ? (
+          <div className="space-y-3 pt-2 border-t border-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-lg bg-slate-100 border border-slate-200 p-0.5 text-[11px]">
+                {(
+                  [
+                    ["all", "All"],
+                    ["contribution", "Contributions"],
+                    ["dividend", "Dividends"],
+                    ["trade", "Buys & Sells"],
+                  ] as const
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setActivityFilter(val)}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer transition-all ${
+                      activityFilter === val
+                        ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                        : "text-slate-500 hover:text-slate-900"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
 
-        {filteredInvTxs.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-500">
-                  <th className="py-2 pr-3 font-medium">Date</th>
-                  <th className="py-2 px-3 font-medium">Activity</th>
-                  <th className="py-2 px-3 font-medium">Account</th>
-                  <th className="py-2 px-3 font-medium">Type</th>
-                  <th className="py-2 px-3 font-medium text-right">Amount</th>
-                  <th className="py-2 pl-3 font-medium text-right">Tax Year / Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200/70">
-                {filteredInvTxs.map((tx) => {
-                  const isRoth =
-                    (tx.accountSubtype ?? "").toLowerCase().includes("roth") ||
-                    tx.accountName.toLowerCase().includes("roth");
-                  const isContribution =
-                    (tx.subtype ?? "").toLowerCase() === "contribution" ||
-                    ((tx.type === "cash" || tx.type === "transfer") &&
-                      tx.amount < 0 &&
-                      !(tx.subtype ?? "").toLowerCase().includes("dividend") &&
-                      !(tx.subtype ?? "").toLowerCase().includes("interest"));
-                  const effectiveTaxYear = tx.taxYear ?? Number(tx.date.slice(0, 4));
-                  const txMonth = Number(tx.date.slice(5, 7));
-                  const txDay = Number(tx.date.slice(8, 10));
-                  const canReassignTaxYear =
-                    isRoth && isContribution && (txMonth < 4 || (txMonth === 4 && txDay <= 15) || tx.taxYear !== null);
-                  const txYearNum = Number(tx.date.slice(0, 4));
+              <input
+                type="text"
+                value={activitySearch}
+                onChange={(e) => setActivitySearch(e.target.value)}
+                placeholder="Filter ticker, account, type..."
+                className="w-full sm:w-56 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 outline-none focus:bg-white focus:border-emerald-400"
+              />
+            </div>
 
-                  return (
-                    <tr key={tx.id}>
-                      <td className="py-2.5 pr-3 font-mono text-slate-500 whitespace-nowrap">
-                        {formatShortDate(tx.date)}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="font-medium text-slate-900">
-                          {tx.ticker ? (
-                            <span className="font-mono font-semibold text-sky-700 mr-1.5">
-                              {tx.ticker}
-                            </span>
-                          ) : null}
-                          {tx.name}
-                        </div>
-                        {tx.quantity !== 0 && tx.price > 0 ? (
-                          <div className="text-[10px] font-mono text-slate-500">
-                            {Math.abs(tx.quantity).toLocaleString("en-US", {
-                              maximumFractionDigits: 4,
-                            })}{" "}
-                            sh @ {formatMoney(tx.price)}
-                          </div>
-                        ) : null}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1">
-                          <Landmark className="w-3 h-3 text-slate-400" />
-                          {tx.accountName}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] capitalize">
-                          {tx.subtype || tx.type}
-                        </span>
-                      </td>
-                      <td
-                        className={`py-2.5 px-3 text-right font-mono font-semibold whitespace-nowrap ${
-                          tx.amount < 0 ? "text-emerald-700" : "text-slate-900"
-                        }`}
-                      >
-                        {formatMoney(Math.abs(tx.amount))}
-                      </td>
-                      <td className="py-2.5 pl-3 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          {canReassignTaxYear ? (
-                            <select
-                              aria-label={`Tax year for ${tx.name}`}
-                              disabled={updatingTxId === tx.id}
-                              value={effectiveTaxYear}
-                              onChange={(e) =>
-                                void handleReassignTaxYear(tx.id, Number(e.target.value))
-                              }
-                              className="px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 font-mono text-[11px] text-slate-700 cursor-pointer"
-                            >
-                              <option value={txYearNum}>{txYearNum}</option>
-                              <option value={txYearNum - 1}>{txYearNum - 1}</option>
-                            </select>
-                          ) : isRoth && isContribution ? (
-                            <span className="font-mono text-[10px] text-slate-500">
-                              TY {effectiveTaxYear}
-                            </span>
-                          ) : null}
-
-                          {tx.source === "manual" ? (
-                            <button
-                              type="button"
-                              disabled={updatingTxId === tx.id}
-                              onClick={() => void handleDeleteManualTx(tx.id)}
-                              title="Delete manual entry"
-                              className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          ) : null}
-                        </div>
-                      </td>
+            {filteredInvTxs.length > 0 ? (
+              <div className="max-h-72 overflow-y-auto overflow-x-auto rounded-xl border border-slate-200/80">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 bg-slate-50 z-10">
+                    <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-500">
+                      <th className="py-2 pl-3 pr-2 font-medium">Date</th>
+                      <th className="py-2 px-2 font-medium">Activity</th>
+                      <th className="py-2 px-2 font-medium">Account</th>
+                      <th className="py-2 px-2 font-medium">Type</th>
+                      <th className="py-2 px-2 font-medium text-right">Amount</th>
+                      <th className="py-2 pl-2 pr-3 font-medium text-right">Tax Yr</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/70">
+                    {filteredInvTxs.map((tx) => {
+                      const isRoth =
+                        (tx.accountSubtype ?? "").toLowerCase().includes("roth") ||
+                        tx.accountName.toLowerCase().includes("roth");
+                      const isContribution =
+                        (tx.subtype ?? "").toLowerCase() === "contribution" ||
+                        ((tx.type === "cash" || tx.type === "transfer") &&
+                          tx.amount < 0 &&
+                          !(tx.subtype ?? "").toLowerCase().includes("dividend") &&
+                          !(tx.subtype ?? "").toLowerCase().includes("interest"));
+                      const effectiveTaxYear = tx.taxYear ?? Number(tx.date.slice(0, 4));
+                      const txMonth = Number(tx.date.slice(5, 7));
+                      const txDay = Number(tx.date.slice(8, 10));
+                      const canReassignTaxYear =
+                        isRoth &&
+                        isContribution &&
+                        (txMonth < 4 || (txMonth === 4 && txDay <= 15) || tx.taxYear !== null);
+                      const txYearNum = Number(tx.date.slice(0, 4));
+                      const cleanLabel = formatInvestmentTxLabel(tx);
+
+                      return (
+                        <tr key={tx.id} className="hover:bg-slate-50/70">
+                          <td className="py-1.5 pl-3 pr-2 font-mono text-slate-500 whitespace-nowrap">
+                            {formatShortDate(tx.date)}
+                          </td>
+                          <td className="py-1.5 px-2 max-w-[340px]" title={tx.name}>
+                            <div className="flex items-center gap-1.5 truncate">
+                              {tx.ticker ? (
+                                <span className="font-mono font-semibold text-sky-700 shrink-0">
+                                  {tx.ticker}
+                                </span>
+                              ) : null}
+                              <span className="font-medium text-slate-900 truncate">
+                                {cleanLabel}
+                              </span>
+                              {tx.quantity !== 0 && tx.price > 0 ? (
+                                <span className="text-[10px] font-mono text-slate-500 shrink-0">
+                                  ({Math.abs(tx.quantity).toLocaleString("en-US", {
+                                    maximumFractionDigits: 3,
+                                  })}{" "}
+                                  @ {formatMoney(tx.price)})
+                                </span>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="py-1.5 px-2 text-slate-600 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1">
+                              <Landmark className="w-3 h-3 text-slate-400" />
+                              {tx.accountName}
+                            </span>
+                          </td>
+                          <td className="py-1.5 px-2 whitespace-nowrap">
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] capitalize">
+                              {tx.subtype || tx.type}
+                            </span>
+                          </td>
+                          <td
+                            className={`py-1.5 px-2 text-right font-mono font-semibold whitespace-nowrap ${
+                              tx.amount < 0 ? "text-emerald-700" : "text-slate-900"
+                            }`}
+                          >
+                            {formatMoney(Math.abs(tx.amount))}
+                          </td>
+                          <td className="py-1.5 pl-2 pr-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              {canReassignTaxYear ? (
+                                <select
+                                  aria-label={`Tax year for ${tx.name}`}
+                                  disabled={updatingTxId === tx.id}
+                                  value={effectiveTaxYear}
+                                  onChange={(e) =>
+                                    void handleReassignTaxYear(tx.id, Number(e.target.value))
+                                  }
+                                  className="px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 font-mono text-[11px] text-slate-700 cursor-pointer"
+                                >
+                                  <option value={txYearNum}>{txYearNum}</option>
+                                  <option value={txYearNum - 1}>{txYearNum - 1}</option>
+                                </select>
+                              ) : isRoth && isContribution ? (
+                                <span className="font-mono text-[10px] text-slate-500">
+                                  TY {effectiveTaxYear}
+                                </span>
+                              ) : null}
+
+                              {tx.source === "manual" ? (
+                                <button
+                                  type="button"
+                                  disabled={updatingTxId === tx.id}
+                                  onClick={() => void handleDeleteManualTx(tx.id)}
+                                  title="Delete manual entry"
+                                  className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              ) : null}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-1 text-xs text-slate-500">
+                <ArrowDownUp className="w-4 h-4 text-slate-400 mx-auto" />
+                <p>No matching investment events.</p>
+              </div>
+            )}
           </div>
-        ) : (
-          <div className="p-5 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-1 text-xs text-slate-500">
-            <ArrowDownUp className="w-5 h-5 text-slate-400 mx-auto" />
-            <p className="font-medium text-slate-700">No synced investment transactions yet</p>
-            <p>
-              Click <strong>Sync Banks</strong> after connecting Fidelity to fetch contributions, buys, sells, and dividends—or click <strong>Log Entry</strong> above to record one manually.
-            </p>
-          </div>
-        )}
+        ) : null}
       </div>
     </div>
   );
