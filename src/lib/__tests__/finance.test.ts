@@ -39,6 +39,7 @@ import {
   findMatchingTransactionsForMerchantKey,
   findMatchingTransactionsForRule,
 } from "@/lib/rulePreview";
+import { computeReviewQueue, matchSameMerchantRefundCategory } from "@/lib/refundMatcher";
 import { getCancellationLink } from "@/lib/cancelLinks";
 import { parseBankCsv } from "@/lib/csv";
 import { getDb, resetDbForTests } from "@/lib/db";
@@ -1055,5 +1056,105 @@ describe("Rocket Money Parity Features (Splits, Rollover, Safe to Spend, Net Wor
     const hondaByKey = findMatchingTransactionsForMerchantKey(txs, "honda financial");
     expect(hondaByKey.totalMatches).toBe(2);
     expect(findMatchingTransactionsForRule(txs, "a").totalMatches).toBe(0);
+  });
+
+  it("routes auto loans/leases to Loans & Debt, auto-nets merchant refunds, and flags P2P payback matches for review", async () => {
+    // 1. Auto lease/loan Plaid CAR_PAYMENT & Honda PMT route to Loans & Debt instead of Transportation
+    const hondaLease = categorizeTransaction({
+      name: "HONDA PMT C26306 2X5DTE6TL9NBH6N YASIN KHAN",
+      merchantName: "Honda Financial Services",
+      amount: 315.2,
+      plaidPrimary: "LOAN_PAYMENTS",
+      plaidDetailed: "LOAN_PAYMENTS_CAR_PAYMENT",
+    });
+    expect(hondaLease.category).toBe("Loans & Debt");
+    expect(hondaLease.isTransfer).toBe(false);
+
+    // 2. Merchant return auto-detects suggestedOffsetCategory without inflating Income
+    const zaraReturn = categorizeTransaction({
+      name: "ZARA USA #412",
+      amount: -85.0,
+      plaidPrimary: "GENERAL_MERCHANDISE",
+    });
+    expect(zaraReturn.category).toBe("Income");
+    expect(zaraReturn.suggestedOffsetCategory).toBe("Shopping");
+
+    // True payroll / deposit never gets treated as a refund offset
+    const payroll = categorizeTransaction({
+      name: "ACME TECH DIRECT DEP PAYROLL",
+      amount: -3250,
+    });
+    expect(payroll.category).toBe("Income");
+    expect(payroll.suggestedOffsetCategory ?? null).toBeNull();
+
+    // 3. Niche merchant refund matches prior purchase from same normalizedMerchant in recategorize
+    const memClient = createClient({ url: ":memory:" });
+    resetDbForTests(memClient);
+    await getDb();
+    const now = Date.now();
+
+    await memClient.execute({
+      sql: "INSERT INTO plaid_items (id, item_id, institution_name, access_token_enc, status, is_demo, created_at) VALUES ('i_ref', 'pi_ref', 'Chase', 'enc', 'active', 0, ?)",
+      args: [now],
+    });
+    await memClient.execute({
+      sql: "INSERT INTO accounts (id, item_id, name, type, current_balance, updated_at) VALUES ('a_ref', 'i_ref', 'Chase Checking', 'depository', 4000, ?)",
+      args: [now],
+    });
+    await memClient.execute({
+      sql: `INSERT INTO transactions (id, account_id, date, name, merchant_name, normalized_merchant, amount, category, plaid_primary_category, plaid_detailed_category, pending, is_transfer, is_excluded, source, created_at, updated_at)
+            VALUES ('tx_honda', 'a_ref', '2026-11-03', 'HONDA PMT C26306', 'Honda Financial Services', 'honda financial services', 315.20, 'Transportation', 'LOAN_PAYMENTS', 'LOAN_PAYMENTS_CAR_PAYMENT', 0, 0, 0, 'plaid', ?, ?)`,
+      args: [now, now],
+    });
+    await memClient.execute({
+      sql: `INSERT INTO transactions (id, account_id, date, name, merchant_name, normalized_merchant, amount, category, pending, is_transfer, is_excluded, source, created_at, updated_at)
+            VALUES ('tx_boutique_buy', 'a_ref', '2026-11-05', 'LOCAL BOUTIQUE SF', 'Local Boutique', 'local boutique', 90.00, 'Shopping', 0, 0, 0, 'plaid', ?, ?)`,
+      args: [now, now],
+    });
+    await memClient.execute({
+      sql: `INSERT INTO transactions (id, account_id, date, name, merchant_name, normalized_merchant, amount, category, pending, is_transfer, is_excluded, source, created_at, updated_at)
+            VALUES ('tx_boutique_ret', 'a_ref', '2026-11-12', 'LOCAL BOUTIQUE SF', 'Local Boutique', 'local boutique', -90.00, 'Income', 0, 0, 0, 'plaid', ?, ?)`,
+      args: [now, now],
+    });
+
+    const summary = await recategorizeAutoTransactions();
+    expect(summary.updated).toBeGreaterThanOrEqual(2);
+
+    const payload = await loadDashboardPayload("2026-11");
+    const updatedHonda = payload.transactions.find((t) => t.id === "tx_honda");
+    const updatedReturn = payload.transactions.find((t) => t.id === "tx_boutique_ret");
+    expect(updatedHonda?.category).toBe("Loans & Debt");
+    expect(updatedReturn?.offsetCategory).toBe("Shopping");
+    // $90 boutique purchase minus $90 boutique return = $0 Shopping, $0 Income inflation
+    expect(payload.currentMonth.income).toBe(0);
+    expect(payload.currentMonth.spending).toBeCloseTo(315.2, 2);
+
+    // 4. Same-merchant helper & Needs Review P2P payback + uncategorized detection
+    expect(
+      matchSameMerchantRefundCategory(
+        { normalizedMerchant: "local boutique", date: "2026-11-12", amount: -90 },
+        [
+          {
+            id: "e1",
+            date: "2026-11-05",
+            merchantName: "Local Boutique",
+            name: "LOCAL BOUTIQUE",
+            normalizedMerchant: "local boutique",
+            amount: 90,
+            category: "Shopping",
+            isTransfer: false,
+            isExcluded: false,
+          },
+        ]
+      )
+    ).toBe("Shopping");
+
+    const review = computeReviewQueue([
+      makeTx({ id: "r_exp", date: "2026-11-10", name: "SUSHI RAN", merchantName: "Sushi Ran", amount: 80, category: "Dining" }),
+      makeTx({ id: "r_p2p", date: "2026-11-11", name: "VENMO FROM ALEX", merchantName: "Venmo", amount: -40, category: "Income" }),
+      makeTx({ id: "r_oth", date: "2026-11-14", name: "MYSTERY VENDOR", merchantName: "Mystery Vendor", amount: 42, category: "Other" }),
+    ]);
+    expect(review.map((r) => r.kind)).toEqual(["refund_match", "uncategorized"]);
+    expect(review[0].suggestedOffsetCategory).toBe("Dining");
   });
 });

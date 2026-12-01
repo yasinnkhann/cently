@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -29,6 +29,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { getCategoryColor, type CategoryName, type DashboardPayload } from "@/types/finance";
+import { computeReviewQueue } from "@/lib/refundMatcher";
 import { formatCurrency, formatShortDate } from "@/lib/format";
 import {
   CashFlowBarChart,
@@ -60,6 +61,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
   const [txSearchJump, setTxSearchJump] = useState<string>("");
   const [txScopeJump, setTxScopeJump] = useState<"month" | "all" | undefined>(undefined);
   const [txEditIdJump, setTxEditIdJump] = useState<string | null>(null);
+  const [txReviewJump, setTxReviewJump] = useState(false);
   const [budgetInspectJump, setBudgetInspectJump] = useState<CategoryName | null>(null);
   const [recurringHighlightKey, setRecurringHighlightKey] = useState<string | null>(null);
   const [syncingAll, setSyncingAll] = useState(false);
@@ -162,12 +164,14 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
       search?: string;
       scope?: "month" | "all";
       openTxId?: string | null;
+      openReview?: boolean;
     }) => {
       setTxCategoryJump(opts?.category ?? "ALL");
       setTxTagJump(opts?.tag ?? "ALL");
       setTxSearchJump(opts?.search ?? "");
       setTxScopeJump(opts?.scope);
       setTxEditIdJump(opts?.openTxId ?? null);
+      setTxReviewJump(Boolean(opts?.openReview));
       setActiveTab("transactions");
     },
     []
@@ -181,6 +185,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
       if (txSearchJump !== "") setTxSearchJump("");
       if (txScopeJump !== undefined) setTxScopeJump(undefined);
       if (txEditIdJump !== null) setTxEditIdJump(null);
+      if (txReviewJump) setTxReviewJump(false);
     }
     if (activeTab !== "budgets" && budgetInspectJump !== null) {
       setBudgetInspectJump(null);
@@ -195,6 +200,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
     txSearchJump,
     txScopeJump,
     txEditIdJump,
+    txReviewJump,
     budgetInspectJump,
     recurringHighlightKey,
   ]);
@@ -227,6 +233,11 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
     (i) => !i.isDemo && i.itemId !== "manual_item" && i.itemId !== "csv_imports_item"
   ).length;
 
+  const reviewCount = useMemo(
+    () => computeReviewQueue(data.transactions).length,
+    [data.transactions]
+  );
+
   const navItems: Array<{
     id: TabId;
     label: string;
@@ -234,7 +245,12 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
     badge?: number;
   }> = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
-    { id: "transactions", label: "Transactions", icon: ListFilter },
+    {
+      id: "transactions",
+      label: "Transactions",
+      icon: ListFilter,
+      badge: reviewCount > 0 ? reviewCount : undefined,
+    },
     {
       id: "recurring",
       label: "Recurring & Bills",
@@ -308,9 +324,9 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                   <span>{item.label}</span>
                 </span>
                 {item.badge ? (
-                  <span
+                    <span
                     className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
-                      item.id === "recurring"
+                      item.id === "recurring" || item.id === "transactions"
                         ? "bg-amber-100 text-amber-700"
                         : "bg-emerald-50 text-emerald-700"
                     }`}
@@ -684,59 +700,70 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
               </div>
 
               {/* Smart Alerts & Insights Strip */}
-              {data.alerts.length > 0 ? (
+              {data.alerts.length > 0 || reviewCount > 0 ? (
                 <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-2.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
                       <Bell className="w-4 h-4 text-amber-600" />
                       <span>Alerts &amp; Insights ({data.alerts.length})</span>
                     </div>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
-                    {data.alerts.map((al) => (
+                    {reviewCount > 0 ? (
                       <button
-                        key={al.id}
                         type="button"
-                        onClick={() => {
-                          if (al.targetTab === "budgets" && al.targetCategory) {
-                            setBudgetInspectJump(al.targetCategory);
-                            setActiveTab("budgets");
-                          } else if (al.targetTab === "transactions") {
-                            jumpToTransactions({
-                              search: al.targetSearch,
-                              openTxId: al.targetTxId,
-                            });
-                          } else if (al.targetTab === "recurring") {
-                            setRecurringHighlightKey(al.targetMerchantKey ?? null);
-                            setActiveTab("recurring");
-                          } else {
-                            setActiveTab(al.targetTab);
-                          }
-                        }}
-                        className={`text-left p-3 rounded-xl border text-xs transition-colors cursor-pointer ${
-                          al.severity === "danger"
-                            ? "bg-rose-50 border-rose-300 hover:bg-rose-100/80"
-                            : al.severity === "warning"
-                              ? "bg-amber-50/80 border-amber-200 hover:bg-amber-100/80"
-                              : "bg-sky-50/80 border-sky-200 hover:bg-sky-100/80"
-                        }`}
+                        onClick={() => jumpToTransactions({ openReview: true })}
+                        className="px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-[11px] font-medium cursor-pointer transition-colors"
                       >
-                        <div className="font-semibold text-slate-900 flex items-center gap-1.5">
-                          <AlertTriangle
-                            className={`w-3.5 h-3.5 shrink-0 ${
-                              al.severity === "danger"
-                                ? "text-rose-600"
-                                : al.severity === "warning"
-                                  ? "text-amber-700"
-                                  : "text-sky-600"
-                            }`}
-                          />
-                          <span className="truncate">{al.title}</span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5 truncate">{al.detail}</div>
+                        Review {reviewCount} item{reviewCount === 1 ? "" : "s"} →
                       </button>
-                    ))}
+                    ) : null}
                   </div>
+                  {data.alerts.length > 0 ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+                      {data.alerts.map((al) => (
+                        <button
+                          key={al.id}
+                          type="button"
+                          onClick={() => {
+                            if (al.targetTab === "budgets" && al.targetCategory) {
+                              setBudgetInspectJump(al.targetCategory);
+                              setActiveTab("budgets");
+                            } else if (al.targetTab === "transactions") {
+                              jumpToTransactions({
+                                search: al.targetSearch,
+                                openTxId: al.targetTxId,
+                              });
+                            } else if (al.targetTab === "recurring") {
+                              setRecurringHighlightKey(al.targetMerchantKey ?? null);
+                              setActiveTab("recurring");
+                            } else {
+                              setActiveTab(al.targetTab);
+                            }
+                          }}
+                          className={`text-left p-3 rounded-xl border text-xs transition-colors cursor-pointer ${
+                            al.severity === "danger"
+                              ? "bg-rose-50 border-rose-300 hover:bg-rose-100/80"
+                              : al.severity === "warning"
+                                ? "bg-amber-50/80 border-amber-200 hover:bg-amber-100/80"
+                                : "bg-sky-50/80 border-sky-200 hover:bg-sky-100/80"
+                          }`}
+                        >
+                          <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+                            <AlertTriangle
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                al.severity === "danger"
+                                  ? "text-rose-600"
+                                  : al.severity === "warning"
+                                    ? "text-amber-700"
+                                    : "text-sky-600"
+                              }`}
+                            />
+                            <span className="truncate">{al.title}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5 truncate">{al.detail}</div>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -997,6 +1024,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
               initialSearchFilter={txSearchJump}
               initialScope={txScopeJump}
               initialEditTxId={txEditIdJump}
+              initialReviewOpen={txReviewJump}
               onConsumeInitialEditTx={() => setTxEditIdJump(null)}
               onRefresh={() => refreshData()}
               onNotify={notify}

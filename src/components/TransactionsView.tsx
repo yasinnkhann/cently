@@ -39,6 +39,7 @@ import {
   findMatchingTransactionsForMerchantKey,
   findMatchingTransactionsForRule,
 } from "@/lib/rulePreview";
+import { computeReviewQueue, type ReviewItem } from "@/lib/refundMatcher";
 
 interface TransactionsViewProps {
   transactions: TransactionRecord[];
@@ -53,6 +54,7 @@ interface TransactionsViewProps {
   initialSearchFilter?: string;
   initialScope?: "month" | "all";
   initialEditTxId?: string | null;
+  initialReviewOpen?: boolean;
   onConsumeInitialEditTx?: () => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
@@ -91,6 +93,7 @@ export default function TransactionsView({
   initialSearchFilter = "",
   initialScope,
   initialEditTxId = null,
+  initialReviewOpen = false,
   onConsumeInitialEditTx,
   onRefresh,
   onNotify,
@@ -99,6 +102,9 @@ export default function TransactionsView({
   const [scope, setScope] = useState<"month" | "all">(
     initialScope ?? (initialTagFilter !== "ALL" ? "all" : "month")
   );
+  const [reviewOpen, setReviewOpen] = useState(initialReviewOpen);
+  const [reviewCatDraft, setReviewCatDraft] = useState<Record<string, CategoryName>>({});
+  const [reviewSavingId, setReviewSavingId] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<"all" | "expense" | "income" | "transfer">("all");
   const [categoryFilter, setCategoryFilter] = useState<CategoryName | "ALL">(initialCategoryFilter);
   const [accountFilter, setAccountFilter] = useState<string>("ALL");
@@ -317,6 +323,41 @@ export default function TransactionsView({
         : null,
     [rulesManagerOpen, newRulePattern, transactions]
   );
+
+  const reviewItems = useMemo(() => computeReviewQueue(transactions), [transactions]);
+
+  const handleResolveReview = async (
+    item: ReviewItem,
+    payload: {
+      category: CategoryName;
+      offsetCategory?: CategoryName | null;
+      isTransfer?: boolean;
+      applyRuleToMerchant?: boolean;
+    },
+    successMsg: string
+  ) => {
+    setReviewSavingId(item.id);
+    try {
+      const res = await fetch(`/api/transactions/${item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || "Failed to update transaction");
+      await onRefresh();
+      onNotify(
+        payload.applyRuleToMerchant && body.backfilled > 1
+          ? `${successMsg} (rule applied across ${body.backfilled} matching rows)`
+          : successMsg,
+        "success"
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Could not update item", "error");
+    } finally {
+      setReviewSavingId(null);
+    }
+  };
 
   useEffect(() => {
     if (!initialEditTxId) return;
@@ -667,6 +708,24 @@ export default function TransactionsView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {reviewItems.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setReviewOpen((v) => !v)}
+                className={`px-2.5 py-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  reviewOpen
+                    ? "bg-amber-100 border-amber-400 text-amber-900"
+                    : "bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-800"
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                <span>Needs Review</span>
+                <span className="px-1.5 py-0.2 rounded-full bg-amber-200/80 text-amber-900 text-[10px] font-mono font-bold">
+                  {reviewItems.length}
+                </span>
+              </button>
+            ) : null}
+
             <button
               type="button"
               onClick={() => setRulesManagerOpen(true)}
@@ -918,6 +977,168 @@ export default function TransactionsView({
           </div>
         ) : null}
       </div>
+
+      {/* Needs Review Queue Card (Refund / P2P Payback Matches & Uncategorized Items) */}
+      {reviewOpen && reviewItems.length > 0 ? (
+        <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-300/90 shadow-xs space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-amber-600" />
+              <div>
+                <h3 className="text-xs font-bold text-slate-900">
+                  Needs Review ({reviewItems.length})
+                </h3>
+                <p className="text-[11px] text-slate-600">
+                  Quick-confirm possible refund/reimbursement matches or categorize &quot;Other&quot; charges in 1 click.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setReviewOpen(false)}
+              className="p-1 rounded-lg text-slate-500 hover:bg-amber-100 hover:text-slate-900 cursor-pointer"
+              title="Collapse review queue"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
+            {reviewItems.slice(0, 8).map((item) => {
+              const tx = item.transaction;
+              const isBusy = reviewSavingId === item.id;
+              const pickedCat = reviewCatDraft[item.id] ?? "Personal";
+              return (
+                <div
+                  key={item.id}
+                  className="p-3 rounded-xl bg-white border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => openEditor(tx)}
+                        className="font-semibold text-slate-900 hover:text-emerald-700 hover:underline truncate cursor-pointer"
+                      >
+                        {tx.merchantName || tx.name}
+                      </button>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
+                          item.kind === "refund_match"
+                            ? "bg-teal-50 border border-teal-200 text-teal-700"
+                            : "bg-amber-50 border border-amber-200 text-amber-700"
+                        }`}
+                      >
+                        {item.kind === "refund_match" ? "Possible Refund / Split" : "Uncategorized"}
+                      </span>
+                      <span className="font-mono font-bold text-slate-900">
+                        {tx.amount < 0
+                          ? `+${formatCurrency(Math.abs(tx.amount))}`
+                          : `-${formatCurrency(tx.amount)}`}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {formatShortDate(tx.date)} • {tx.accountName} • {item.reason}
+                    </div>
+                  </div>
+
+                  {item.kind === "refund_match" && item.suggestedOffsetCategory ? (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          void handleResolveReview(
+                            item,
+                            {
+                              category: "Income",
+                              offsetCategory: item.suggestedOffsetCategory,
+                              applyRuleToMerchant: false,
+                            },
+                            `Netted ${tx.merchantName || tx.name} against ${item.suggestedOffsetCategory}`
+                          )
+                        }
+                        className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Net vs {item.suggestedOffsetCategory}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          void handleResolveReview(
+                            item,
+                            { category: "Income", offsetCategory: null, applyRuleToMerchant: false },
+                            `Confirmed ${tx.merchantName || tx.name} as Income`
+                          )
+                        }
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] cursor-pointer disabled:opacity-50"
+                      >
+                        Keep Income
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <select
+                        value={pickedCat}
+                        onChange={(e) =>
+                          setReviewCatDraft((prev) => ({
+                            ...prev,
+                            [item.id]: e.target.value as CategoryName,
+                          }))
+                        }
+                        className="px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-300 text-[11px] text-slate-800 outline-none"
+                      >
+                        {allCategories
+                          .filter((c) => c !== "Income" && c !== "Other")
+                          .map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          void handleResolveReview(
+                            item,
+                            {
+                              category: pickedCat,
+                              isTransfer: pickedCat === "Transfer",
+                              applyRuleToMerchant: true,
+                            },
+                            `Categorized ${tx.merchantName || tx.name} as ${pickedCat}`
+                          )
+                        }
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>Save &amp; Rule</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          void handleResolveReview(
+                            item,
+                            { category: "Other", applyRuleToMerchant: false },
+                            `Confirmed ${tx.merchantName || tx.name}`
+                          )
+                        }
+                        className="px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] cursor-pointer disabled:opacity-50"
+                      >
+                        Keep Other
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
 
       {/* Transaction Table */}
       <div className="rounded-2xl bg-white shadow-xs border border-slate-200/90 overflow-hidden">

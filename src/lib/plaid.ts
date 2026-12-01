@@ -11,7 +11,16 @@ import {
 } from "plaid";
 import { getDb } from "@/lib/db";
 import { decryptSecret } from "@/lib/crypto";
-import { categorizeTransaction, normalizeMerchant } from "@/lib/categorizer";
+import {
+  categorizeTransaction,
+  isLikelyTrueIncomeDescriptor,
+  normalizeMerchant,
+} from "@/lib/categorizer";
+import {
+  isConsumerP2PText,
+  matchSameMerchantRefundCategory,
+  type ExpenseMatchCandidate,
+} from "@/lib/refundMatcher";
 import type { CategoryName, CategoryRule, PlaidStatusInfo } from "@/types/finance";
 
 export function getPlaidEnv(): "sandbox" | "production" {
@@ -308,6 +317,26 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
     }
 
     const rules = await loadCategoryRules();
+    const expRes = await db.execute(`
+      SELECT id, date, merchant_name, name, normalized_merchant, amount, category, user_category, is_transfer, is_excluded
+      FROM transactions
+      WHERE amount > 0 AND is_transfer = 0 AND is_excluded = 0
+      ORDER BY date DESC
+      LIMIT 800
+    `);
+    const recentExpenses: ExpenseMatchCandidate[] = expRes.rows.map((r) => ({
+      id: String(r.id),
+      date: String(r.date),
+      merchantName: r.merchant_name ? String(r.merchant_name) : null,
+      name: String(r.name),
+      normalizedMerchant: String(r.normalized_merchant),
+      amount: Number(r.amount),
+      category: String(r.category) as CategoryName,
+      userCategory: r.user_category ? (String(r.user_category) as CategoryName) : null,
+      isTransfer: Number(r.is_transfer) === 1,
+      isExcluded: Number(r.is_excluded) === 1,
+    }));
+
     const now = Date.now();
 
     const upsertTx = async (tx: Transaction) => {
@@ -317,6 +346,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
       const merchant = normalizeMerchant(tx.name, tx.merchant_name);
       const pfcPrimary = tx.personal_finance_category?.primary ?? null;
       const pfcDetailed = tx.personal_finance_category?.detailed ?? null;
+      const text = `${tx.merchant_name ?? ""} ${tx.name}`.trim();
 
       const catResult = categorizeTransaction({
         name: tx.name,
@@ -329,16 +359,45 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
 
       const txInternalId = `tx_${crypto.createHash("sha256").update(tx.transaction_id).digest("hex").slice(0, 16)}`;
 
+      let autoOffsetCategory: CategoryName | null = null;
+      if (tx.amount < 0 && !catResult.isTransfer) {
+        autoOffsetCategory = catResult.suggestedOffsetCategory ?? null;
+        if (
+          !autoOffsetCategory &&
+          (pfcPrimary ?? "").toUpperCase() !== "INCOME" &&
+          !isLikelyTrueIncomeDescriptor(text) &&
+          !isConsumerP2PText(text)
+        ) {
+          autoOffsetCategory = matchSameMerchantRefundCategory(
+            { normalizedMerchant: merchant.key, date: tx.date, amount: tx.amount },
+            recentExpenses
+          );
+        }
+      } else if (tx.amount > 0 && !catResult.isTransfer) {
+        recentExpenses.push({
+          id: txInternalId,
+          date: tx.date,
+          merchantName: tx.merchant_name || merchant.display,
+          name: tx.name,
+          normalizedMerchant: merchant.key,
+          amount: tx.amount,
+          category: catResult.category,
+          userCategory: null,
+          isTransfer: false,
+          isExcluded: false,
+        });
+      }
+
       await db.execute({
         sql: `
           INSERT INTO transactions (
             id, account_id, plaid_transaction_id, date, authorized_date,
             name, merchant_name, normalized_merchant, amount, iso_currency_code,
             category, plaid_primary_category, plaid_detailed_category,
-            pending, is_transfer, is_excluded, user_category, notes, source,
+            pending, is_transfer, is_excluded, user_category, offset_category, notes, source,
             created_at, updated_at
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, 'plaid', ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, NULL, 'plaid', ?, ?)
           ON CONFLICT(plaid_transaction_id) DO UPDATE SET
             date = excluded.date,
             authorized_date = excluded.authorized_date,
@@ -351,6 +410,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
             pending = excluded.pending,
             category = CASE WHEN transactions.user_category IS NOT NULL THEN transactions.user_category ELSE excluded.category END,
             is_transfer = CASE WHEN transactions.user_category IS NOT NULL THEN transactions.is_transfer ELSE excluded.is_transfer END,
+            offset_category = CASE WHEN transactions.user_category IS NOT NULL OR transactions.offset_category IS NOT NULL THEN transactions.offset_category ELSE excluded.offset_category END,
             updated_at = excluded.updated_at
         `,
         args: [
@@ -369,6 +429,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
           pfcDetailed,
           tx.pending ? 1 : 0,
           catResult.isTransfer ? 1 : 0,
+          autoOffsetCategory,
           now,
           now,
         ],
