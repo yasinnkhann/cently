@@ -1,0 +1,81 @@
+import { NextResponse } from "next/server";
+import { getDb } from "@/lib/db";
+
+export const dynamic = "force-dynamic";
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const body = (await request.json()) as {
+      status?: "active" | "canceled" | "dismissed";
+      amount?: number;
+      nextDueDate?: string;
+      cancelUrl?: string | null;
+    };
+
+    const db = await getDb();
+    const existing = await db.execute({
+      sql: "SELECT id, status, amount, next_due_date, cancel_url FROM manual_recurring WHERE id = ?",
+      args: [id],
+    });
+    if (existing.rows.length === 0) {
+      return NextResponse.json({ error: "Manual recurring item not found" }, { status: 404 });
+    }
+
+    const row = existing.rows[0];
+    const nextStatus =
+      body.status && ["active", "canceled", "dismissed"].includes(body.status)
+        ? body.status
+        : String(row.status);
+    const nextAmount =
+      body.amount !== undefined && Number.isFinite(Number(body.amount)) && Number(body.amount) > 0
+        ? Number(Number(body.amount).toFixed(2))
+        : Number(row.amount);
+    const nextDue =
+      body.nextDueDate && /^\d{4}-\d{2}-\d{2}$/.test(body.nextDueDate)
+        ? body.nextDueDate
+        : String(row.next_due_date);
+    const nextUrl =
+      body.cancelUrl !== undefined
+        ? body.cancelUrl?.trim() || null
+        : row.cancel_url
+          ? String(row.cancel_url)
+          : null;
+
+    await db.execute({
+      sql: `
+        UPDATE manual_recurring
+        SET status = ?, amount = ?, next_due_date = ?, cancel_url = ?, updated_at = ?
+        WHERE id = ?
+      `,
+      args: [nextStatus, nextAmount, nextDue, nextUrl, Date.now(), id],
+    });
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to update recurring item" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const db = await getDb();
+    await db.execute({ sql: "DELETE FROM manual_recurring WHERE id = ?", args: [id] });
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to delete recurring item" },
+      { status: 500 }
+    );
+  }
+}

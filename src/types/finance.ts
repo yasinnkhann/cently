@@ -11,19 +11,22 @@ export const CATEGORIES = [
   "Entertainment",
   "Travel",
   "Personal",
+  "Loans & Debt",
+  "P2P & Sent",
   "Fees & Interest",
   "Investments",
   "Transfer",
   "Other",
 ] as const;
 
-export type CategoryName = (typeof CATEGORIES)[number];
+export type DefaultCategoryName = (typeof CATEGORIES)[number];
+export type CategoryName = DefaultCategoryName | (string & {});
 
 export const EXPENSE_CATEGORIES: CategoryName[] = CATEGORIES.filter(
   (c) => c !== "Income" && c !== "Transfer"
 );
 
-export const CATEGORY_COLORS: Record<CategoryName, string> = {
+export const CATEGORY_COLORS: Record<string, string> = {
   Income: "#10b981",
   Housing: "#6366f1",
   Groceries: "#22c55e",
@@ -36,11 +39,32 @@ export const CATEGORY_COLORS: Record<CategoryName, string> = {
   Entertainment: "#f43f5e",
   Travel: "#06b6d4",
   Personal: "#fb7185",
+  "Loans & Debt": "#f59e0b",
+  "P2P & Sent": "#8b5cf6",
   "Fees & Interest": "#ef4444",
   Investments: "#3b82f6",
   Transfer: "#64748b",
   Other: "#94a3b8",
 };
+
+export interface CustomCategoryRecord {
+  name: string;
+  color: string;
+  createdAt: number;
+}
+
+export function getCategoryColor(
+  category: string,
+  customCategories?: CustomCategoryRecord[]
+): string {
+  if (customCategories) {
+    const found = customCategories.find(
+      (c) => c.name.toLowerCase() === category.toLowerCase()
+    );
+    if (found) return found.color;
+  }
+  return CATEGORY_COLORS[category] ?? "#94a3b8";
+}
 
 export interface PlaidItemRecord {
   id: string;
@@ -72,6 +96,14 @@ export interface AccountRecord {
   updatedAt: number;
 }
 
+export interface TransactionSplitRecord {
+  id: string;
+  transactionId: string;
+  category: CategoryName;
+  amount: number;
+  notes: string | null;
+}
+
 export interface TransactionRecord {
   id: string;
   accountId: string;
@@ -100,6 +132,7 @@ export interface TransactionRecord {
   userCategory: CategoryName | null;
   notes: string | null;
   source: "plaid" | "csv" | "manual" | "demo";
+  splits?: TransactionSplitRecord[];
 }
 
 export interface CategoryRule {
@@ -113,10 +146,28 @@ export interface CategoryRule {
 export interface BudgetRecord {
   category: CategoryName;
   monthlyLimit: number;
+  rollover?: boolean;
   updatedAt: number;
 }
 
 export type RecurringCadence = "weekly" | "biweekly" | "monthly" | "quarterly" | "annual";
+
+export interface ManualRecurringRecord {
+  id: string;
+  merchantKey: string;
+  name: string;
+  category: CategoryName;
+  direction: "expense" | "income";
+  amount: number;
+  cadence: RecurringCadence;
+  nextDueDate: string; // YYYY-MM-DD
+  accountName: string;
+  cancelUrl: string | null;
+  status: "active" | "canceled" | "dismissed";
+  notes: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
 
 export interface RecurringStream {
   merchantKey: string;
@@ -137,6 +188,10 @@ export interface RecurringStream {
   priceChangePct: number;
   status: "active" | "canceled" | "dismissed";
   accountName: string;
+  isManual?: boolean;
+  manualId?: string;
+  cancelUrl?: string | null;
+  cancelUrlIsDirect?: boolean;
 }
 
 export interface MonthlySummary {
@@ -162,18 +217,112 @@ export interface CategoryBreakdown {
   previousSpent: number;
   pctOfSpending: number;
   budgetLimit: number | null;
+  rolloverEnabled?: boolean;
+  rolloverAmount?: number;
+  effectiveBudgetLimit?: number | null;
+  suggestedLimit?: number | null;
   transactionCount: number;
   color: string;
+}
+
+export type ManualAssetKind = "asset" | "liability";
+export type ManualAssetSubtype =
+  | "real_estate"
+  | "vehicle"
+  | "retirement"
+  | "crypto"
+  | "cash"
+  | "mortgage"
+  | "student_loan"
+  | "auto_loan"
+  | "other";
+
+export interface ManualAssetRecord {
+  id: string;
+  name: string;
+  kind: ManualAssetKind;
+  subtype: ManualAssetSubtype;
+  balance: number;
+  notes: string | null;
+  updatedAt: number;
 }
 
 export interface NetWorthSummary {
   liquidCash: number;
   investments: number;
+  manualAssets: number;
   creditDebt: number;
   loans: number;
+  manualLiabilities: number;
   totalAssets: number;
   totalLiabilities: number;
   netWorth: number;
+}
+
+export interface NetWorthSnapshotRecord {
+  date: string; // YYYY-MM-DD
+  liquidCash: number;
+  investments: number;
+  manualAssets: number;
+  creditDebt: number;
+  loans: number;
+  manualLiabilities: number;
+  totalAssets: number;
+  totalLiabilities: number;
+  netWorth: number;
+  isEstimated?: boolean;
+}
+
+export interface SafeToSpendSummary {
+  liquidCash: number;
+  creditCardDebt: number;
+  upcomingBills30d: number;
+  monthlyGoalSavings: number;
+  remainingBudgets: number;
+  safeToSpend: number;
+}
+
+export type GoalType = "savings" | "debt_payoff";
+
+export interface FinancialGoalRecord {
+  id: string;
+  name: string;
+  type: GoalType;
+  targetAmount: number;
+  currentAmount: number;
+  effectiveCurrentAmount: number;
+  monthlyContribution: number;
+  targetDate: string | null;
+  linkedAccountId: string | null;
+  linkedAccountName: string | null;
+  color: string;
+  notes: string | null;
+  progressPct: number;
+  remainingAmount: number;
+  monthsToGoal: number | null;
+  projectedDate: string | null;
+  onTrack: boolean | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type AlertSeverity = "danger" | "warning" | "info";
+export type AlertKind =
+  | "price_hike"
+  | "over_budget"
+  | "budget_warn"
+  | "bill_due"
+  | "duplicate"
+  | "large_tx"
+  | "low_safe_to_spend";
+
+export interface SmartAlertRecord {
+  id: string;
+  severity: AlertSeverity;
+  kind: AlertKind;
+  title: string;
+  detail: string;
+  targetTab: "overview" | "transactions" | "recurring" | "budgets" | "goals" | "accounts";
 }
 
 export interface PlaidStatusInfo {
@@ -193,8 +342,11 @@ export interface DashboardPayload {
   dailyPace: DailyPacePoint[];
   categoryBreakdown: CategoryBreakdown[];
   netWorth: NetWorthSummary;
+  netWorthHistory: NetWorthSnapshotRecord[];
+  safeToSpend: SafeToSpendSummary;
   items: PlaidItemRecord[];
   accounts: AccountRecord[];
+  manualAssets: ManualAssetRecord[];
   transactions: TransactionRecord[];
   recurringExpenses: RecurringStream[];
   recurringIncome: RecurringStream[];
@@ -204,4 +356,9 @@ export interface DashboardPayload {
   priceHikes: RecurringStream[];
   budgets: BudgetRecord[];
   rules: CategoryRule[];
+  customCategories: CustomCategoryRecord[];
+  allCategories: CategoryName[];
+  expenseCategories: CategoryName[];
+  goals: FinancialGoalRecord[];
+  alerts: SmartAlertRecord[];
 }

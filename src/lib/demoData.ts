@@ -377,4 +377,7 @@ export async function seedDemoData(): Promise<{ accounts: number; transactions: 
 export async function clearDemoData(): Promise<void> {
   const db = await getDb();
   await db.execute("DELETE FROM plaid_items WHERE is_demo = 1");
+  await db.execute("DELETE FROM financial_goals WHERE id LIKE 'goal_demo_%'");
+  await db.execute("DELETE FROM manual_assets WHERE id LIKE 'masset_demo_%'");
+  await db.execute("DELETE FROM manual_recurring WHERE id LIKE 'mrec_demo_%'");
 }

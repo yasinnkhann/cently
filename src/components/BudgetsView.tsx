@@ -1,13 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Pencil, PiggyBank, Trash2 } from "lucide-react";
+import { Check, Pencil, PiggyBank, RefreshCcw, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import {
-  CATEGORY_COLORS,
-  EXPENSE_CATEGORIES,
+  getCategoryColor,
   type BudgetRecord,
   type CategoryBreakdown,
   type CategoryName,
+  type CustomCategoryRecord,
+  type SafeToSpendSummary,
 } from "@/types/finance";
 import { formatCurrency } from "@/lib/format";
 
@@ -15,6 +16,9 @@ interface BudgetsViewProps {
   monthLabel: string;
   categoryBreakdown: CategoryBreakdown[];
   budgets: BudgetRecord[];
+  expenseCategories: CategoryName[];
+  customCategories: CustomCategoryRecord[];
+  safeToSpend: SafeToSpendSummary;
   totalIncome: number;
   totalSpending: number;
   onRefresh: () => Promise<void>;
@@ -25,6 +29,9 @@ export default function BudgetsView({
   monthLabel,
   categoryBreakdown,
   budgets,
+  expenseCategories,
+  customCategories,
+  safeToSpend,
   totalIncome,
   totalSpending,
   onRefresh,
@@ -32,12 +39,17 @@ export default function BudgetsView({
 }: BudgetsViewProps) {
   const [editingCat, setEditingCat] = useState<CategoryName | null>(null);
   const [limitInput, setLimitInput] = useState("");
+  const [rolloverInput, setRolloverInput] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [autoSuggesting, setAutoSuggesting] = useState(false);
 
-  const budgetMap = new Map(budgets.map((b) => [b.category, b.monthlyLimit]));
+  const budgetMap = new Map(budgets.map((b) => [b.category, b]));
   const spentMap = new Map(categoryBreakdown.map((c) => [c.category, c]));
 
-  const totalBudgeted = budgets.reduce((s, b) => s + b.monthlyLimit, 0);
+  const totalBudgeted = budgets.reduce((s, b) => {
+    const stats = spentMap.get(b.category);
+    return s + (stats?.effectiveBudgetLimit ?? b.monthlyLimit);
+  }, 0);
   const spentOnBudgeted = budgets.reduce(
     (s, b) => s + (spentMap.get(b.category)?.spent ?? 0),
     0
@@ -45,13 +57,19 @@ export default function BudgetsView({
   const overallPct = totalBudgeted > 0 ? Math.min(100, (spentOnBudgeted / totalBudgeted) * 100) : 0;
   const remaining = totalBudgeted - spentOnBudgeted;
 
+  const suggestedCandidates = categoryBreakdown.filter(
+    (c) => !budgetMap.has(c.category) && c.suggestedLimit != null && c.suggestedLimit > 0
+  );
+
   const startEdit = (cat: CategoryName) => {
     setEditingCat(cat);
     const existing = budgetMap.get(cat);
-    setLimitInput(existing ? String(existing) : "");
+    const suggested = spentMap.get(cat)?.suggestedLimit;
+    setLimitInput(existing ? String(existing.monthlyLimit) : suggested ? String(suggested) : "");
+    setRolloverInput(Boolean(existing?.rollover));
   };
 
-  const handleSaveBudget = async (cat: CategoryName, rawValue: string) => {
+  const handleSaveBudget = async (cat: CategoryName, rawValue: string, rollover = rolloverInput) => {
     const val = Number(rawValue);
     if (!Number.isFinite(val) || val < 0) {
       onNotify("Enter a valid dollar limit (or 0 to remove)", "error");
@@ -62,13 +80,15 @@ export default function BudgetsView({
       const res = await fetch("/api/budgets", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ category: cat, monthlyLimit: val }),
+        body: JSON.stringify({ category: cat, monthlyLimit: val, rollover }),
       });
       if (!res.ok) throw new Error("Failed to save budget");
       setEditingCat(null);
       await onRefresh();
       onNotify(
-        val === 0 ? `Removed ${cat} budget` : `Set ${cat} budget to ${formatCurrency(val, { decimals: 0 })}/mo`,
+        val === 0
+          ? `Removed ${cat} budget`
+          : `Set ${cat} budget to ${formatCurrency(val, { decimals: 0 })}/mo${rollover ? " (rollover on)" : ""}`,
         "success"
       );
     } catch (err) {
@@ -78,8 +98,73 @@ export default function BudgetsView({
     }
   };
 
+  const handleAutoSuggest = async () => {
+    if (suggestedCandidates.length === 0) {
+      onNotify("All active spending categories already have budgets set.", "info");
+      return;
+    }
+    setAutoSuggesting(true);
+    try {
+      const res = await fetch("/api/budgets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          budgets: suggestedCandidates.map((c) => ({
+            category: c.category,
+            monthlyLimit: c.suggestedLimit!,
+            rollover: false,
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Auto-suggest failed");
+      await onRefresh();
+      onNotify(
+        `Applied suggested budgets for ${data.saved} categor${data.saved === 1 ? "y" : "ies"}`,
+        "success"
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Auto-suggest failed", "error");
+    } finally {
+      setAutoSuggesting(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
+      {/* Safe to Spend Strip */}
+      <div className="p-4 rounded-2xl bg-gradient-to-r from-[#0e1824] via-[#111722] to-[#0f1722] border border-slate-800/90 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div
+            className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+              safeToSpend.safeToSpend >= 0
+                ? "bg-emerald-500/15 text-emerald-400"
+                : "bg-rose-500/15 text-rose-400"
+            }`}
+          >
+            <ShieldCheck className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-[11px] uppercase tracking-wider text-slate-400">Safe to Spend</div>
+            <div className="text-[11px] text-slate-500">
+              Cash {formatCurrency(safeToSpend.liquidCash, { decimals: 0 })} − Cards{" "}
+              {formatCurrency(safeToSpend.creditCardDebt, { decimals: 0 })} − Bills{" "}
+              {formatCurrency(safeToSpend.upcomingBills30d, { decimals: 0 })}
+              {safeToSpend.monthlyGoalSavings > 0
+                ? ` − Goals ${formatCurrency(safeToSpend.monthlyGoalSavings, { decimals: 0 })}`
+                : ""}
+            </div>
+          </div>
+        </div>
+        <div
+          className={`text-2xl font-bold font-mono ${
+            safeToSpend.safeToSpend >= 0 ? "text-emerald-400" : "text-rose-400"
+          }`}
+        >
+          {formatCurrency(safeToSpend.safeToSpend, { decimals: 0 })}
+        </div>
+      </div>
+
       {/* Overall Budget Summary Banner */}
       <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -88,16 +173,30 @@ export default function BudgetsView({
               <PiggyBank className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-white">
-                {monthLabel} Budget Tracker
-              </h3>
+              <h3 className="text-sm font-semibold text-white">{monthLabel} Budget Tracker</h3>
               <p className="text-xs text-slate-400">
-                Click any category below to set or adjust its monthly limit.
+                Set monthly limits, enable unused-budget rollover, or auto-suggest from past spending.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-5 text-xs font-mono">
+          <div className="flex flex-wrap items-center gap-4 text-xs font-mono">
+            {suggestedCandidates.length > 0 ? (
+              <button
+                type="button"
+                disabled={autoSuggesting}
+                onClick={() => void handleAutoSuggest()}
+                className="px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-300 font-sans font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {autoSuggesting
+                    ? "Applying..."
+                    : `Auto-Suggest (${suggestedCandidates.length})`}
+                </span>
+              </button>
+            ) : null}
+
             <div>
               <div className="text-[10px] uppercase text-slate-500">Budgeted Spend</div>
               <div className="text-sm font-bold text-white">
@@ -152,16 +251,19 @@ export default function BudgetsView({
 
       {/* Category Budget Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {EXPENSE_CATEGORIES.map((category) => {
+        {expenseCategories.map((category) => {
           const stats = spentMap.get(category);
           const spent = stats?.spent ?? 0;
           const prevSpent = stats?.previousSpent ?? 0;
-          const limit = budgetMap.get(category) ?? null;
-          const pct = limit && limit > 0 ? (spent / limit) * 100 : 0;
-          const isOver = limit !== null && spent > limit;
-          const isWarn = limit !== null && !isOver && pct >= 80;
+          const budgetRec = budgetMap.get(category) ?? null;
+          const baseLimit = budgetRec ? budgetRec.monthlyLimit : null;
+          const rolloverAmount = stats?.rolloverAmount ?? 0;
+          const effectiveLimit = stats?.effectiveBudgetLimit ?? baseLimit;
+          const pct = effectiveLimit && effectiveLimit > 0 ? (spent / effectiveLimit) * 100 : 0;
+          const isOver = effectiveLimit !== null && spent > effectiveLimit;
+          const isWarn = effectiveLimit !== null && !isOver && pct >= 80;
           const isEditing = editingCat === category;
-          const color = CATEGORY_COLORS[category];
+          const color = getCategoryColor(category, customCategories);
 
           return (
             <div
@@ -175,19 +277,28 @@ export default function BudgetsView({
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: color }} />
-                  <span className="text-sm font-semibold text-white">{category}</span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                  <span className="text-sm font-semibold text-white truncate">{category}</span>
+                  {budgetRec?.rollover ? (
+                    <span
+                      title="Unused balance rolls over into next month"
+                      className="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 inline-flex items-center gap-0.5 shrink-0"
+                    >
+                      <RefreshCcw className="w-2.5 h-2.5" />
+                      Rollover
+                    </span>
+                  ) : null}
                 </div>
 
                 {!isEditing ? (
                   <button
                     type="button"
                     onClick={() => startEdit(category)}
-                    className="px-2 py-1 rounded-lg bg-[#0c121d] hover:bg-slate-800 text-[11px] text-slate-300 inline-flex items-center gap-1 cursor-pointer border border-slate-800"
+                    className="px-2 py-1 rounded-lg bg-[#0c121d] hover:bg-slate-800 text-[11px] text-slate-300 inline-flex items-center gap-1 cursor-pointer border border-slate-800 shrink-0"
                   >
                     <Pencil className="w-3 h-3" />
-                    <span>{limit !== null ? "Edit" : "Set Limit"}</span>
+                    <span>{baseLimit !== null ? "Edit" : "Set Limit"}</span>
                   </button>
                 ) : null}
               </div>
@@ -196,38 +307,50 @@ export default function BudgetsView({
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    void handleSaveBudget(category, limitInput);
+                    void handleSaveBudget(category, limitInput, rolloverInput);
                   }}
-                  className="flex items-center gap-2"
+                  className="space-y-2.5"
                 >
-                  <input
-                    type="number"
-                    min="0"
-                    step="10"
-                    autoFocus
-                    value={limitInput}
-                    onChange={(e) => setLimitInput(e.target.value)}
-                    placeholder="Monthly $"
-                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#0a0f18] border border-emerald-500/60 text-xs font-mono text-white outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="p-1.5 rounded-lg bg-emerald-500 text-[#07110d] cursor-pointer"
-                    title="Save"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                  </button>
-                  {limit !== null ? (
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min="0"
+                      step="10"
+                      autoFocus
+                      value={limitInput}
+                      onChange={(e) => setLimitInput(e.target.value)}
+                      placeholder="Monthly $"
+                      className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#0a0f18] border border-emerald-500/60 text-xs font-mono text-white outline-none"
+                    />
                     <button
-                      type="button"
-                      onClick={() => void handleSaveBudget(category, "0")}
-                      className="p-1.5 rounded-lg bg-rose-500/20 text-rose-300 cursor-pointer"
-                      title="Remove budget"
+                      type="submit"
+                      disabled={saving}
+                      className="p-1.5 rounded-lg bg-emerald-500 text-[#07110d] cursor-pointer"
+                      title="Save"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Check className="w-3.5 h-3.5" />
                     </button>
-                  ) : null}
+                    {baseLimit !== null ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveBudget(category, "0", false)}
+                        className="p-1.5 rounded-lg bg-rose-500/20 text-rose-300 cursor-pointer"
+                        title="Remove budget"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
+
+                  <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rolloverInput}
+                      onChange={(e) => setRolloverInput(e.target.checked)}
+                      className="accent-sky-400"
+                    />
+                    <span>Roll over unused budget from prior month</span>
+                  </label>
                 </form>
               ) : (
                 <>
@@ -235,16 +358,25 @@ export default function BudgetsView({
                     <span className="text-lg font-bold text-white">
                       {formatCurrency(spent, { decimals: 0 })}
                     </span>
-                    {limit !== null ? (
+                    {effectiveLimit !== null ? (
                       <span className="text-xs text-slate-400">
-                        of {formatCurrency(limit, { decimals: 0 })}
+                        of {formatCurrency(effectiveLimit, { decimals: 0 })}
+                        {rolloverAmount > 0 ? (
+                          <span className="text-sky-400 text-[10px] ml-1">
+                            (+{formatCurrency(rolloverAmount, { decimals: 0 })})
+                          </span>
+                        ) : null}
                       </span>
                     ) : (
-                      <span className="text-[11px] text-slate-500">No limit set</span>
+                      <span className="text-[11px] text-slate-500">
+                        {stats?.suggestedLimit
+                          ? `Suggested: ${formatCurrency(stats.suggestedLimit, { decimals: 0 })}`
+                          : "No limit set"}
+                      </span>
                     )}
                   </div>
 
-                  {limit !== null ? (
+                  {effectiveLimit !== null ? (
                     <div className="space-y-1.5">
                       <div className="h-2 w-full rounded-full bg-slate-800/90 overflow-hidden">
                         <div
@@ -265,8 +397,8 @@ export default function BudgetsView({
                           }
                         >
                           {isOver
-                            ? `Over by ${formatCurrency(spent - limit, { decimals: 0 })}`
-                            : `${formatCurrency(limit - spent, { decimals: 0 })} left`}
+                            ? `Over by ${formatCurrency(spent - effectiveLimit, { decimals: 0 })}`
+                            : `${formatCurrency(effectiveLimit - spent, { decimals: 0 })} left`}
                         </span>
                         <span className="text-slate-500 font-mono">{Math.round(pct)}%</span>
                       </div>

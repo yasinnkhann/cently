@@ -5,10 +5,10 @@ import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
+  Bell,
   CalendarClock,
   ChevronLeft,
   ChevronRight,
-  CreditCard,
   Database,
   Landmark,
   LayoutDashboard,
@@ -17,14 +17,15 @@ import {
   PiggyBank,
   RefreshCw,
   Repeat,
+  ShieldCheck,
   Sparkles,
+  Target,
   Trash2,
   TrendingDown,
   TrendingUp,
   Wallet,
 } from "lucide-react";
-import type { CategoryName, DashboardPayload } from "@/types/finance";
-import { CATEGORY_COLORS } from "@/types/finance";
+import { getCategoryColor, type CategoryName, type DashboardPayload } from "@/types/finance";
 import { formatCurrency, formatShortDate } from "@/lib/format";
 import {
   CashFlowBarChart,
@@ -35,9 +36,10 @@ import PlaidLinkButton from "@/components/PlaidLinkButton";
 import TransactionsView from "@/components/TransactionsView";
 import RecurringView from "@/components/RecurringView";
 import BudgetsView from "@/components/BudgetsView";
+import GoalsView from "@/components/GoalsView";
 import AccountsView from "@/components/AccountsView";
 
-type TabId = "overview" | "transactions" | "recurring" | "budgets" | "accounts";
+type TabId = "overview" | "transactions" | "recurring" | "budgets" | "goals" | "accounts";
 
 interface ToastMsg {
   id: number;
@@ -150,22 +152,35 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
     }
   }, [activeTab, txCategoryJump]);
 
-  const { currentMonth, previousMonth, netWorth } = data;
-  const spendingDeltaPct =
+  const { currentMonth, previousMonth, netWorth, safeToSpend } = data;
+  const spendingDeltaAmt =
     previousMonth && previousMonth.spending > 0
+      ? currentMonth.spending - previousMonth.spending
+      : null;
+  const spendingDeltaPct =
+    previousMonth && previousMonth.spending >= 100
       ? Number((((currentMonth.spending - previousMonth.spending) / previousMonth.spending) * 100).toFixed(1))
       : null;
-  const incomeDeltaPct =
+  const incomeDeltaAmt =
     previousMonth && previousMonth.income > 0
+      ? currentMonth.income - previousMonth.income
+      : null;
+  const incomeDeltaPct =
+    previousMonth && previousMonth.income >= 100
       ? Number((((currentMonth.income - previousMonth.income) / previousMonth.income) * 100).toFixed(1))
       : null;
 
-  const hasAnyData = data.transactions.length > 0 || data.accounts.length > 0;
+  const hasAnyData = data.transactions.length > 0 || data.accounts.length > 0 || data.manualAssets.length > 0;
   const liveItemsCount = data.items.filter(
     (i) => !i.isDemo && i.itemId !== "manual_item" && i.itemId !== "csv_imports_item"
   ).length;
 
-  const navItems: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
+  const navItems: Array<{
+    id: TabId;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }> = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
     { id: "transactions", label: "Transactions", icon: ListFilter },
     {
@@ -175,7 +190,13 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
       badge: data.priceHikes.length > 0 ? data.priceHikes.length : undefined,
     },
     { id: "budgets", label: "Budgets", icon: PiggyBank },
-    { id: "accounts", label: "Accounts & Plaid", icon: Landmark },
+    {
+      id: "goals",
+      label: "Goals",
+      icon: Target,
+      badge: data.goals.length > 0 ? data.goals.length : undefined,
+    },
+    { id: "accounts", label: "Accounts & Net Worth", icon: Landmark },
   ];
 
   const recentNonTransferTx = data.transactions
@@ -234,7 +255,13 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                   <span>{item.label}</span>
                 </span>
                 {item.badge ? (
-                  <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-mono font-bold">
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                      item.id === "recurring"
+                        ? "bg-amber-500/20 text-amber-300"
+                        : "bg-emerald-500/15 text-emerald-300"
+                    }`}
+                  >
                     {item.badge}
                   </span>
                 ) : null}
@@ -245,7 +272,11 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
 
         {/* Bottom Sidebar Net Worth Mini Card */}
         <div className="hidden lg:block p-4 border-t border-slate-800/80 space-y-3">
-          <div className="p-3.5 rounded-xl bg-[#090d14] border border-slate-800/80 space-y-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab("accounts")}
+            className="w-full text-left p-3.5 rounded-xl bg-[#090d14] hover:bg-[#0e1522] border border-slate-800/80 space-y-2 transition-colors cursor-pointer"
+          >
             <div className="flex items-center justify-between text-[11px] text-slate-400">
               <span>Net Worth</span>
               <Wallet className="w-3.5 h-3.5 text-emerald-400" />
@@ -254,10 +285,10 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
               {formatCurrency(netWorth.netWorth, { decimals: 0 })}
             </div>
             <div className="flex items-center justify-between text-[10px] font-mono text-slate-500">
-              <span>Cash {formatCurrency(netWorth.liquidCash, { decimals: 0 })}</span>
-              <span>Debt {formatCurrency(netWorth.creditDebt, { decimals: 0 })}</span>
+              <span>Assets {formatCurrency(netWorth.totalAssets, { decimals: 0 })}</span>
+              <span>Debt {formatCurrency(netWorth.totalLiabilities, { decimals: 0 })}</span>
             </div>
-          </div>
+          </button>
 
           <div className="text-[10px] text-slate-500 flex items-center justify-between px-1">
             <span>
@@ -376,7 +407,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                   Your Private, Free Rocket Money Replacement
                 </h1>
                 <p className="text-sm text-slate-400 leading-relaxed">
-                  Track every dollar you earn and spend, see exact monthly gain/loss, catch sneaky subscription price hikes, and monitor budgets—100% locally on your machine with zero monthly fees.
+                  Track every dollar you earn and spend, see Safe to Spend, catch subscription price hikes, plan goals, and monitor budgets &amp; net worth—100% locally with zero monthly fees.
                 </p>
               </div>
 
@@ -424,7 +455,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
           {/* OVERVIEW TAB */}
           {activeTab === "overview" && hasAnyData ? (
             <>
-              {/* Hero 4 KPI Cards: Net Gain/Loss, Income, Spending, Cash/Debt */}
+              {/* Hero 4 KPI Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 {/* 1. Net Gain / Loss */}
                 <div
@@ -484,9 +515,13 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                     {formatCurrency(currentMonth.income)}
                   </div>
                   <div className="text-[11px] text-slate-400 mt-1.5">
-                    {incomeDeltaPct !== null ? (
+                    {incomeDeltaPct !== null && Math.abs(incomeDeltaPct) <= 500 ? (
                       <span className={incomeDeltaPct >= 0 ? "text-emerald-400" : "text-rose-400"}>
                         {incomeDeltaPct >= 0 ? "↑" : "↓"} {Math.abs(incomeDeltaPct)}% vs {previousMonth?.shortLabel}
+                      </span>
+                    ) : incomeDeltaAmt !== null && previousMonth ? (
+                      <span className={incomeDeltaAmt >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                        {formatCurrency(incomeDeltaAmt, { signed: true, decimals: 0 })} vs {previousMonth.shortLabel}
                       </span>
                     ) : (
                       <span>Paychecks, interest &amp; deposits</span>
@@ -506,9 +541,13 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                     {formatCurrency(currentMonth.spending)}
                   </div>
                   <div className="text-[11px] text-slate-400 mt-1.5">
-                    {spendingDeltaPct !== null ? (
+                    {spendingDeltaPct !== null && Math.abs(spendingDeltaPct) <= 500 ? (
                       <span className={spendingDeltaPct <= 0 ? "text-emerald-400" : "text-rose-400"}>
                         {spendingDeltaPct <= 0 ? "↓" : "↑"} {Math.abs(spendingDeltaPct)}% vs {previousMonth?.shortLabel}
+                      </span>
+                    ) : spendingDeltaAmt !== null && previousMonth ? (
+                      <span className={spendingDeltaAmt <= 0 ? "text-emerald-400" : "text-rose-400"}>
+                        {formatCurrency(spendingDeltaAmt, { signed: true, decimals: 0 })} vs {previousMonth.shortLabel}
                       </span>
                     ) : (
                       <span>Excludes internal CC transfers</span>
@@ -516,35 +555,79 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                   </div>
                 </div>
 
-                {/* 4. Monthly Subscriptions & Cash */}
+                {/* 4. Safe to Spend (Rocket Money's signature spendable balance) */}
                 <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Recurring Bills / Mo
+                      Safe to Spend
                     </span>
-                    <CreditCard className="w-4 h-4 text-pink-400" />
+                    <ShieldCheck
+                      className={`w-4 h-4 ${
+                        safeToSpend.safeToSpend >= 0 ? "text-sky-400" : "text-rose-400"
+                      }`}
+                    />
                   </div>
-                  <div className="text-2xl font-bold font-mono text-white mt-2">
-                    {formatCurrency(data.monthlyRecurringTotal, { decimals: 0 })}
-                    <span className="text-xs font-normal text-slate-500">/mo</span>
+                  <div
+                    className={`text-2xl font-bold font-mono mt-2 ${
+                      safeToSpend.safeToSpend >= 0 ? "text-sky-300" : "text-rose-400"
+                    }`}
+                  >
+                    {formatCurrency(safeToSpend.safeToSpend, { decimals: 0 })}
                   </div>
-                  <div className="text-[11px] mt-1.5 flex items-center justify-between">
-                    <span className="text-slate-400">
-                      {formatCurrency(data.annualRecurringTotal, { decimals: 0 })}/yr
-                    </span>
-                    {data.priceHikes.length > 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab("recurring")}
-                        className="text-amber-300 hover:underline inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <AlertTriangle className="w-3 h-3" />
-                        {data.priceHikes.length} price hike{data.priceHikes.length > 1 ? "s" : ""}
-                      </button>
-                    ) : null}
+                  <div className="text-[11px] text-slate-400 mt-1.5 truncate" title="Liquid Cash minus Credit Card balances, Upcoming 30-day Bills, and Monthly Goal Contributions">
+                    Cash {formatCurrency(safeToSpend.liquidCash, { decimals: 0 })} − Cards{" "}
+                    {formatCurrency(safeToSpend.creditCardDebt, { decimals: 0 })}
+                    {safeToSpend.upcomingBills30d > 0
+                      ? ` − Bills ${formatCurrency(safeToSpend.upcomingBills30d, { decimals: 0 })}`
+                      : ""}
+                    {safeToSpend.monthlyGoalSavings > 0
+                      ? ` − Goals ${formatCurrency(safeToSpend.monthlyGoalSavings, { decimals: 0 })}`
+                      : ""}
                   </div>
                 </div>
               </div>
+
+              {/* Smart Alerts & Insights Strip */}
+              {data.alerts.length > 0 ? (
+                <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                      <Bell className="w-4 h-4 text-amber-400" />
+                      <span>Alerts &amp; Insights ({data.alerts.length})</span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+                    {data.alerts.map((al) => (
+                      <button
+                        key={al.id}
+                        type="button"
+                        onClick={() => setActiveTab(al.targetTab)}
+                        className={`text-left p-3 rounded-xl border text-xs transition-colors cursor-pointer ${
+                          al.severity === "danger"
+                            ? "bg-rose-950/30 border-rose-500/35 hover:bg-rose-950/45"
+                            : al.severity === "warning"
+                              ? "bg-amber-950/25 border-amber-500/30 hover:bg-amber-950/40"
+                              : "bg-sky-950/25 border-sky-500/25 hover:bg-sky-950/40"
+                        }`}
+                      >
+                        <div className="font-semibold text-slate-100 flex items-center gap-1.5">
+                          <AlertTriangle
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              al.severity === "danger"
+                                ? "text-rose-400"
+                                : al.severity === "warning"
+                                  ? "text-amber-300"
+                                  : "text-sky-400"
+                            }`}
+                          />
+                          <span className="truncate">{al.title}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5 truncate">{al.detail}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
 
               {/* Charts Row: Monthly Cash Flow + Spending Pace */}
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
@@ -581,59 +664,118 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                 </div>
               </div>
 
-              {/* Bottom Row: Category Breakdown + Upcoming Bills + Recent Transactions */}
+              {/* Bottom Row: Category Breakdown + Upcoming Bills + Goals + Recent Transactions */}
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-                {/* Category Donut */}
-                <div className="xl:col-span-6 p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h2 className="text-sm font-semibold text-white">
-                        Where Your Money Went ({currentMonth.shortLabel})
-                      </h2>
-                      <p className="text-[11px] text-slate-400">
-                        Click a category to inspect those transactions
-                      </p>
+                {/* Left Col: Category Donut + Goals Mini Card */}
+                <div className="xl:col-span-6 space-y-5">
+                  <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h2 className="text-sm font-semibold text-white">
+                          Where Your Money Went ({currentMonth.shortLabel})
+                        </h2>
+                        <p className="text-[11px] text-slate-400">
+                          Click a category to inspect those transactions
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("budgets")}
+                        className="text-xs text-emerald-400 hover:underline cursor-pointer"
+                      >
+                        Budgets →
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("budgets")}
-                      className="text-xs text-emerald-400 hover:underline cursor-pointer"
-                    >
-                      Budgets →
-                    </button>
+
+                    <CategoryDonutChart
+                      categories={data.categoryBreakdown}
+                      totalSpending={currentMonth.spending}
+                      onSelectCategory={(cat) => {
+                        setTxCategoryJump(cat);
+                        setActiveTab("transactions");
+                      }}
+                    />
                   </div>
 
-                  <CategoryDonutChart
-                    categories={data.categoryBreakdown}
-                    totalSpending={currentMonth.spending}
-                    onSelectCategory={(cat) => {
-                      setTxCategoryJump(cat);
-                      setActiveTab("transactions");
-                    }}
-                  />
+                  {/* Financial Goals Overview Mini Card */}
+                  <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Target className="w-4 h-4 text-emerald-400" />
+                        <h2 className="text-sm font-semibold text-white">Financial Goals</h2>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("goals")}
+                        className="text-xs text-emerald-400 hover:underline cursor-pointer"
+                      >
+                        {data.goals.length > 0 ? "Manage goals →" : "Create goal →"}
+                      </button>
+                    </div>
+
+                    {data.goals.length === 0 ? (
+                      <p className="text-xs text-slate-500 py-1">
+                        Track an Emergency Fund, Vacation, or Debt Payoff goal with live account syncing.
+                      </p>
+                    ) : (
+                      <div className="space-y-3">
+                        {data.goals.slice(0, 3).map((g) => (
+                          <div key={g.id} className="space-y-1">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-medium text-slate-200 truncate">{g.name}</span>
+                              <span className="font-mono text-slate-300 shrink-0">
+                                {formatCurrency(g.effectiveCurrentAmount, { decimals: 0 })} /{" "}
+                                {formatCurrency(g.targetAmount, { decimals: 0 })}{" "}
+                                <span className="text-slate-500">({g.progressPct}%)</span>
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                              <div
+                                className="h-full rounded-full transition-all duration-300"
+                                style={{ width: `${g.progressPct}%`, backgroundColor: g.color }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
-                {/* Upcoming Bills & Recent Transactions */}
+                {/* Right Col: Upcoming Bills & Recent Transactions */}
                 <div className="xl:col-span-6 space-y-5">
-                  {/* Upcoming Bills */}
+                  {/* Upcoming Bills + Recurring Summary */}
                   <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <CalendarClock className="w-4 h-4 text-sky-400" />
                         <h2 className="text-sm font-semibold text-white">Upcoming Bills</h2>
+                        {data.monthlyRecurringTotal > 0 ? (
+                          <span className="text-[11px] font-mono text-slate-400">
+                            • {formatCurrency(data.monthlyRecurringTotal, { decimals: 0 })}/mo recurring
+                          </span>
+                        ) : null}
                       </div>
                       <button
                         type="button"
                         onClick={() => setActiveTab("recurring")}
                         className="text-xs text-sky-400 hover:underline cursor-pointer"
                       >
-                        View all →
+                        Bill Calendar →
                       </button>
                     </div>
 
                     {data.upcomingBills.length === 0 ? (
                       <p className="text-xs text-slate-500 py-2">
-                        No upcoming recurring charges detected in the next 30 days.
+                        No upcoming recurring charges detected yet—add bills manually or open the{" "}
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("recurring")}
+                          className="text-sky-400 hover:underline cursor-pointer"
+                        >
+                          Bill Calendar
+                        </button>
+                        .
                       </p>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -682,6 +824,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                     <div className="divide-y divide-slate-800/60">
                       {recentNonTransferTx.map((tx) => {
                         const isInc = tx.amount < 0;
+                        const catColor = getCategoryColor(tx.category, data.customCategories);
                         return (
                           <div
                             key={tx.id}
@@ -691,14 +834,17 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                             <div className="flex items-center gap-2.5 min-w-0">
                               <span
                                 className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: CATEGORY_COLORS[tx.category] }}
+                                style={{ backgroundColor: catColor }}
                               />
                               <div className="min-w-0">
                                 <div className="font-medium text-slate-100 truncate">
                                   {tx.merchantName || tx.name}
                                 </div>
                                 <div className="text-[10px] text-slate-500">
-                                  {formatShortDate(tx.date)} • {tx.category}
+                                  {formatShortDate(tx.date)} •{" "}
+                                  {tx.splits && tx.splits.length > 0
+                                    ? `Split (${tx.splits.length})`
+                                    : tx.category}
                                 </div>
                               </div>
                             </div>
@@ -726,6 +872,9 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
             <TransactionsView
               transactions={data.transactions}
               accounts={data.accounts}
+              rules={data.rules}
+              allCategories={data.allCategories}
+              customCategories={data.customCategories}
               selectedMonth={data.selectedMonth}
               initialCategoryFilter={txCategoryJump}
               onRefresh={() => refreshData()}
@@ -742,6 +891,8 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
               priceHikes={data.priceHikes}
               monthlyTotal={data.monthlyRecurringTotal}
               annualTotal={data.annualRecurringTotal}
+              allCategories={data.allCategories}
+              customCategories={data.customCategories}
               onRefresh={() => refreshData()}
               onNotify={notify}
             />
@@ -753,6 +904,9 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
               monthLabel={currentMonth.label}
               categoryBreakdown={data.categoryBreakdown}
               budgets={data.budgets}
+              expenseCategories={data.expenseCategories}
+              customCategories={data.customCategories}
+              safeToSpend={data.safeToSpend}
               totalIncome={currentMonth.income}
               totalSpending={currentMonth.spending}
               onRefresh={() => refreshData()}
@@ -760,13 +914,25 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
             />
           ) : null}
 
-          {/* ACCOUNTS & PLAID TAB */}
+          {/* GOALS TAB */}
+          {activeTab === "goals" ? (
+            <GoalsView
+              goals={data.goals}
+              accounts={data.accounts}
+              onRefresh={() => refreshData()}
+              onNotify={notify}
+            />
+          ) : null}
+
+          {/* ACCOUNTS & NET WORTH TAB */}
           {activeTab === "accounts" ? (
             <AccountsView
               plaidStatus={data.plaidStatus}
               items={data.items}
               accounts={data.accounts}
+              manualAssets={data.manualAssets}
               netWorth={data.netWorth}
+              netWorthHistory={data.netWorthHistory}
               onRefresh={() => refreshData()}
               onNotify={notify}
             />

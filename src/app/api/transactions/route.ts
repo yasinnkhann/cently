@@ -74,12 +74,18 @@ export async function POST(request: Request) {
       accountId = await ensureManualAccount();
     }
 
+    const customRes = await db.execute("SELECT name FROM custom_categories");
+    const validCategories = new Set<string>([
+      ...CATEGORIES,
+      ...customRes.rows.map((r) => String(r.name)),
+    ]);
+
     // Plaid convention: expense > 0, income < 0
     const signedAmount = body.type === "income" ? -Math.abs(rawAmount) : Math.abs(rawAmount);
     const norm = normalizeMerchant(name);
     const autoCat = categorizeTransaction({ name, amount: signedAmount });
     const chosenCategory: CategoryName =
-      body.category && CATEGORIES.includes(body.category)
+      body.category && validCategories.has(body.category)
         ? body.category
         : body.type === "income"
           ? "Income"

@@ -123,6 +123,7 @@ async function initSchema(db: Client): Promise<void> {
     CREATE TABLE IF NOT EXISTS budgets (
       category TEXT PRIMARY KEY,
       monthly_limit REAL NOT NULL,
+      rollover INTEGER NOT NULL DEFAULT 0,
       updated_at INTEGER NOT NULL
     );
 
@@ -132,5 +133,85 @@ async function initSchema(db: Client): Promise<void> {
       custom_name TEXT,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS custom_categories (
+      name TEXT PRIMARY KEY,
+      color TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS transaction_splits (
+      id TEXT PRIMARY KEY,
+      transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+      category TEXT NOT NULL,
+      amount REAL NOT NULL,
+      notes TEXT,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_splits_tx ON transaction_splits(transaction_id);
+
+    CREATE TABLE IF NOT EXISTS manual_assets (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'asset',
+      subtype TEXT NOT NULL DEFAULT 'other',
+      balance REAL NOT NULL DEFAULT 0,
+      notes TEXT,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS net_worth_snapshots (
+      date TEXT PRIMARY KEY,
+      liquid_cash REAL NOT NULL DEFAULT 0,
+      investments REAL NOT NULL DEFAULT 0,
+      manual_assets REAL NOT NULL DEFAULT 0,
+      credit_debt REAL NOT NULL DEFAULT 0,
+      loans REAL NOT NULL DEFAULT 0,
+      manual_liabilities REAL NOT NULL DEFAULT 0,
+      total_assets REAL NOT NULL DEFAULT 0,
+      total_liabilities REAL NOT NULL DEFAULT 0,
+      net_worth REAL NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS manual_recurring (
+      id TEXT PRIMARY KEY,
+      merchant_key TEXT NOT NULL,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      direction TEXT NOT NULL DEFAULT 'expense',
+      amount REAL NOT NULL,
+      cadence TEXT NOT NULL DEFAULT 'monthly',
+      next_due_date TEXT NOT NULL,
+      account_name TEXT NOT NULL DEFAULT 'Manual',
+      cancel_url TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      notes TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS financial_goals (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT 'savings',
+      target_amount REAL NOT NULL,
+      current_amount REAL NOT NULL DEFAULT 0,
+      monthly_contribution REAL NOT NULL DEFAULT 0,
+      target_date TEXT,
+      linked_account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+      color TEXT NOT NULL DEFAULT '#10b981',
+      notes TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
+
+  // Idempotent migration for existing databases created before budgets.rollover existed
+  const budgetCols = await db.execute("PRAGMA table_info(budgets)");
+  const hasRollover = budgetCols.rows.some((r) => String(r.name) === "rollover");
+  if (!hasRollover) {
+    await db.execute("ALTER TABLE budgets ADD COLUMN rollover INTEGER NOT NULL DEFAULT 0");
+  }
 }

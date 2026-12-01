@@ -33,8 +33,14 @@ export async function PATCH(
     const merchantKey = String(existing.normalized_merchant);
     const now = Date.now();
 
+    const customRes = await db.execute("SELECT name FROM custom_categories");
+    const validCategories = new Set<string>([
+      ...CATEGORIES,
+      ...customRes.rows.map((r) => String(r.name)),
+    ]);
+
     const nextCategory =
-      body.category && CATEGORIES.includes(body.category)
+      body.category && validCategories.has(body.category)
         ? body.category
         : (String(existing.category) as CategoryName);
 

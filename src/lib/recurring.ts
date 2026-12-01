@@ -1,10 +1,12 @@
 import type {
   CategoryName,
+  ManualRecurringRecord,
   RecurringCadence,
   RecurringStream,
   TransactionRecord,
 } from "@/types/finance";
 import { normalizeMerchant } from "@/lib/categorizer";
+import { getCancellationLink } from "@/lib/cancelLinks";
 
 interface RecurringOverride {
   merchantKey: string;
@@ -13,6 +15,17 @@ interface RecurringOverride {
 }
 
 const MS_PER_DAY = 86_400_000;
+
+export const CADENCE_META: Record<
+  RecurringCadence,
+  { intervalDays: number; monthlyMultiplier: number }
+> = {
+  weekly: { intervalDays: 7, monthlyMultiplier: 52 / 12 },
+  biweekly: { intervalDays: 14, monthlyMultiplier: 26 / 12 },
+  monthly: { intervalDays: 30, monthlyMultiplier: 1 },
+  quarterly: { intervalDays: 91, monthlyMultiplier: 1 / 3 },
+  annual: { intervalDays: 365, monthlyMultiplier: 1 / 12 },
+};
 
 function parseDateUtc(isoDate: string): number {
   const [y, m, d] = isoDate.split("-").map(Number);
@@ -25,6 +38,24 @@ function formatDateUtc(ms: number): string {
   const m = String(dt.getUTCMonth() + 1).padStart(2, "0");
   const d = String(dt.getUTCDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+function addMonthsUtc(isoDate: string, monthsToAdd: number): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const targetFirst = new Date(Date.UTC(y, (m || 1) - 1 + monthsToAdd, 1));
+  const ty = targetFirst.getUTCFullYear();
+  const tm = targetFirst.getUTCMonth();
+  const maxDay = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate();
+  const safeDay = Math.min(d || 1, maxDay);
+  return formatDateUtc(Date.UTC(ty, tm, safeDay));
+}
+
+function advanceDateByCadence(isoDate: string, cadence: RecurringCadence, steps = 1): string {
+  if (cadence === "monthly") return addMonthsUtc(isoDate, steps);
+  if (cadence === "quarterly") return addMonthsUtc(isoDate, steps * 3);
+  if (cadence === "annual") return addMonthsUtc(isoDate, steps * 12);
+  const delta = cadence === "weekly" ? 7 : 14;
+  return formatDateUtc(parseDateUtc(isoDate) + delta * steps * MS_PER_DAY);
 }
 
 function median(values: number[]): number {
@@ -40,31 +71,33 @@ function detectCadence(medianGapDays: number): {
   monthlyMultiplier: number;
 } | null {
   if (medianGapDays >= 5 && medianGapDays <= 9) {
-    return { cadence: "weekly", intervalDays: 7, monthlyMultiplier: 52 / 12 };
+    return { cadence: "weekly", ...CADENCE_META.weekly };
   }
   if (medianGapDays >= 12 && medianGapDays <= 17) {
-    return { cadence: "biweekly", intervalDays: 14, monthlyMultiplier: 26 / 12 };
+    return { cadence: "biweekly", ...CADENCE_META.biweekly };
   }
   if (medianGapDays >= 25 && medianGapDays <= 36) {
-    return { cadence: "monthly", intervalDays: 30, monthlyMultiplier: 1 };
+    return { cadence: "monthly", ...CADENCE_META.monthly };
   }
   if (medianGapDays >= 82 && medianGapDays <= 100) {
-    return { cadence: "quarterly", intervalDays: 91, monthlyMultiplier: 1 / 3 };
+    return { cadence: "quarterly", ...CADENCE_META.quarterly };
   }
   if (medianGapDays >= 350 && medianGapDays <= 380) {
-    return { cadence: "annual", intervalDays: 365, monthlyMultiplier: 1 / 12 };
+    return { cadence: "annual", ...CADENCE_META.annual };
   }
   return null;
 }
 
 /**
  * Rocket Money-style recurring subscription, bill, and paycheck detector.
- * Identifies regular cadences, projects next due dates, and flags subscription price hikes.
+ * Identifies regular cadences, projects next due dates, flags subscription price hikes,
+ * attaches cancellation links, and merges manually added recurring bills/income.
  */
 export function detectRecurringStreams(
   transactions: TransactionRecord[],
   overrides: Map<string, RecurringOverride> = new Map(),
-  referenceDateIso?: string
+  referenceDateIso?: string,
+  manualStreams: ManualRecurringRecord[] = []
 ): {
   expenses: RecurringStream[];
   income: RecurringStream[];
@@ -82,11 +115,18 @@ export function detectRecurringStreams(
       );
 
   // Group non-transfer, non-excluded transactions by merchant + direction
-  const NON_RECURRING_EXPENSE_CATEGORIES = new Set<CategoryName>([
+  const NON_RECURRING_EXPENSE_CATEGORIES = new Set<string>([
     "Groceries",
     "Dining",
     "Shopping",
     "Travel",
+  ]);
+  const POOLED_P2P_MERCHANTS = new Set<string>([
+    "apple cash",
+    "apple cash sent",
+    "venmo",
+    "cash app",
+    "paypal",
   ]);
   const groups = new Map<string, TransactionRecord[]>();
 
@@ -99,6 +139,9 @@ export function detectRecurringStreams(
     if (dir === "expense" && NON_RECURRING_EXPENSE_CATEGORIES.has(effectiveCat)) {
       continue;
     }
+    if (dir === "expense" && POOLED_P2P_MERCHANTS.has(tx.normalizedMerchant)) {
+      continue;
+    }
 
     const key = `${dir}:${tx.normalizedMerchant}`;
     const list = groups.get(key);
@@ -108,8 +151,12 @@ export function detectRecurringStreams(
 
   const expenses: RecurringStream[] = [];
   const income: RecurringStream[] = [];
+  const manualKeySet = new Set<string>(
+    manualStreams.map((m) => `${m.direction}:${m.merchantKey}`)
+  );
 
-  for (const [, list] of groups) {
+  for (const [groupKey, list] of groups) {
+    if (manualKeySet.has(groupKey)) continue; // Manual definition takes precedence
     if (list.length < 2) continue;
 
     // Sort ascending by date
@@ -146,28 +193,34 @@ export function detectRecurringStreams(
     const consistentGaps = gaps.filter((g) => Math.abs(g - cadenceInfo.intervalDays) <= tolerance);
     if (consistentGaps.length / gaps.length < 0.6) continue;
 
-    // Verify amount stability (avoid flagging random grocery stores or coffee shops)
+    // Verify amount stability
     const absAmounts = deduped.map((t) => Math.abs(t.amount));
     const medAmount = median(absAmounts);
     const latestTx = deduped[deduped.length - 1];
     const lastAmount = Math.abs(latestTx.amount);
     const prevAmount = deduped.length >= 2 ? Math.abs(deduped[deduped.length - 2].amount) : null;
 
-    // Utilities & paychecks fluctuate slightly more than fixed SaaS subscriptions
+    const effectiveLatestCat = (latestTx.userCategory ?? latestTx.category) as CategoryName;
     const isUtilityOrHousing =
-      latestTx.category === "Utilities" ||
-      latestTx.category === "Housing" ||
-      latestTx.category === "Income";
-    const maxRelativeSpread = isUtilityOrHousing ? 0.35 : 0.22;
+      effectiveLatestCat === "Utilities" ||
+      effectiveLatestCat === "Housing" ||
+      effectiveLatestCat === "Income";
+    const isP2PStream = effectiveLatestCat === "P2P & Sent";
+    const maxRelativeSpread = isP2PStream ? 0.05 : isUtilityOrHousing ? 0.35 : 0.22;
+    const minConsistentRatio = isP2PStream ? 1.0 : 0.65;
 
     const withinSpread = absAmounts.filter(
       (amt) => Math.abs(amt - medAmount) / Math.max(medAmount, 1) <= maxRelativeSpread
     );
-    if (withinSpread.length / absAmounts.length < 0.65) continue;
+    if (withinSpread.length / absAmounts.length < minConsistentRatio) continue;
 
     // Require at least 3 occurrences for weekly/biweekly expenses to avoid casual dining matches
     const direction: "expense" | "income" = latestTx.amount > 0 ? "expense" : "income";
-    if (direction === "expense" && (cadenceInfo.cadence === "weekly" || cadenceInfo.cadence === "biweekly") && deduped.length < 3) {
+    if (
+      direction === "expense" &&
+      (cadenceInfo.cadence === "weekly" || cadenceInfo.cadence === "biweekly") &&
+      deduped.length < 3
+    ) {
       continue;
     }
 
@@ -177,11 +230,13 @@ export function detectRecurringStreams(
     if (daysSinceLast > cadenceInfo.intervalDays * 2.2) continue;
 
     // Project next expected date forward until >= reference date (or within 2 days ago)
-    let nextMs = lastMs + cadenceInfo.intervalDays * MS_PER_DAY;
-    while (nextMs < refMs - 2 * MS_PER_DAY) {
-      nextMs += cadenceInfo.intervalDays * MS_PER_DAY;
+    let nextDate = advanceDateByCadence(latestTx.date, cadenceInfo.cadence, 1);
+    let guard = 0;
+    while (parseDateUtc(nextDate) < refMs - 2 * MS_PER_DAY && guard < 60) {
+      nextDate = advanceDateByCadence(nextDate, cadenceInfo.cadence, 1);
+      guard += 1;
     }
-    const daysUntilNext = Math.round((nextMs - refMs) / MS_PER_DAY);
+    const daysUntilNext = Math.round((parseDateUtc(nextDate) - refMs) / MS_PER_DAY);
 
     const avgAmount = absAmounts.reduce((s, v) => s + v, 0) / absAmounts.length;
     const monthlyEquivalent = lastAmount * cadenceInfo.monthlyMultiplier;
@@ -206,11 +261,13 @@ export function detectRecurringStreams(
       override?.customName ||
       normalizeMerchant(latestTx.name, latestTx.merchantName).display;
     const status = override?.status ?? "active";
+    const cancelInfo =
+      direction === "expense" ? getCancellationLink(displayMerchant, merchantKey) : null;
 
     const stream: RecurringStream = {
       merchantKey,
       merchantName: displayMerchant,
-      category: (latestTx.userCategory ?? latestTx.category) as CategoryName,
+      category: effectiveLatestCat,
       direction,
       cadence: cadenceInfo.cadence,
       averageAmount: Number(avgAmount.toFixed(2)),
@@ -219,16 +276,65 @@ export function detectRecurringStreams(
       monthlyEquivalent: Number(monthlyEquivalent.toFixed(2)),
       annualEquivalent: Number(annualEquivalent.toFixed(2)),
       lastDate: latestTx.date,
-      nextExpectedDate: formatDateUtc(nextMs),
+      nextExpectedDate: nextDate,
       daysUntilNext,
       occurrences: deduped.length,
       priceChangeAmount,
       priceChangePct,
       status,
       accountName: latestTx.accountName,
+      isManual: false,
+      cancelUrl: cancelInfo?.url ?? null,
+      cancelUrlIsDirect: cancelInfo?.isDirect ?? false,
     };
 
     if (direction === "expense") expenses.push(stream);
+    else income.push(stream);
+  }
+
+  // Merge user-defined manual recurring bills & income
+  for (const m of manualStreams) {
+    const meta = CADENCE_META[m.cadence] ?? CADENCE_META.monthly;
+    let nextDate = m.nextDueDate;
+    let guard = 0;
+    while (parseDateUtc(nextDate) < refMs - 2 * MS_PER_DAY && guard < 120) {
+      nextDate = advanceDateByCadence(nextDate, m.cadence, 1);
+      guard += 1;
+    }
+    const daysUntilNext = Math.round((parseDateUtc(nextDate) - refMs) / MS_PER_DAY);
+    const monthlyEquivalent = m.amount * meta.monthlyMultiplier;
+    const annualEquivalent = monthlyEquivalent * 12;
+    const cancelInfo =
+      m.direction === "expense"
+        ? getCancellationLink(m.name, m.merchantKey, m.cancelUrl)
+        : null;
+
+    const stream: RecurringStream = {
+      merchantKey: m.merchantKey,
+      merchantName: m.name,
+      category: m.category,
+      direction: m.direction,
+      cadence: m.cadence,
+      averageAmount: Number(m.amount.toFixed(2)),
+      lastAmount: Number(m.amount.toFixed(2)),
+      previousAmount: null,
+      monthlyEquivalent: Number(monthlyEquivalent.toFixed(2)),
+      annualEquivalent: Number(annualEquivalent.toFixed(2)),
+      lastDate: m.nextDueDate,
+      nextExpectedDate: nextDate,
+      daysUntilNext,
+      occurrences: 1,
+      priceChangeAmount: 0,
+      priceChangePct: 0,
+      status: m.status,
+      accountName: m.accountName || "Manual",
+      isManual: true,
+      manualId: m.id,
+      cancelUrl: cancelInfo?.url ?? null,
+      cancelUrlIsDirect: cancelInfo?.isDirect ?? false,
+    };
+
+    if (m.direction === "expense") expenses.push(stream);
     else income.push(stream);
   }
 
@@ -254,4 +360,77 @@ export function detectRecurringStreams(
     monthlyRecurringTotal,
     annualRecurringTotal,
   };
+}
+
+export interface CalendarBillEvent {
+  date: string; // YYYY-MM-DD
+  day: number;
+  stream: RecurringStream;
+}
+
+/**
+ * Projects active recurring expenses and income onto all calendar dates in `yearMonth` (YYYY-MM)
+ * for the Rocket Money-style Bill Calendar view.
+ */
+export function projectRecurringEventsForMonth(
+  streams: RecurringStream[],
+  yearMonth: string
+): CalendarBillEvent[] {
+  const [targetY, targetM] = yearMonth.split("-").map(Number);
+  if (!targetY || !targetM) return [];
+
+  const monthStartMs = Date.UTC(targetY, targetM - 1, 1);
+  const daysInMonth = new Date(Date.UTC(targetY, targetM, 0)).getUTCDate();
+  const monthEndMs = Date.UTC(targetY, targetM - 1, daysInMonth);
+
+  const events: CalendarBillEvent[] = [];
+
+  for (const stream of streams) {
+    if (stream.status !== "active") continue;
+    const anchor = stream.nextExpectedDate;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(anchor)) continue;
+
+    if (stream.cadence === "monthly" || stream.cadence === "quarterly" || stream.cadence === "annual") {
+      const [ay, am, ad] = anchor.split("-").map(Number);
+      const monthDiff = (targetY - ay) * 12 + (targetM - am);
+      const step = stream.cadence === "monthly" ? 1 : stream.cadence === "quarterly" ? 3 : 12;
+      if (monthDiff % step === 0) {
+        const day = Math.min(ad, daysInMonth);
+        const date = `${targetY}-${String(targetM).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+        events.push({ date, day, stream });
+      }
+      continue;
+    }
+
+    // Weekly or biweekly: step backwards/forwards from anchor into [monthStartMs, monthEndMs]
+    const intervalMs = (stream.cadence === "weekly" ? 7 : 14) * MS_PER_DAY;
+    let curMs = parseDateUtc(anchor);
+    if (curMs > monthEndMs) {
+      const stepsBack = Math.ceil((curMs - monthEndMs) / intervalMs);
+      curMs -= stepsBack * intervalMs;
+    } else if (curMs < monthStartMs) {
+      const stepsFwd = Math.ceil((monthStartMs - curMs) / intervalMs);
+      curMs += stepsFwd * intervalMs;
+    }
+
+    // Walk back to find the earliest occurrence inside the month
+    while (curMs - intervalMs >= monthStartMs) {
+      curMs -= intervalMs;
+    }
+    let guard = 0;
+    while (curMs <= monthEndMs && guard < 10) {
+      if (curMs >= monthStartMs) {
+        const dt = new Date(curMs);
+        events.push({
+          date: formatDateUtc(curMs),
+          day: dt.getUTCDate(),
+          stream,
+        });
+      }
+      curMs += intervalMs;
+      guard += 1;
+    }
+  }
+
+  return events.sort((a, b) => a.day - b.day || b.stream.lastAmount - a.stream.lastAmount);
 }

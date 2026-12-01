@@ -2,12 +2,21 @@ import { describe, expect, it } from "vitest";
 import { createClient } from "@libsql/client";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { categorizeTransaction, normalizeMerchant } from "@/lib/categorizer";
-import { detectRecurringStreams } from "@/lib/recurring";
-import { computeAnalytics, loadDashboardPayload } from "@/lib/analytics";
+import { detectRecurringStreams, projectRecurringEventsForMonth } from "@/lib/recurring";
+import {
+  buildNetWorthHistory,
+  computeAnalytics,
+  computeGoalsProgress,
+  computeSafeToSpend,
+  computeSmartAlerts,
+  loadDashboardPayload,
+} from "@/lib/analytics";
+import { getCancellationLink } from "@/lib/cancelLinks";
 import { parseBankCsv } from "@/lib/csv";
-import { resetDbForTests } from "@/lib/db";
+import { getDb, resetDbForTests } from "@/lib/db";
 import { clearDemoData, seedDemoData } from "@/lib/demoData";
 import { getPlaidEnv, getPlaidSecret } from "@/lib/plaid";
+import { recategorizeAutoTransactions } from "@/lib/recategorize";
 import type { AccountRecord, TransactionRecord } from "@/types/finance";
 
 function makeTx(partial: Partial<TransactionRecord>): TransactionRecord {
@@ -36,6 +45,7 @@ function makeTx(partial: Partial<TransactionRecord>): TransactionRecord {
     userCategory: null,
     notes: null,
     source: "plaid",
+    splits: partial.splits,
   };
 }
 
@@ -118,6 +128,71 @@ describe("Categorizer & Transfer Deduplication", () => {
     });
     expect(res.category).toBe("Personal");
   });
+
+  it("cleans Zelle descriptions and categorizes P2P, loans, and Plaid PFC v2 categories accurately", () => {
+    const z1 = normalizeMerchant("ZELLE TO ALIYA KHAN ON 11/05 REF # WFCT22VGWW5J");
+    const z2 = normalizeMerchant("ZELLE TO ALIYA KHAN ON 11/19 REF # WFCT22WZQ2S8");
+    expect(z1.display).toBe("Zelle to Aliya Khan");
+    expect(z1.key).toBe("zelle to aliya khan");
+    expect(z1.key).toBe(z2.key);
+
+    const p2pPlain = categorizeTransaction({
+      name: "ZELLE TO ALIYA KHAN ON 11/19 REF # WFCT22WZQ2S8",
+      amount: 1000,
+      plaidPrimary: "TRANSFER_OUT",
+      plaidDetailed: "TRANSFER_OUT_TRANSFER_OUT_FROM_APPS",
+    });
+    expect(p2pPlain.category).toBe("P2P & Sent");
+    expect(p2pPlain.isTransfer).toBe(false);
+
+    const p2pTravel = categorizeTransaction({
+      name: "ZELLE TO BRYAN ON 11/17 REF # WFCT22WVYHP3 FOR IVAN MEXICALI HOTEL",
+      amount: 35.75,
+      plaidPrimary: "TRANSFER_OUT",
+      plaidDetailed: "TRANSFER_OUT_TRANSFER_OUT_FROM_APPS",
+    });
+    expect(p2pTravel.category).toBe("Travel");
+
+    const studentLoan = categorizeTransaction({
+      name: "DEPT OF ED / NELNET",
+      amount: 687.54,
+      plaidPrimary: "LOAN_PAYMENTS",
+      plaidDetailed: "LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT",
+    });
+    expect(studentLoan.category).toBe("Loans & Debt");
+
+    const govServices = categorizeTransaction({
+      name: "CA DMV RENEWAL",
+      amount: 180,
+      plaidPrimary: "GOVERNMENT_AND_NON_PROFIT",
+      plaidDetailed: "GOVERNMENT_AND_NON_PROFIT_GOVERNMENT_DEPARTMENTS_AND_AGENCIES",
+    });
+    expect(govServices.category).toBe("Personal");
+
+    // Own bank/brokerage transfers tagged TRANSFER_IN_FROM_APPS must stay Transfer (never inflate Income)
+    const schwabTransfer = categorizeTransaction({
+      name: "SCHWAB BANK P2P 261109 JANE DOE",
+      amount: -4800,
+      plaidPrimary: "TRANSFER_IN",
+      plaidDetailed: "TRANSFER_IN_TRANSFER_IN_FROM_APPS",
+    });
+    expect(schwabTransfer.category).toBe("Transfer");
+    expect(schwabTransfer.isTransfer).toBe(true);
+
+    // Apple Cash normalization + categorization
+    const appleCashNorm = normalizeMerchant(
+      "MONEY TRANSFER AUTHORIZED ON 11/19 APPLE CASH SENT MO 1INFINITELOOP CA S356323673340053 CARD 3422"
+    );
+    expect(appleCashNorm).toEqual({ key: "apple cash sent", display: "Apple Cash (Sent)" });
+    const appleCashCat = categorizeTransaction({
+      name: "MONEY TRANSFER AUTHORIZED ON 11/19 APPLE CASH SENT MO 1INFINITELOOP CA S356323673340053 CARD 3422",
+      amount: 78,
+      plaidPrimary: "TRANSFER_OUT",
+      plaidDetailed: "TRANSFER_OUT_ACCOUNT_TRANSFER",
+    });
+    expect(appleCashCat.category).toBe("P2P & Sent");
+    expect(appleCashCat.isTransfer).toBe(false);
+  });
 });
 
 describe("Monthly Cash Flow & Net Worth Engine", () => {
@@ -195,6 +270,33 @@ describe("Monthly Cash Flow & Net Worth Engine", () => {
     expect(analytics.netWorth.creditDebt).toBe(1200);
     expect(analytics.netWorth.netWorth).toBe(3800);
   });
+
+  it("keeps full Spending Pace on month-end local evenings (no UTC rollover cutoff) and fills empty months", () => {
+    const txs: TransactionRecord[] = [
+      makeTx({ date: "2026-09-10", name: "INSURANCE", amount: 500, category: "Utilities" }),
+      makeTx({ date: "2026-11-05", name: "ZELLE TO ALIYA", amount: 1000, category: "P2P & Sent" }),
+      makeTx({ date: "2026-11-19", name: "ZELLE TO ALIYA", amount: 1000, category: "P2P & Sent" }),
+    ];
+
+    // Local Nov 30 at 11:30 PM (rolls to Dec 1 UTC in negative-offset timezones)
+    const lateLocalNov30 = new Date(2026, 10, 30, 23, 30, 0);
+    const analytics = computeAnalytics({
+      transactions: txs,
+      accounts: [],
+      budgets: [],
+      requestedMonth: "2026-11",
+      now: lateLocalNov30,
+    });
+
+    // Continuous timeline includes Sep, Oct (empty), Nov
+    expect(analytics.monthlyHistory.map((m) => m.month)).toEqual(["2026-09", "2026-10", "2026-11"]);
+    expect(analytics.monthlyHistory[1].spending).toBe(0);
+
+    // All 30 days of November must be populated in Spending Pace (not cut off at Day 1!)
+    const nonNullDays = analytics.dailyPace.filter((p) => p.currentCumulative !== null);
+    expect(nonNullDays).toHaveLength(30);
+    expect(analytics.dailyPace[29].currentCumulative).toBe(2000);
+  });
 });
 
 describe("Recurring Subscriptions & Price Hike Detector", () => {
@@ -221,6 +323,18 @@ describe("Recurring Subscriptions & Price Hike Detector", () => {
 
     expect(recurring.income).toHaveLength(1);
     expect(recurring.income[0].cadence).toBe("biweekly");
+  });
+
+  it("does not flag pooled Apple Cash / variable P2P sends as recurring subscriptions or price hikes", () => {
+    const txs: TransactionRecord[] = [
+      makeTx({ date: "2026-11-09", name: "MONEY TRANSFER AUTHORIZED ON 11/06 APPLE CASH SENT MO 1INFINITELOOP CA", amount: 17, category: "P2P & Sent" }),
+      makeTx({ date: "2026-11-16", name: "MONEY TRANSFER AUTHORIZED ON 11/15 APPLE CASH SENT MO 1INFINITELOOP CA", amount: 78, category: "P2P & Sent" }),
+      makeTx({ date: "2026-11-23", name: "MONEY TRANSFER AUTHORIZED ON 11/19 APPLE CASH SENT MO 1INFINITELOOP CA", amount: 92, category: "P2P & Sent" }),
+    ];
+
+    const recurring = detectRecurringStreams(txs, new Map(), "2026-11-30");
+    expect(recurring.expenses).toHaveLength(0);
+    expect(recurring.priceHikes).toHaveLength(0);
   });
 });
 
@@ -267,5 +381,313 @@ describe("SQLite Schema, Demo Seeder & Full Dashboard Loader", () => {
     expect(afterClear.hasDemoData).toBe(false);
     expect(afterClear.accounts).toHaveLength(0);
     expect(afterClear.transactions).toHaveLength(0);
+  });
+
+  it("backfills auto-categorized rows without overwriting user manual categories", async () => {
+    const memClient = createClient({ url: ":memory:" });
+    resetDbForTests(memClient);
+    await getDb();
+    const now = Date.now();
+
+    await memClient.execute({
+      sql: "INSERT INTO plaid_items (id, item_id, institution_name, access_token_enc, status, is_demo, created_at) VALUES ('i1', 'pi1', 'Wells Fargo', 'enc', 'active', 0, ?)",
+      args: [now],
+    });
+    await memClient.execute({
+      sql: "INSERT INTO accounts (id, item_id, name, type, current_balance, updated_at) VALUES ('a1', 'i1', 'Checking', 'depository', 1000, ?)",
+      args: [now],
+    });
+    await memClient.execute({
+      sql: `INSERT INTO transactions (id, account_id, date, name, merchant_name, normalized_merchant, amount, category, plaid_primary_category, plaid_detailed_category, pending, is_transfer, is_excluded, user_category, source, created_at, updated_at)
+            VALUES
+            ('tx1', 'a1', '2026-11-19', 'ZELLE TO ALIYA KHAN ON 11/19 REF # WFCT22WZQ2S8', NULL, 'zelle to aliya', 1000, 'Other', 'TRANSFER_OUT', 'TRANSFER_OUT_TRANSFER_OUT_FROM_APPS', 0, 0, 0, NULL, 'plaid', ?, ?),
+            ('tx2', 'a1', '2026-11-20', 'ZELLE TO ALIYA KHAN ON 11/20 REF # WFCT99999999', NULL, 'zelle to aliya', 500, 'Housing', 'TRANSFER_OUT', 'TRANSFER_OUT_TRANSFER_OUT_FROM_APPS', 0, 0, 0, 'Housing', 'plaid', ?, ?)`,
+      args: [now, now, now, now],
+    });
+
+    const summary = await recategorizeAutoTransactions();
+    expect(summary.scanned).toBe(1);
+    expect(summary.updated).toBe(1);
+
+    const rows = await memClient.execute("SELECT id, merchant_name, normalized_merchant, category, user_category FROM transactions ORDER BY id ASC");
+    expect(String(rows.rows[0].category)).toBe("P2P & Sent");
+    expect(String(rows.rows[0].merchant_name)).toBe("Zelle to Aliya Khan");
+    expect(String(rows.rows[0].normalized_merchant)).toBe("zelle to aliya khan");
+    // Manual override row must remain untouched
+    expect(String(rows.rows[1].category)).toBe("Housing");
+    expect(String(rows.rows[1].user_category)).toBe("Housing");
+  });
+});
+
+describe("Rocket Money Parity Features (Splits, Rollover, Safe to Spend, Net Worth, Goals, Calendar, Alerts)", () => {
+  it("allocates split transactions per split category, computes rollover budgets, and includes manual assets in Net Worth", () => {
+    const txs: TransactionRecord[] = [
+      // Oct: spent $200 of $500 Groceries budget -> $300 rolls into Nov!
+      makeTx({ date: "2026-10-10", name: "COSTCO", amount: 200, category: "Groceries" }),
+      // Nov: $200 Costco trip split $120 Groceries + $80 Shopping
+      makeTx({
+        id: "tx_split_1",
+        date: "2026-11-12",
+        name: "COSTCO WHOLESALE",
+        amount: 200,
+        category: "Shopping",
+        splits: [
+          { id: "s1", transactionId: "tx_split_1", category: "Groceries", amount: 120, notes: null },
+          { id: "s2", transactionId: "tx_split_1", category: "Shopping", amount: 80, notes: null },
+        ],
+      }),
+    ];
+
+    const analytics = computeAnalytics({
+      transactions: txs,
+      accounts: [
+        {
+          id: "a1",
+          itemId: "i1",
+          institutionName: "Chase",
+          plaidAccountId: null,
+          name: "Checking",
+          officialName: null,
+          mask: "1111",
+          type: "depository",
+          subtype: "checking",
+          currentBalance: 4000,
+          availableBalance: 4000,
+          limitAmount: null,
+          isoCurrencyCode: "USD",
+          hidden: false,
+          updatedAt: 1,
+        },
+        {
+          id: "a2",
+          itemId: "i1",
+          institutionName: "Chase",
+          plaidAccountId: null,
+          name: "Hidden Old Checking",
+          officialName: null,
+          mask: "9999",
+          type: "depository",
+          subtype: "checking",
+          currentBalance: 9999,
+          availableBalance: 9999,
+          limitAmount: null,
+          isoCurrencyCode: "USD",
+          hidden: true,
+          updatedAt: 1,
+        },
+      ],
+      manualAssets: [
+        { id: "ma1", name: "401(k)", kind: "asset", subtype: "retirement", balance: 50000, notes: null, updatedAt: 1 },
+        { id: "ma2", name: "Student Loan", kind: "liability", subtype: "student_loan", balance: 14000, notes: null, updatedAt: 1 },
+      ],
+      budgets: [{ category: "Groceries", monthlyLimit: 500, rollover: true, updatedAt: 1 }],
+      requestedMonth: "2026-11",
+      referenceDateIso: "2026-11-25",
+    });
+
+    // Total spending must stay $200 (never double-counted)
+    expect(analytics.currentMonth.spending).toBe(200);
+    const groc = analytics.categoryBreakdown.find((c) => c.category === "Groceries");
+    const shop = analytics.categoryBreakdown.find((c) => c.category === "Shopping");
+    expect(groc?.spent).toBe(120);
+    expect(shop?.spent).toBe(80);
+    // Rollover: $500 - $200 Oct spent = $300 rollover => $800 effective limit
+    expect(groc?.rolloverAmount).toBe(300);
+    expect(groc?.effectiveBudgetLimit).toBe(800);
+
+    // Net Worth includes manual assets/liabilities and ignores hidden accounts:
+    // $4,000 cash + $50,000 401k - $14,000 loan = $40,000
+    expect(analytics.netWorth.liquidCash).toBe(4000);
+    expect(analytics.netWorth.manualAssets).toBe(50000);
+    expect(analytics.netWorth.manualLiabilities).toBe(14000);
+    expect(analytics.netWorth.netWorth).toBe(40000);
+
+    // Net Worth history backfills estimated points from cash flow when < 2 snapshots exist
+    const history = buildNetWorthHistory({
+      snapshots: [],
+      currentNetWorth: analytics.netWorth,
+      monthlyHistory: analytics.monthlyHistory,
+      todayIso: "2026-11-25",
+    });
+    expect(history.length).toBeGreaterThanOrEqual(2);
+    expect(history[history.length - 1].netWorth).toBe(40000);
+    expect(history[0].isEstimated).toBe(true);
+  });
+
+  it("merges manual recurring bills, attaches cancellation links, and projects monthly Bill Calendar dates", () => {
+    const recurring = detectRecurringStreams(
+      [],
+      new Map(),
+      "2026-11-10",
+      [
+        {
+          id: "mrec_1",
+          merchantKey: "spotify",
+          name: "Spotify",
+          category: "Subscriptions",
+          direction: "expense",
+          amount: 12.99,
+          cadence: "monthly",
+          nextDueDate: "2026-11-25",
+          accountName: "Chase",
+          cancelUrl: null,
+          status: "active",
+          notes: null,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: "mrec_2",
+          merchantKey: "acme payroll",
+          name: "Acme Payroll",
+          category: "Income",
+          direction: "income",
+          amount: 3000,
+          cadence: "biweekly",
+          nextDueDate: "2026-11-13",
+          accountName: "Checking",
+          cancelUrl: null,
+          status: "active",
+          notes: null,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ]
+    );
+
+    expect(recurring.expenses).toHaveLength(1);
+    expect(recurring.expenses[0].cancelUrl).toContain("spotify.com");
+    expect(recurring.expenses[0].cancelUrlIsDirect).toBe(true);
+    expect(recurring.monthlyRecurringTotal).toBe(12.99);
+
+    const decEvents = projectRecurringEventsForMonth(
+      [...recurring.expenses, ...recurring.income],
+      "2026-12"
+    );
+    expect(decEvents.some((e) => e.stream.merchantName === "Spotify" && e.day === 25)).toBe(true);
+    // Biweekly from Nov 13 -> Nov 27 -> Dec 11 -> Dec 25 (2 paychecks in Dec)
+    const decPaychecks = decEvents.filter((e) => e.stream.merchantName === "Acme Payroll");
+    expect(decPaychecks.map((e) => e.day)).toEqual([11, 25]);
+
+    const fallbackCancel = getCancellationLink("Local Gym XYZ");
+    expect(fallbackCancel.isDirect).toBe(false);
+    expect(fallbackCancel.url).toContain("google.com/search");
+  });
+
+  it("computes Financial Goals, Safe to Spend, and Smart Alerts cleanly", () => {
+    const accounts: AccountRecord[] = [
+      {
+        id: "acc_sav",
+        itemId: "i1",
+        institutionName: "Ally",
+        plaidAccountId: null,
+        name: "HYSA",
+        officialName: null,
+        mask: "9104",
+        type: "depository",
+        subtype: "savings",
+        currentBalance: 3000,
+        availableBalance: 3000,
+        limitAmount: null,
+        isoCurrencyCode: "USD",
+        hidden: false,
+        updatedAt: 1,
+      },
+    ];
+
+    const goals = computeGoalsProgress(
+      [
+        {
+          id: "g1",
+          name: "Emergency Fund",
+          type: "savings",
+          targetAmount: 10000,
+          currentAmount: 0,
+          monthlyContribution: 500,
+          targetDate: "2028-06-01",
+          linkedAccountId: "acc_sav",
+          color: "#10b981",
+          notes: null,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      accounts,
+      "2026-11-30"
+    );
+
+    // Syncs live balance ($3,000) from linked account
+    expect(goals[0].effectiveCurrentAmount).toBe(3000);
+    expect(goals[0].progressPct).toBe(30);
+    expect(goals[0].monthsToGoal).toBe(14);
+    expect(goals[0].onTrack).toBe(true);
+
+    const safeToSpend = computeSafeToSpend({
+      netWorth: {
+        liquidCash: 3000,
+        investments: 0,
+        manualAssets: 0,
+        creditDebt: 1000,
+        loans: 0,
+        manualLiabilities: 0,
+        totalAssets: 3000,
+        totalLiabilities: 1000,
+        netWorth: 2000,
+      },
+      upcomingBills: [
+        {
+          merchantKey: "rent",
+          merchantName: "Rent",
+          category: "Housing",
+          direction: "expense",
+          cadence: "monthly",
+          averageAmount: 1200,
+          lastAmount: 1200,
+          previousAmount: null,
+          monthlyEquivalent: 1200,
+          annualEquivalent: 14400,
+          lastDate: "2026-11-01",
+          nextExpectedDate: "2026-12-01",
+          daysUntilNext: 1,
+          occurrences: 3,
+          priceChangeAmount: 0,
+          priceChangePct: 0,
+          status: "active",
+          accountName: "Checking",
+        },
+      ],
+      categoryBreakdown: [],
+      goals,
+    });
+
+    // $3,000 cash - $1,000 CC - $1,200 bill - $500 goal = $300
+    expect(safeToSpend.safeToSpend).toBe(300);
+
+    const alerts = computeSmartAlerts({
+      transactions: [
+        makeTx({ id: "d1", date: "2026-11-10", name: "STARBUCKS", amount: 8.5, category: "Dining" }),
+        makeTx({ id: "d2", date: "2026-11-11", name: "STARBUCKS", amount: 8.5, category: "Dining" }),
+      ],
+      selectedMonth: "2026-11",
+      categoryBreakdown: [
+        {
+          category: "Dining",
+          spent: 320,
+          previousSpent: 200,
+          pctOfSpending: 100,
+          budgetLimit: 250,
+          effectiveBudgetLimit: 250,
+          transactionCount: 10,
+          color: "#f97316",
+        },
+      ],
+      upcomingBills: [],
+      priceHikes: [],
+      safeToSpend,
+      hasAccounts: true,
+    });
+
+    expect(alerts.some((a) => a.kind === "over_budget")).toBe(true);
+    expect(alerts.some((a) => a.kind === "duplicate")).toBe(true);
   });
 });

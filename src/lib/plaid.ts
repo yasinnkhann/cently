@@ -333,7 +333,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
           tx.date,
           tx.authorized_date ?? null,
           tx.name,
-          tx.merchant_name ?? null,
+          tx.merchant_name || merchant.display,
           merchant.key,
           tx.amount,
           tx.iso_currency_code ?? tx.unofficial_currency_code ?? "USD",

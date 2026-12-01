@@ -3,43 +3,192 @@
 import { useState } from "react";
 import {
   AlertCircle,
+  Building2,
+  Car,
   CheckCircle2,
+  Coins,
   CreditCard,
+  Eye,
+  EyeOff,
+  Home,
   KeyRound,
   Landmark,
+  Pencil,
+  Plus,
   RefreshCw,
   ShieldCheck,
   Trash2,
+  TrendingUp,
   Wallet,
+  X,
 } from "lucide-react";
 import type {
   AccountRecord,
+  ManualAssetKind,
+  ManualAssetRecord,
+  ManualAssetSubtype,
+  NetWorthSnapshotRecord,
   NetWorthSummary,
   PlaidItemRecord,
   PlaidStatusInfo,
 } from "@/types/finance";
 import PlaidLinkButton from "@/components/PlaidLinkButton";
+import { NetWorthHistoryChart } from "@/components/Charts";
 import { formatCurrency, formatRelativeTime } from "@/lib/format";
 
 interface AccountsViewProps {
   plaidStatus: PlaidStatusInfo;
   items: PlaidItemRecord[];
   accounts: AccountRecord[];
+  manualAssets: ManualAssetRecord[];
   netWorth: NetWorthSummary;
+  netWorthHistory: NetWorthSnapshotRecord[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
 }
+
+const SUBTYPE_LABELS: Record<ManualAssetSubtype, string> = {
+  real_estate: "Real Estate / Home",
+  vehicle: "Vehicle",
+  retirement: "401(k) / IRA / Brokerage",
+  crypto: "Crypto",
+  cash: "Cash / Other Savings",
+  mortgage: "Mortgage",
+  student_loan: "Student Loan",
+  auto_loan: "Auto Loan",
+  other: "Other",
+};
+
+const ASSET_SUBTYPES: ManualAssetSubtype[] = [
+  "real_estate",
+  "retirement",
+  "vehicle",
+  "crypto",
+  "cash",
+  "other",
+];
+
+const LIABILITY_SUBTYPES: ManualAssetSubtype[] = [
+  "mortgage",
+  "student_loan",
+  "auto_loan",
+  "other",
+];
 
 export default function AccountsView({
   plaidStatus,
   items,
   accounts,
+  manualAssets,
   netWorth,
+  netWorthHistory,
   onRefresh,
   onNotify,
 }: AccountsViewProps) {
   const [syncingItemId, setSyncingItemId] = useState<string | null>(null);
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
+  const [togglingAccId, setTogglingAccId] = useState<string | null>(null);
+
+  // Manual Asset / Liability modal state
+  const [assetModalOpen, setAssetModalOpen] = useState(false);
+  const [editingAsset, setEditingAsset] = useState<ManualAssetRecord | null>(null);
+  const [assetKind, setAssetKind] = useState<ManualAssetKind>("asset");
+  const [assetName, setAssetName] = useState("");
+  const [assetSubtype, setAssetSubtype] = useState<ManualAssetSubtype>("retirement");
+  const [assetBalance, setAssetBalance] = useState("");
+  const [assetNotes, setAssetNotes] = useState("");
+  const [savingAsset, setSavingAsset] = useState(false);
+
+  const openAddAsset = (kind: ManualAssetKind = "asset") => {
+    setEditingAsset(null);
+    setAssetKind(kind);
+    setAssetName("");
+    setAssetSubtype(kind === "asset" ? "retirement" : "student_loan");
+    setAssetBalance("");
+    setAssetNotes("");
+    setAssetModalOpen(true);
+  };
+
+  const openEditAsset = (asset: ManualAssetRecord) => {
+    setEditingAsset(asset);
+    setAssetKind(asset.kind);
+    setAssetName(asset.name);
+    setAssetSubtype(asset.subtype);
+    setAssetBalance(String(asset.balance));
+    setAssetNotes(asset.notes ?? "");
+    setAssetModalOpen(true);
+  };
+
+  const handleSaveManualAsset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const bal = Number(assetBalance);
+    if (!assetName.trim() || !Number.isFinite(bal) || bal < 0) {
+      onNotify("Enter a name and valid non-negative value", "error");
+      return;
+    }
+    setSavingAsset(true);
+    try {
+      const url = editingAsset ? `/api/manual-assets/${editingAsset.id}` : "/api/manual-assets";
+      const method = editingAsset ? "PATCH" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: assetName.trim(),
+          kind: assetKind,
+          subtype: assetSubtype,
+          balance: bal,
+          notes: assetNotes.trim() || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to save");
+      setAssetModalOpen(false);
+      await onRefresh();
+      onNotify(
+        editingAsset ? `Updated ${assetName.trim()}` : `Added ${assetName.trim()} to Net Worth`,
+        "success"
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to save", "error");
+    } finally {
+      setSavingAsset(false);
+    }
+  };
+
+  const handleDeleteManualAsset = async (asset: ManualAssetRecord) => {
+    try {
+      const res = await fetch(`/api/manual-assets/${asset.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Delete failed");
+      await onRefresh();
+      onNotify(`Removed ${asset.name}`, "info");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to remove", "error");
+    }
+  };
+
+  const handleToggleAccountHidden = async (acc: AccountRecord) => {
+    setTogglingAccId(acc.id);
+    try {
+      const res = await fetch(`/api/accounts/${acc.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hidden: !acc.hidden }),
+      });
+      if (!res.ok) throw new Error("Failed to update account visibility");
+      await onRefresh();
+      onNotify(
+        !acc.hidden
+          ? `Excluded ${acc.name} from Net Worth`
+          : `Included ${acc.name} in Net Worth`,
+        "info"
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Update failed", "error");
+    } finally {
+      setTogglingAccId(null);
+    }
+  };
 
   const handleSyncItem = async (itemId: string) => {
     setSyncingItemId(itemId);
@@ -83,6 +232,15 @@ export default function AccountsView({
     }
   };
 
+  const renderAssetIcon = (subtype: ManualAssetSubtype, kind: ManualAssetKind) => {
+    if (subtype === "real_estate" || subtype === "mortgage") return <Home className="w-4 h-4" />;
+    if (subtype === "vehicle" || subtype === "auto_loan") return <Car className="w-4 h-4" />;
+    if (subtype === "crypto") return <Coins className="w-4 h-4" />;
+    if (subtype === "retirement") return <TrendingUp className="w-4 h-4" />;
+    if (kind === "liability") return <CreditCard className="w-4 h-4" />;
+    return <Building2 className="w-4 h-4" />;
+  };
+
   return (
     <div className="space-y-5">
       {/* Net Worth Summary Strip */}
@@ -96,7 +254,10 @@ export default function AccountsView({
           >
             {formatCurrency(netWorth.netWorth)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1">Assets minus credit &amp; loans</div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            {formatCurrency(netWorth.totalAssets, { decimals: 0 })} assets −{" "}
+            {formatCurrency(netWorth.totalLiabilities, { decimals: 0 })} debt
+          </div>
         </div>
 
         <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
@@ -104,15 +265,24 @@ export default function AccountsView({
           <div className="text-2xl font-bold font-mono text-white mt-1">
             {formatCurrency(netWorth.liquidCash)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1">Checking &amp; savings accounts</div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            {netWorth.manualAssets > 0
+              ? `+ ${formatCurrency(netWorth.manualAssets, { decimals: 0 })} manual assets`
+              : "Checking & savings accounts"}
+          </div>
         </div>
 
         <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Credit Card Debt</div>
+          <div className="text-[11px] uppercase tracking-wider text-slate-400">Total Liabilities</div>
           <div className="text-2xl font-bold font-mono text-rose-400 mt-1">
-            {formatCurrency(netWorth.creditDebt)}
+            {formatCurrency(netWorth.totalLiabilities)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1">Current statement balances</div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            CC {formatCurrency(netWorth.creditDebt, { decimals: 0 })}
+            {netWorth.loans + netWorth.manualLiabilities > 0
+              ? ` • Loans ${formatCurrency(netWorth.loans + netWorth.manualLiabilities, { decimals: 0 })}`
+              : ""}
+          </div>
         </div>
 
         <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
@@ -134,6 +304,117 @@ export default function AccountsView({
             Tokens AES-256-GCM encrypted in SQLite
           </div>
         </div>
+      </div>
+
+      {/* Historical Net Worth Chart */}
+      <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <TrendingUp className="w-4 h-4 text-emerald-400" />
+            <div>
+              <h3 className="text-sm font-semibold text-white">Net Worth Over Time</h3>
+              <p className="text-[11px] text-slate-400">
+                Tracks linked accounts plus manual assets &amp; liabilities across snapshots
+              </p>
+            </div>
+          </div>
+        </div>
+        <NetWorthHistoryChart history={netWorthHistory} />
+      </div>
+
+      {/* Manual Assets & Liabilities (401k, Home, Car, Student Loans, Crypto) */}
+      <div className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Home className="w-4 h-4 text-indigo-400" />
+            <div>
+              <h3 className="text-sm font-semibold text-white">Manual Assets &amp; Liabilities</h3>
+              <p className="text-[11px] text-slate-400">
+                Track 401(k)s, home equity, vehicles, crypto, or loans not linked through Plaid
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openAddAsset("asset")}
+              className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Asset
+            </button>
+            <button
+              type="button"
+              onClick={() => openAddAsset("liability")}
+              className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Liability
+            </button>
+          </div>
+        </div>
+
+        {manualAssets.length === 0 ? (
+          <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl">
+            No manual assets or liabilities added yet. Add a 401(k), vehicle, home value, or loan to get a complete Net Worth picture.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {manualAssets.map((item) => {
+              const isDebt = item.kind === "liability";
+              return (
+                <div
+                  key={item.id}
+                  className="p-3.5 rounded-xl bg-[#0c121d] border border-slate-800/80 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                        isDebt ? "bg-rose-500/15 text-rose-400" : "bg-indigo-500/15 text-indigo-400"
+                      }`}
+                    >
+                      {renderAssetIcon(item.subtype, item.kind)}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-100 truncate">{item.name}</div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {SUBTYPE_LABELS[item.subtype] ?? item.subtype}
+                        {item.notes ? ` • ${item.notes}` : ""}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`font-mono font-bold text-sm ${
+                        isDebt ? "text-rose-300" : "text-emerald-300"
+                      }`}
+                    >
+                      {isDebt ? "-" : "+"}
+                      {formatCurrency(item.balance, { decimals: 0 })}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openEditAsset(item)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                      title="Edit balance"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteManualAsset(item)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-500/15 hover:text-rose-400 cursor-pointer"
+                      title="Delete"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Connected Institutions & Accounts */}
@@ -246,7 +527,9 @@ export default function AccountsView({
                       return (
                         <div
                           key={acc.id}
-                          className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                          className={`px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${
+                            acc.hidden ? "opacity-50" : ""
+                          }`}
                         >
                           <div className="flex items-center gap-3">
                             <div
@@ -263,10 +546,15 @@ export default function AccountsView({
                               )}
                             </div>
                             <div>
-                              <div className="font-medium text-slate-100">
-                                {acc.name}
+                              <div className="font-medium text-slate-100 flex items-center gap-1.5">
+                                <span>{acc.name}</span>
                                 {acc.mask ? (
-                                  <span className="text-slate-500 font-mono ml-1.5">••{acc.mask}</span>
+                                  <span className="text-slate-500 font-mono">••{acc.mask}</span>
+                                ) : null}
+                                {acc.hidden ? (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
+                                    Hidden from Net Worth
+                                  </span>
                                 ) : null}
                               </div>
                               <div className="text-[11px] text-slate-500 capitalize">
@@ -280,19 +568,34 @@ export default function AccountsView({
                             </div>
                           </div>
 
-                          <div className="text-right font-mono">
-                            <div
-                              className={`text-sm font-bold ${
-                                isCredit ? "text-rose-300" : "text-white"
-                              }`}
-                            >
-                              {formatCurrency(acc.currentBalance)}
-                            </div>
-                            {acc.availableBalance !== null && !isCredit ? (
-                              <div className="text-[10px] text-slate-500">
-                                {formatCurrency(acc.availableBalance)} available
+                          <div className="flex items-center gap-3">
+                            <div className="text-right font-mono">
+                              <div
+                                className={`text-sm font-bold ${
+                                  isCredit ? "text-rose-300" : "text-white"
+                                }`}
+                              >
+                                {formatCurrency(acc.currentBalance)}
                               </div>
-                            ) : null}
+                              {acc.availableBalance !== null && !isCredit ? (
+                                <div className="text-[10px] text-slate-500">
+                                  {formatCurrency(acc.availableBalance)} available
+                                </div>
+                              ) : null}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={togglingAccId === acc.id}
+                              onClick={() => void handleToggleAccountHidden(acc)}
+                              title={acc.hidden ? "Include in Net Worth" : "Hide from Net Worth"}
+                              className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer disabled:opacity-50"
+                            >
+                              {acc.hidden ? (
+                                <EyeOff className="w-3.5 h-3.5" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5" />
+                              )}
+                            </button>
                           </div>
                         </div>
                       );
@@ -351,6 +654,138 @@ PLAID_ENV=sandbox   # change to "production" for your real banks`}
           </li>
         </ol>
       </div>
+
+      {/* Add / Edit Manual Asset Modal */}
+      {assetModalOpen ? (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setAssetModalOpen(false)}
+        >
+          <form
+            onSubmit={handleSaveManualAsset}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-[#111722] border border-slate-700/80 shadow-2xl p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-white">
+                {editingAsset
+                  ? `Edit ${editingAsset.kind === "asset" ? "Asset" : "Liability"}`
+                  : `Add Manual ${assetKind === "asset" ? "Asset" : "Liability"}`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAssetModalOpen(false)}
+                className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!editingAsset ? (
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-[#0a0f18] border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssetKind("asset");
+                    setAssetSubtype("retirement");
+                  }}
+                  className={`py-1.5 rounded-md font-medium cursor-pointer ${
+                    assetKind === "asset"
+                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                      : "text-slate-400"
+                  }`}
+                >
+                  Asset (+)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssetKind("liability");
+                    setAssetSubtype("student_loan");
+                  }}
+                  className={`py-1.5 rounded-md font-medium cursor-pointer ${
+                    assetKind === "liability"
+                      ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+                      : "text-slate-400"
+                  }`}
+                >
+                  Liability (-)
+                </button>
+              </div>
+            ) : null}
+
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">Name</label>
+              <input
+                type="text"
+                required
+                value={assetName}
+                onChange={(e) => setAssetName(e.target.value)}
+                placeholder={assetKind === "asset" ? "Fidelity 401(k) or 2022 Honda Civic" : "Federal Student Loans"}
+                className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Type</label>
+                <select
+                  value={assetSubtype}
+                  onChange={(e) => setAssetSubtype(e.target.value as ManualAssetSubtype)}
+                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                >
+                  {(assetKind === "asset" ? ASSET_SUBTYPES : LIABILITY_SUBTYPES).map((st) => (
+                    <option key={st} value={st}>
+                      {SUBTYPE_LABELS[st]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Current Value ($)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  value={assetBalance}
+                  onChange={(e) => setAssetBalance(e.target.value)}
+                  placeholder="25000"
+                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white font-mono outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">Notes (optional)</label>
+              <input
+                type="text"
+                value={assetNotes}
+                onChange={(e) => setAssetNotes(e.target.value)}
+                placeholder="e.g. KBB estimate or 5.2% APR"
+                className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setAssetModalOpen(false)}
+                className="px-3 py-2 rounded-lg bg-slate-800 text-slate-200 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingAsset}
+                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07110d] font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {savingAsset ? "Saving..." : editingAsset ? "Save Changes" : "Add to Net Worth"}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
     </div>
   );
 }

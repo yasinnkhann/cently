@@ -1,0 +1,582 @@
+"use client";
+
+import { useState } from "react";
+import {
+  Calendar,
+  CheckCircle2,
+  CreditCard,
+  Link2,
+  Pencil,
+  PiggyBank,
+  Plus,
+  Target,
+  Trash2,
+  X,
+} from "lucide-react";
+import type { AccountRecord, FinancialGoalRecord, GoalType } from "@/types/finance";
+import { formatCurrency, formatShortDate } from "@/lib/format";
+
+interface GoalsViewProps {
+  goals: FinancialGoalRecord[];
+  accounts: AccountRecord[];
+  onRefresh: () => Promise<void>;
+  onNotify: (msg: string, type?: "success" | "error" | "info") => void;
+}
+
+const GOAL_COLORS = [
+  "#10b981",
+  "#38bdf8",
+  "#6366f1",
+  "#a855f7",
+  "#ec4899",
+  "#f59e0b",
+  "#14b8a6",
+  "#f43f5e",
+];
+
+export default function GoalsView({
+  goals,
+  accounts,
+  onRefresh,
+  onNotify,
+}: GoalsViewProps) {
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<FinancialGoalRecord | null>(null);
+  const [name, setName] = useState("");
+  const [type, setType] = useState<GoalType>("savings");
+  const [targetAmount, setTargetAmount] = useState("");
+  const [currentAmount, setCurrentAmount] = useState("");
+  const [monthlyContribution, setMonthlyContribution] = useState("");
+  const [targetDate, setTargetDate] = useState("");
+  const [linkedAccountId, setLinkedAccountId] = useState("");
+  const [color, setColor] = useState(GOAL_COLORS[0]);
+  const [notes, setNotes] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [addingId, setAddingId] = useState<string | null>(null);
+
+  const totalSaved = goals.reduce((s, g) => s + g.effectiveCurrentAmount, 0);
+  const totalTarget = goals.reduce((s, g) => s + g.targetAmount, 0);
+  const totalMonthly = goals
+    .filter((g) => g.remainingAmount > 0)
+    .reduce((s, g) => s + g.monthlyContribution, 0);
+  const completedCount = goals.filter((g) => g.remainingAmount <= 0.01).length;
+
+  const openCreate = (presetType: GoalType = "savings") => {
+    setEditing(null);
+    setType(presetType);
+    setName("");
+    setTargetAmount("");
+    setCurrentAmount("0");
+    setMonthlyContribution("500");
+    setTargetDate("");
+    setLinkedAccountId("");
+    setColor(presetType === "debt_payoff" ? "#f59e0b" : "#10b981");
+    setNotes("");
+    setModalOpen(true);
+  };
+
+  const openEdit = (g: FinancialGoalRecord) => {
+    setEditing(g);
+    setType(g.type);
+    setName(g.name);
+    setTargetAmount(String(g.targetAmount));
+    setCurrentAmount(String(g.currentAmount));
+    setMonthlyContribution(String(g.monthlyContribution));
+    setTargetDate(g.targetDate ?? "");
+    setLinkedAccountId(g.linkedAccountId ?? "");
+    setColor(g.color);
+    setNotes(g.notes ?? "");
+    setModalOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const url = editing ? `/api/goals/${editing.id}` : "/api/goals";
+      const method = editing ? "PATCH" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: name.trim(),
+          type,
+          targetAmount: Number(targetAmount),
+          currentAmount: Number(currentAmount || 0),
+          monthlyContribution: Number(monthlyContribution || 0),
+          targetDate: targetDate || null,
+          linkedAccountId: linkedAccountId || null,
+          color,
+          notes: notes.trim() || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to save goal");
+      setModalOpen(false);
+      await onRefresh();
+      onNotify(editing ? `Updated "${name.trim()}"` : `Created goal "${name.trim()}"`, "success");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to save goal", "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleQuickContribute = async (goal: FinancialGoalRecord, amount: number) => {
+    setAddingId(goal.id);
+    try {
+      const res = await fetch(`/api/goals/${goal.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ addContribution: amount }),
+      });
+      if (!res.ok) throw new Error("Failed to add contribution");
+      await onRefresh();
+      onNotify(`Added +${formatCurrency(amount, { decimals: 0 })} to ${goal.name}`, "success");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to update goal", "error");
+    } finally {
+      setAddingId(null);
+    }
+  };
+
+  const handleDelete = async (goal: FinancialGoalRecord) => {
+    if (!window.confirm(`Delete goal "${goal.name}"?`)) return;
+    try {
+      const res = await fetch(`/api/goals/${goal.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Failed to delete goal");
+      await onRefresh();
+      onNotify(`Deleted goal "${goal.name}"`, "info");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Delete failed", "error");
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Top KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
+          <div className="text-[11px] uppercase tracking-wider text-slate-400">Progress Saved / Paid</div>
+          <div className="text-2xl font-bold font-mono text-emerald-400 mt-1">
+            {formatCurrency(totalSaved, { decimals: 0 })}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            of {formatCurrency(totalTarget, { decimals: 0 })} combined target
+          </div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
+          <div className="text-[11px] uppercase tracking-wider text-slate-400">Monthly Goal Plan</div>
+          <div className="text-2xl font-bold font-mono text-white mt-1">
+            {formatCurrency(totalMonthly, { decimals: 0 })}
+            <span className="text-xs font-normal text-slate-500">/mo</span>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">Reserved inside Safe to Spend</div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80">
+          <div className="text-[11px] uppercase tracking-wider text-slate-400">Overall Completion</div>
+          <div className="text-2xl font-bold font-mono text-sky-400 mt-1">
+            {totalTarget > 0 ? `${Math.min(100, Math.round((totalSaved / totalTarget) * 100))}%` : "0%"}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            {completedCount} of {goals.length} goal{goals.length === 1 ? "" : "s"} completed
+          </div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80 flex flex-col justify-between">
+          <div className="text-[11px] uppercase tracking-wider text-slate-400">New Goal</div>
+          <div className="flex items-center gap-2 mt-2">
+            <button
+              type="button"
+              onClick={() => openCreate("savings")}
+              className="flex-1 px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07110d] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Savings
+            </button>
+            <button
+              type="button"
+              onClick={() => openCreate("debt_payoff")}
+              className="flex-1 px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Debt
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Goal Cards */}
+      {goals.length === 0 ? (
+        <div className="p-10 rounded-2xl bg-[#111722] border border-slate-800/80 text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center mx-auto">
+            <Target className="w-6 h-6" />
+          </div>
+          <div className="max-w-md mx-auto space-y-1.5">
+            <h3 className="text-base font-semibold text-white">Set Your Financial Goals</h3>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Track an Emergency Fund, House Down Payment, Vacation, or Credit Card / Student Loan Payoff. Optionally link a bank account to auto-sync live progress.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => openCreate("savings")}
+              className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07110d] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <PiggyBank className="w-3.5 h-3.5" />
+              Create Savings Goal
+            </button>
+            <button
+              type="button"
+              onClick={() => openCreate("debt_payoff")}
+              className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              Create Debt Payoff Goal
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {goals.map((g) => {
+            const isComplete = g.remainingAmount <= 0.01;
+            return (
+              <div
+                key={g.id}
+                className="p-5 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                      style={{ backgroundColor: `${g.color}22`, color: g.color }}
+                    >
+                      {g.type === "debt_payoff" ? (
+                        <CreditCard className="w-5 h-5" />
+                      ) : (
+                        <PiggyBank className="w-5 h-5" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-sm font-semibold text-white truncate">{g.name}</h3>
+                        <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                          {g.type === "debt_payoff" ? "Debt Payoff" : "Savings"}
+                        </span>
+                        {isComplete ? (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 inline-flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3" /> Completed
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-2 flex-wrap">
+                        {g.linkedAccountName ? (
+                          <span className="inline-flex items-center gap-1 text-sky-400">
+                            <Link2 className="w-3 h-3" /> Synced: {g.linkedAccountName}
+                          </span>
+                        ) : (
+                          <span>Manual tracking</span>
+                        )}
+                        {g.targetDate ? (
+                          <span className="inline-flex items-center gap-1">
+                            <Calendar className="w-3 h-3" /> Target {formatShortDate(g.targetDate)} {g.targetDate.slice(0, 4)}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openEdit(g)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                      title="Edit goal"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(g)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-500/15 hover:text-rose-400 cursor-pointer"
+                      title="Delete goal"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Progress Bar & Amounts */}
+                <div className="space-y-2">
+                  <div className="flex items-baseline justify-between font-mono">
+                    <span className="text-xl font-bold text-white">
+                      {formatCurrency(g.effectiveCurrentAmount, { decimals: 0 })}
+                      <span className="text-xs font-normal text-slate-400">
+                        {" "}
+                        / {formatCurrency(g.targetAmount, { decimals: 0 })}
+                      </span>
+                    </span>
+                    <span className="text-xs font-semibold" style={{ color: g.color }}>
+                      {g.progressPct}%
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{ width: `${g.progressPct}%`, backgroundColor: g.color }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                    <span>
+                      {isComplete
+                        ? "Goal reached!"
+                        : `${formatCurrency(g.remainingAmount, { decimals: 0 })} remaining`}
+                    </span>
+                    {g.projectedDate && !isComplete ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>
+                          At {formatCurrency(g.monthlyContribution, { decimals: 0 })}/mo → Est.{" "}
+                          {formatShortDate(g.projectedDate)} {g.projectedDate.slice(0, 4)}
+                        </span>
+                        {g.onTrack !== null ? (
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                              g.onTrack
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : "bg-amber-500/15 text-amber-300"
+                            }`}
+                          >
+                            {g.onTrack ? "On Track" : "Behind"}
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* Quick Contributions for Manual Goals */}
+                {!g.linkedAccountId && !isComplete ? (
+                  <div className="pt-3 border-t border-slate-800/70 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-500">Quick log progress:</span>
+                    <div className="flex items-center gap-1.5">
+                      {[100, 250, 500].map((amt) => (
+                        <button
+                          key={amt}
+                          type="button"
+                          disabled={addingId === g.id}
+                          onClick={() => void handleQuickContribute(g, amt)}
+                          className="px-2.5 py-1 rounded-lg bg-[#0c121d] hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/40 text-slate-200 hover:text-emerald-300 font-mono text-[11px] cursor-pointer disabled:opacity-50"
+                        >
+                          +${amt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : g.notes ? (
+                  <div className="pt-2 border-t border-slate-800/70 text-[11px] text-slate-500">
+                    {g.notes}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Create / Edit Goal Modal */}
+      {modalOpen ? (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setModalOpen(false)}
+        >
+          <form
+            onSubmit={handleSave}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-[#111722] border border-slate-700/80 shadow-2xl p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-white">
+                {editing ? "Edit Financial Goal" : "Create Financial Goal"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!editing ? (
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-[#0a0f18] border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setType("savings");
+                    setColor("#10b981");
+                  }}
+                  className={`py-1.5 rounded-md font-medium cursor-pointer ${
+                    type === "savings"
+                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                      : "text-slate-400"
+                  }`}
+                >
+                  Savings Goal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setType("debt_payoff");
+                    setColor("#f59e0b");
+                  }}
+                  className={`py-1.5 rounded-md font-medium cursor-pointer ${
+                    type === "debt_payoff"
+                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                      : "text-slate-400"
+                  }`}
+                >
+                  Debt Payoff
+                </button>
+              </div>
+            ) : null}
+
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">Goal Name</label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={type === "savings" ? "6-Month Emergency Fund" : "Pay Off Student Loan"}
+                className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">
+                  {type === "debt_payoff" ? "Starting Debt Target ($)" : "Target Amount ($)"}
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  required
+                  value={targetAmount}
+                  onChange={(e) => setTargetAmount(e.target.value)}
+                  placeholder="15000"
+                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white font-mono outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">
+                  {linkedAccountId ? "Synced from Account" : type === "debt_payoff" ? "Paid So Far ($)" : "Saved So Far ($)"}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  disabled={Boolean(linkedAccountId)}
+                  value={currentAmount}
+                  onChange={(e) => setCurrentAmount(e.target.value)}
+                  placeholder="2500"
+                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white font-mono outline-none disabled:opacity-40"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Monthly Contribution ($)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="10"
+                  value={monthlyContribution}
+                  onChange={(e) => setMonthlyContribution(e.target.value)}
+                  placeholder="500"
+                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white font-mono outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Target Date (optional)</label>
+                <input
+                  type="date"
+                  value={targetDate}
+                  onChange={(e) => setTargetDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                Link Account for Live Progress (optional)
+              </label>
+              <select
+                value={linkedAccountId}
+                onChange={(e) => setLinkedAccountId(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+              >
+                <option value="">Manual progress (no linked account)</option>
+                {accounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} ({formatCurrency(acc.currentBalance, { decimals: 0 })})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1.5">Accent Color</label>
+              <div className="flex items-center gap-2">
+                {GOAL_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setColor(c)}
+                    className={`w-6 h-6 rounded-full cursor-pointer transition-transform ${
+                      color === c ? "ring-2 ring-white scale-110" : "opacity-75 hover:opacity-100"
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">Notes (optional)</label>
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Auto-transfer every payday..."
+                className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="px-3 py-2 rounded-lg bg-slate-800 text-slate-200 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07110d] font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {saving ? "Saving..." : editing ? "Save Changes" : "Create Goal"}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+    </div>
+  );
+}

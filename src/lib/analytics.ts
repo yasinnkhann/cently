@@ -1,19 +1,34 @@
 import { getDb } from "@/lib/db";
 import { getPlaidStatus } from "@/lib/plaid";
 import { detectRecurringStreams } from "@/lib/recurring";
+import { getLocalIsoDate } from "@/lib/format";
 import {
-  CATEGORY_COLORS,
+  CATEGORIES,
+  getCategoryColor,
   type AccountRecord,
   type BudgetRecord,
   type CategoryBreakdown,
   type CategoryName,
   type CategoryRule,
+  type CustomCategoryRecord,
   type DailyPacePoint,
   type DashboardPayload,
+  type FinancialGoalRecord,
+  type GoalType,
+  type ManualAssetKind,
+  type ManualAssetRecord,
+  type ManualAssetSubtype,
+  type ManualRecurringRecord,
   type MonthlySummary,
+  type NetWorthSnapshotRecord,
   type NetWorthSummary,
   type PlaidItemRecord,
+  type RecurringCadence,
+  type RecurringStream,
+  type SafeToSpendSummary,
+  type SmartAlertRecord,
   type TransactionRecord,
+  type TransactionSplitRecord,
 } from "@/types/finance";
 
 const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -34,15 +49,52 @@ export function getCurrentMonthKey(now = new Date()): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
 
+export function getNextMonthKey(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m || 1, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function buildContinuousMonths(earliestYm: string, latestYm: string, maxMonths = 12): string[] {
+  const all: string[] = [];
+  let cursor = earliestYm;
+  let guard = 0;
+  while (cursor <= latestYm && guard < 120) {
+    all.push(cursor);
+    cursor = getNextMonthKey(cursor);
+    guard += 1;
+  }
+  return all.slice(-maxMonths);
+}
+
+function roundSuggestedBudget(rawAvg: number): number {
+  if (rawAvg <= 0) return 0;
+  if (rawAvg < 100) return Math.max(20, Math.ceil(rawAvg / 10) * 10);
+  if (rawAvg < 500) return Math.ceil(rawAvg / 25) * 25;
+  return Math.ceil(rawAvg / 50) * 50;
+}
+
+function addMonthsToDateIso(baseIso: string, months: number): string {
+  const [y, m, d] = baseIso.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1 + months, 1));
+  const maxDay = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
+  const safeDay = Math.min(d || 1, maxDay);
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(safeDay).padStart(2, "0")}`;
+}
+
 /**
- * Pure computation of monthly Gain/Loss, Savings Rate, Daily Pace, Category Breakdown, and Net Worth.
+ * Pure computation of monthly Gain/Loss, Savings Rate, Daily Pace,
+ * Split-aware & Rollover-aware Category Breakdown, and Net Worth (including Manual Assets).
  */
 export function computeAnalytics(input: {
   transactions: TransactionRecord[];
   accounts: AccountRecord[];
   budgets: BudgetRecord[];
+  manualAssets?: ManualAssetRecord[];
+  customCategories?: CustomCategoryRecord[];
   requestedMonth?: string | null;
   referenceDateIso?: string;
+  now?: Date;
 }): {
   selectedMonth: string;
   availableMonths: string[];
@@ -54,12 +106,11 @@ export function computeAnalytics(input: {
   netWorth: NetWorthSummary;
 } {
   const { transactions, accounts, budgets } = input;
+  const manualAssets = input.manualAssets ?? [];
+  const customCategories = input.customCategories ?? [];
 
   // 1. Aggregate every month present in transactions
-  const monthMap = new Map<
-    string,
-    { income: number; spending: number; count: number }
-  >();
+  const monthMap = new Map<string, { income: number; spending: number; count: number }>();
 
   for (const tx of transactions) {
     if (tx.isTransfer || tx.isExcluded) continue;
@@ -76,17 +127,32 @@ export function computeAnalytics(input: {
     monthMap.set(ym, bucket);
   }
 
-  const todayYm = input.referenceDateIso
-    ? input.referenceDateIso.slice(0, 7)
-    : getCurrentMonthKey();
+  // Keep reference year/month/day on one consistent clock (explicit ISO date or local time)
+  let todayYm: string;
+  let refDay: number;
+  if (input.referenceDateIso && /^\d{4}-\d{2}-\d{2}$/.test(input.referenceDateIso)) {
+    todayYm = input.referenceDateIso.slice(0, 7);
+    refDay = Number(input.referenceDateIso.slice(8, 10));
+  } else {
+    const now = input.now ?? new Date();
+    todayYm = getCurrentMonthKey(now);
+    refDay = now.getDate();
+  }
 
   if (!monthMap.has(todayYm) && transactions.length === 0) {
     monthMap.set(todayYm, { income: 0, spending: 0, count: 0 });
   }
 
-  const availableMonths = Array.from(monthMap.keys()).sort((a, b) => b.localeCompare(a));
+  const rawMonthsAsc = Array.from(monthMap.keys()).sort((a, b) => a.localeCompare(b));
+  const recentMonths =
+    rawMonthsAsc.length > 0
+      ? buildContinuousMonths(rawMonthsAsc[0], rawMonthsAsc[rawMonthsAsc.length - 1], 12)
+      : [todayYm];
+
+  const availableSet = new Set<string>([...rawMonthsAsc, ...recentMonths]);
+  const availableMonths = Array.from(availableSet).sort((a, b) => b.localeCompare(a));
   const selectedMonth =
-    input.requestedMonth && monthMap.has(input.requestedMonth)
+    input.requestedMonth && availableSet.has(input.requestedMonth)
       ? input.requestedMonth
       : availableMonths[0] ?? todayYm;
 
@@ -112,30 +178,32 @@ export function computeAnalytics(input: {
   const currentMonth = buildSummary(selectedMonth);
   const prevKey = getPreviousMonthKey(selectedMonth);
   const previousMonth = monthMap.has(prevKey) ? buildSummary(prevKey) : null;
-
-  // Build chronological history (last 12 months ending at the latest available month)
-  const sortedAsc = [...availableMonths].sort((a, b) => a.localeCompare(b));
-  const recentMonths = sortedAsc.slice(-12);
   const monthlyHistory = recentMonths.map(buildSummary);
 
   // 2. Daily Cumulative Spending Pace (Selected Month vs Previous Month)
   const currentDaily = new Array<number>(32).fill(0);
   const prevDaily = new Array<number>(32).fill(0);
+  let maxCurrentTxDay = 0;
 
   for (const tx of transactions) {
     if (tx.isTransfer || tx.isExcluded || tx.amount <= 0) continue;
     const ym = tx.date.slice(0, 7);
     const day = Number(tx.date.slice(8, 10));
     if (day < 1 || day > 31) continue;
-    if (ym === selectedMonth) currentDaily[day] += tx.amount;
-    else if (ym === prevKey) prevDaily[day] += tx.amount;
+    if (ym === selectedMonth) {
+      currentDaily[day] += tx.amount;
+      if (day > maxCurrentTxDay) maxCurrentTxDay = day;
+    } else if (ym === prevKey) {
+      prevDaily[day] += tx.amount;
+    }
   }
 
-  const refDate = input.referenceDateIso ? new Date(`${input.referenceDateIso}T12:00:00Z`) : new Date();
   const isOngoingCalendarMonth = selectedMonth === todayYm;
   const [selY, selM] = selectedMonth.split("-").map(Number);
   const daysInSelectedMonth = new Date(Date.UTC(selY, selM, 0)).getUTCDate();
-  const cutoffDay = isOngoingCalendarMonth ? Math.min(refDate.getUTCDate(), daysInSelectedMonth) : daysInSelectedMonth;
+  const cutoffDay = isOngoingCalendarMonth
+    ? Math.min(daysInSelectedMonth, Math.max(refDay, maxCurrentTxDay))
+    : daysInSelectedMonth;
 
   const dailyPace: DailyPacePoint[] = [];
   let runningCurr = 0;
@@ -158,26 +226,51 @@ export function computeAnalytics(input: {
     }
   }
 
-  // 3. Category Breakdown for selected month (with previous month comparison + budgets)
-  const budgetMap = new Map<CategoryName, number>();
+  // 3. Split-aware Category Breakdown + Rollover + 3-Month Auto-Suggested Budgets
+  const budgetMap = new Map<CategoryName, BudgetRecord>();
   for (const b of budgets) {
-    budgetMap.set(b.category, b.monthlyLimit);
+    budgetMap.set(b.category, b);
   }
 
+  // Trailing up-to-3-month window ending at selectedMonth for suggested budgets
+  const trailing3Months = new Set<string>([
+    selectedMonth,
+    prevKey,
+    getPreviousMonthKey(prevKey),
+  ]);
+  const trailingMonthsWithSpend = new Set<string>();
+  const trailingCatSum = new Map<CategoryName, number>();
+
   const catTotals = new Map<CategoryName, { spent: number; prevSpent: number; count: number }>();
+
+  const addExpenseSlice = (ym: string, cat: CategoryName, amount: number, incrementCount: boolean) => {
+    if (amount <= 0) return;
+    if (trailing3Months.has(ym)) {
+      trailingMonthsWithSpend.add(ym);
+      trailingCatSum.set(cat, (trailingCatSum.get(cat) ?? 0) + amount);
+    }
+    if (ym !== selectedMonth && ym !== prevKey) return;
+    const rec = catTotals.get(cat) ?? { spent: 0, prevSpent: 0, count: 0 };
+    if (ym === selectedMonth) {
+      rec.spent += amount;
+      if (incrementCount) rec.count += 1;
+    } else {
+      rec.prevSpent += amount;
+    }
+    catTotals.set(cat, rec);
+  };
+
   for (const tx of transactions) {
     if (tx.isTransfer || tx.isExcluded || tx.amount <= 0) continue;
     const ym = tx.date.slice(0, 7);
-    if (ym !== selectedMonth && ym !== prevKey) continue;
-    const cat = (tx.userCategory ?? tx.category) as CategoryName;
-    const rec = catTotals.get(cat) ?? { spent: 0, prevSpent: 0, count: 0 };
-    if (ym === selectedMonth) {
-      rec.spent += tx.amount;
-      rec.count += 1;
+    if (tx.splits && tx.splits.length > 0) {
+      for (const split of tx.splits) {
+        addExpenseSlice(ym, split.category, Math.abs(split.amount), true);
+      }
     } else {
-      rec.prevSpent += tx.amount;
+      const cat = (tx.userCategory ?? tx.category) as CategoryName;
+      addExpenseSlice(ym, cat, tx.amount, true);
     }
-    catTotals.set(cat, rec);
   }
 
   // Include budgeted categories even if $0 spent this month
@@ -187,25 +280,48 @@ export function computeAnalytics(input: {
     }
   }
 
+  const trailingMonthDivisor = Math.max(1, trailingMonthsWithSpend.size);
   const totalSpent = currentMonth.spending;
+
   const categoryBreakdown: CategoryBreakdown[] = Array.from(catTotals.entries())
-    .map(([category, data]) => ({
-      category,
-      spent: Number(data.spent.toFixed(2)),
-      previousSpent: Number(data.prevSpent.toFixed(2)),
-      pctOfSpending: totalSpent > 0 ? Number(((data.spent / totalSpent) * 100).toFixed(1)) : 0,
-      budgetLimit: budgetMap.get(category) ?? null,
-      transactionCount: data.count,
-      color: CATEGORY_COLORS[category] ?? "#94a3b8",
-    }))
+    .map(([category, data]) => {
+      const budget = budgetMap.get(category) ?? null;
+      const budgetLimit = budget ? budget.monthlyLimit : null;
+      const rolloverEnabled = Boolean(budget?.rollover);
+      const rolloverAmount =
+        rolloverEnabled && budgetLimit !== null && previousMonth !== null
+          ? Number(Math.max(0, budgetLimit - data.prevSpent).toFixed(2))
+          : 0;
+      const effectiveBudgetLimit =
+        budgetLimit !== null ? Number((budgetLimit + rolloverAmount).toFixed(2)) : null;
+
+      const avg3 = (trailingCatSum.get(category) ?? 0) / trailingMonthDivisor;
+      const suggestedLimit = avg3 >= 10 ? roundSuggestedBudget(avg3) : null;
+
+      return {
+        category,
+        spent: Number(data.spent.toFixed(2)),
+        previousSpent: Number(data.prevSpent.toFixed(2)),
+        pctOfSpending: totalSpent > 0 ? Number(((data.spent / totalSpent) * 100).toFixed(1)) : 0,
+        budgetLimit,
+        rolloverEnabled,
+        rolloverAmount,
+        effectiveBudgetLimit,
+        suggestedLimit,
+        transactionCount: data.count,
+        color: getCategoryColor(category, customCategories),
+      };
+    })
     .filter((c) => c.spent > 0 || c.budgetLimit !== null)
     .sort((a, b) => b.spent - a.spent);
 
-  // 4. Net Worth Breakdown across visible accounts
+  // 4. Net Worth Breakdown across visible accounts + manual assets & liabilities
   let liquidCash = 0;
   let investments = 0;
   let creditDebt = 0;
   let loans = 0;
+  let manualAssetTotal = 0;
+  let manualLiabilityTotal = 0;
 
   for (const acc of accounts) {
     if (acc.hidden) continue;
@@ -215,13 +331,20 @@ export function computeAnalytics(input: {
     else if (acc.type === "loan") loans += Math.abs(acc.currentBalance);
   }
 
-  const totalAssets = Number((liquidCash + investments).toFixed(2));
-  const totalLiabilities = Number((creditDebt + loans).toFixed(2));
+  for (const m of manualAssets) {
+    if (m.kind === "asset") manualAssetTotal += Math.max(0, m.balance);
+    else manualLiabilityTotal += Math.max(0, m.balance);
+  }
+
+  const totalAssets = Number((liquidCash + investments + manualAssetTotal).toFixed(2));
+  const totalLiabilities = Number((creditDebt + loans + manualLiabilityTotal).toFixed(2));
   const netWorth: NetWorthSummary = {
     liquidCash: Number(liquidCash.toFixed(2)),
     investments: Number(investments.toFixed(2)),
+    manualAssets: Number(manualAssetTotal.toFixed(2)),
     creditDebt: Number(creditDebt.toFixed(2)),
     loans: Number(loans.toFixed(2)),
+    manualLiabilities: Number(manualLiabilityTotal.toFixed(2)),
     totalAssets,
     totalLiabilities,
     netWorth: Number((totalAssets - totalLiabilities).toFixed(2)),
@@ -240,12 +363,368 @@ export function computeAnalytics(input: {
 }
 
 /**
+ * Computes Rocket Money-style "Safe to Spend":
+ * Liquid Cash minus Credit Card Balances, Upcoming Bills (next 30 days), and Monthly Goal Savings.
+ */
+export function computeSafeToSpend(input: {
+  netWorth: NetWorthSummary;
+  upcomingBills: RecurringStream[];
+  categoryBreakdown: CategoryBreakdown[];
+  goals: FinancialGoalRecord[];
+}): SafeToSpendSummary {
+  const upcomingBills30d = Number(
+    input.upcomingBills.reduce((sum, b) => sum + b.lastAmount, 0).toFixed(2)
+  );
+  const monthlyGoalSavings = Number(
+    input.goals
+      .filter((g) => g.remainingAmount > 0 && g.monthlyContribution > 0)
+      .reduce((sum, g) => sum + g.monthlyContribution, 0)
+      .toFixed(2)
+  );
+  const remainingBudgets = Number(
+    input.categoryBreakdown
+      .reduce((sum, c) => {
+        const limit = c.effectiveBudgetLimit ?? c.budgetLimit;
+        if (limit === null) return sum;
+        return sum + Math.max(0, limit - c.spent);
+      }, 0)
+      .toFixed(2)
+  );
+
+  const safeToSpend = Number(
+    (
+      input.netWorth.liquidCash -
+      input.netWorth.creditDebt -
+      upcomingBills30d -
+      monthlyGoalSavings
+    ).toFixed(2)
+  );
+
+  return {
+    liquidCash: input.netWorth.liquidCash,
+    creditCardDebt: input.netWorth.creditDebt,
+    upcomingBills30d,
+    monthlyGoalSavings,
+    remainingBudgets,
+    safeToSpend,
+  };
+}
+
+/**
+ * Computes financial goal progress, linked-account balance sync, projected payoff date, and on-track status.
+ */
+export function computeGoalsProgress(
+  rawGoals: Array<{
+    id: string;
+    name: string;
+    type: GoalType;
+    targetAmount: number;
+    currentAmount: number;
+    monthlyContribution: number;
+    targetDate: string | null;
+    linkedAccountId: string | null;
+    color: string;
+    notes: string | null;
+    createdAt: number;
+    updatedAt: number;
+  }>,
+  accounts: AccountRecord[],
+  todayIso: string
+): FinancialGoalRecord[] {
+  const accMap = new Map(accounts.map((a) => [a.id, a]));
+
+  return rawGoals.map((g) => {
+    const linked = g.linkedAccountId ? accMap.get(g.linkedAccountId) ?? null : null;
+    let effectiveCurrent = g.currentAmount;
+
+    if (linked) {
+      if (g.type === "savings") {
+        effectiveCurrent = Math.max(0, linked.currentBalance);
+      } else {
+        // Debt payoff linked to a credit/loan account: paid = target - current remaining debt
+        effectiveCurrent = Math.max(0, g.targetAmount - Math.abs(linked.currentBalance));
+      }
+    }
+
+    const remainingAmount = Number(Math.max(0, g.targetAmount - effectiveCurrent).toFixed(2));
+    const progressPct =
+      g.targetAmount > 0
+        ? Number(Math.min(100, (effectiveCurrent / g.targetAmount) * 100).toFixed(1))
+        : 0;
+
+    let monthsToGoal: number | null = null;
+    let projectedDate: string | null = null;
+    let onTrack: boolean | null = null;
+
+    if (remainingAmount <= 0.01) {
+      monthsToGoal = 0;
+      projectedDate = todayIso;
+      onTrack = true;
+    } else if (g.monthlyContribution > 0) {
+      monthsToGoal = Math.ceil(remainingAmount / g.monthlyContribution);
+      projectedDate = addMonthsToDateIso(todayIso, monthsToGoal);
+      if (g.targetDate) {
+        onTrack = projectedDate <= g.targetDate;
+      }
+    }
+
+    return {
+      ...g,
+      effectiveCurrentAmount: Number(effectiveCurrent.toFixed(2)),
+      linkedAccountName: linked ? linked.name : null,
+      progressPct,
+      remainingAmount,
+      monthsToGoal,
+      projectedDate,
+      onTrack,
+    };
+  });
+}
+
+/**
+ * Builds chronological Net Worth history: uses recorded daily snapshots, and when fewer than
+ * 2 snapshots exist yet, backfills estimated monthly points from net cash flow so the chart
+ * is immediately meaningful on Day 1.
+ */
+export function buildNetWorthHistory(input: {
+  snapshots: NetWorthSnapshotRecord[];
+  currentNetWorth: NetWorthSummary;
+  monthlyHistory: MonthlySummary[];
+  todayIso: string;
+}): NetWorthSnapshotRecord[] {
+  const { snapshots, currentNetWorth, monthlyHistory, todayIso } = input;
+  const hasAnyBalance =
+    currentNetWorth.totalAssets > 0 || currentNetWorth.totalLiabilities > 0;
+
+  if (snapshots.length >= 2) {
+    return snapshots.slice(-90);
+  }
+
+  if (!hasAnyBalance) {
+    return snapshots;
+  }
+
+  const todayPoint: NetWorthSnapshotRecord = {
+    date: todayIso,
+    ...currentNetWorth,
+    isEstimated: false,
+  };
+
+  // Backfill estimated monthly history using recorded monthly net cash flow
+  const monthsWithData = monthlyHistory.filter((m) => m.transactionCount > 0);
+  if (monthsWithData.length < 2) {
+    return snapshots.length === 1 ? snapshots : [todayPoint];
+  }
+
+  const estimated: NetWorthSnapshotRecord[] = [todayPoint];
+  let runningNetWorth = currentNetWorth.netWorth;
+  let runningAssets = currentNetWorth.totalAssets;
+
+  // Walk backwards across the last 6 months in monthlyHistory (excluding the latest/current month)
+  const historyDesc = [...monthlyHistory].reverse();
+  for (let i = 0; i < Math.min(6, historyDesc.length - 1); i++) {
+    const monthFlow = historyDesc[i];
+    const priorMonth = historyDesc[i + 1];
+    runningNetWorth = Number((runningNetWorth - monthFlow.net).toFixed(2));
+    runningAssets = Number(Math.max(0, runningAssets - monthFlow.net).toFixed(2));
+    const [py, pm] = priorMonth.month.split("-").map(Number);
+    const lastDay = new Date(Date.UTC(py, pm, 0)).getUTCDate();
+    const dateStr = `${priorMonth.month}-${String(lastDay).padStart(2, "0")}`;
+    if (dateStr < todayIso) {
+      estimated.push({
+        date: dateStr,
+        liquidCash: Math.max(0, runningAssets - currentNetWorth.investments - currentNetWorth.manualAssets),
+        investments: currentNetWorth.investments,
+        manualAssets: currentNetWorth.manualAssets,
+        creditDebt: currentNetWorth.creditDebt,
+        loans: currentNetWorth.loans,
+        manualLiabilities: currentNetWorth.manualLiabilities,
+        totalAssets: runningAssets,
+        totalLiabilities: currentNetWorth.totalLiabilities,
+        netWorth: runningNetWorth,
+        isEstimated: true,
+      });
+    }
+  }
+
+  return estimated.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * Generates actionable Rocket Money-style financial alerts:
+ * price hikes, over-budget/near-budget alerts, imminent bills, potential duplicates,
+ * unusually large charges, and low Safe-to-Spend warnings.
+ */
+export function computeSmartAlerts(input: {
+  transactions: TransactionRecord[];
+  selectedMonth: string;
+  categoryBreakdown: CategoryBreakdown[];
+  upcomingBills: RecurringStream[];
+  priceHikes: RecurringStream[];
+  safeToSpend: SafeToSpendSummary;
+  hasAccounts: boolean;
+}): SmartAlertRecord[] {
+  const alerts: SmartAlertRecord[] = [];
+
+  // 1. Subscription price hikes
+  for (const hike of input.priceHikes.slice(0, 2)) {
+    alerts.push({
+      id: `hike-${hike.merchantKey}`,
+      severity: "warning",
+      kind: "price_hike",
+      title: `${hike.merchantName} increased by +$${hike.priceChangeAmount.toFixed(2)}`,
+      detail: `Now $${hike.lastAmount.toFixed(2)}/${hike.cadence === "monthly" ? "mo" : hike.cadence} (+${hike.priceChangePct}%).`,
+      targetTab: "recurring",
+    });
+  }
+
+  // 2. Over-budget and >=85% budget alerts
+  for (const cat of input.categoryBreakdown) {
+    const limit = cat.effectiveBudgetLimit ?? cat.budgetLimit;
+    if (!limit || limit <= 0) continue;
+    const pct = (cat.spent / limit) * 100;
+    if (cat.spent > limit) {
+      alerts.push({
+        id: `over-${cat.category}`,
+        severity: "danger",
+        kind: "over_budget",
+        title: `${cat.category} is over budget by $${Math.round(cat.spent - limit)}`,
+        detail: `Spent $${Math.round(cat.spent)} of $${Math.round(limit)} limit.`,
+        targetTab: "budgets",
+      });
+    } else if (pct >= 85) {
+      alerts.push({
+        id: `warn-${cat.category}`,
+        severity: "warning",
+        kind: "budget_warn",
+        title: `${cat.category} is at ${Math.round(pct)}% of budget`,
+        detail: `$${Math.round(limit - cat.spent)} remaining for the month.`,
+        targetTab: "budgets",
+      });
+    }
+  }
+
+  // 3. Bills due within 3 days
+  const soonBills = input.upcomingBills.filter((b) => b.daysUntilNext >= 0 && b.daysUntilNext <= 3);
+  if (soonBills.length > 0) {
+    const totalSoon = soonBills.reduce((s, b) => s + b.lastAmount, 0);
+    alerts.push({
+      id: "bills-due-soon",
+      severity: "info",
+      kind: "bill_due",
+      title: `${soonBills.length} bill${soonBills.length === 1 ? "" : "s"} due within 3 days ($${Math.round(totalSoon)})`,
+      detail: soonBills.map((b) => b.merchantName).slice(0, 3).join(", "),
+      targetTab: "recurring",
+    });
+  }
+
+  // 4. Potential duplicate charges in selected month (same merchant & exact amount within 2 days)
+  const POOLED_P2P = new Set(["apple cash", "apple cash sent", "venmo", "cash app", "paypal"]);
+  const monthExpenses = input.transactions
+    .filter((t) => t.date.startsWith(input.selectedMonth) && !t.isTransfer && !t.isExcluded && t.amount >= 5)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const seenDup = new Set<string>();
+  for (let i = 0; i < monthExpenses.length; i++) {
+    const a = monthExpenses[i];
+    if (POOLED_P2P.has(a.normalizedMerchant)) continue;
+    for (let j = i + 1; j < monthExpenses.length; j++) {
+      const b = monthExpenses[j];
+      const dayDiff = Math.abs(Number(b.date.slice(8, 10)) - Number(a.date.slice(8, 10)));
+      if (dayDiff > 2) break;
+      if (
+        a.normalizedMerchant === b.normalizedMerchant &&
+        Math.abs(a.amount - b.amount) < 0.01 &&
+        !seenDup.has(a.normalizedMerchant)
+      ) {
+        seenDup.add(a.normalizedMerchant);
+        alerts.push({
+          id: `dup-${a.id}`,
+          severity: "warning",
+          kind: "duplicate",
+          title: `Possible duplicate charge: ${a.merchantName || a.name}`,
+          detail: `Two identical $${a.amount.toFixed(2)} charges on ${a.date} and ${b.date}.`,
+          targetTab: "transactions",
+        });
+      }
+    }
+  }
+
+  // 5. Negative Safe to Spend
+  if (input.hasAccounts && input.safeToSpend.safeToSpend < 0) {
+    alerts.push({
+      id: "low-safe-to-spend",
+      severity: "danger",
+      kind: "low_safe_to_spend",
+      title: `Safe to Spend is negative (-$${Math.abs(Math.round(input.safeToSpend.safeToSpend))})`,
+      detail: "Credit card balances, upcoming bills, and goal contributions exceed liquid cash.",
+      targetTab: "accounts",
+    });
+  }
+
+  return alerts.slice(0, 6);
+}
+
+/**
+ * Records or updates today's Net Worth snapshot in SQLite.
+ */
+export async function recordNetWorthSnapshot(netWorth: NetWorthSummary, dateIso = getLocalIsoDate()): Promise<void> {
+  if (netWorth.totalAssets === 0 && netWorth.totalLiabilities === 0) return;
+  const db = await getDb();
+  await db.execute({
+    sql: `
+      INSERT INTO net_worth_snapshots (
+        date, liquid_cash, investments, manual_assets, credit_debt, loans,
+        manual_liabilities, total_assets, total_liabilities, net_worth, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(date) DO UPDATE SET
+        liquid_cash = excluded.liquid_cash,
+        investments = excluded.investments,
+        manual_assets = excluded.manual_assets,
+        credit_debt = excluded.credit_debt,
+        loans = excluded.loans,
+        manual_liabilities = excluded.manual_liabilities,
+        total_assets = excluded.total_assets,
+        total_liabilities = excluded.total_liabilities,
+        net_worth = excluded.net_worth
+    `,
+    args: [
+      dateIso,
+      netWorth.liquidCash,
+      netWorth.investments,
+      netWorth.manualAssets,
+      netWorth.creditDebt,
+      netWorth.loans,
+      netWorth.manualLiabilities,
+      netWorth.totalAssets,
+      netWorth.totalLiabilities,
+      netWorth.netWorth,
+      Date.now(),
+    ],
+  });
+}
+
+/**
  * Loads the complete Cently dashboard payload from SQLite/Turso.
  */
 export async function loadDashboardPayload(requestedMonth?: string | null): Promise<DashboardPayload> {
   const db = await getDb();
 
-  const [itemsRes, accountsRes, txRes, budgetsRes, rulesRes, overridesRes] = await Promise.all([
+  const [
+    itemsRes,
+    accountsRes,
+    txRes,
+    budgetsRes,
+    rulesRes,
+    overridesRes,
+    customCatsRes,
+    splitsRes,
+    manualAssetsRes,
+    snapshotsRes,
+    manualRecRes,
+    goalsRes,
+  ] = await Promise.all([
     db.execute(`
       SELECT id, item_id, institution_id, institution_name, status, error_message, is_demo, last_synced_at, created_at
       FROM plaid_items
@@ -270,9 +749,30 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
       JOIN plaid_items p ON p.id = a.item_id
       ORDER BY t.date DESC, t.created_at DESC
     `),
-    db.execute("SELECT category, monthly_limit, updated_at FROM budgets ORDER BY category ASC"),
+    db.execute("SELECT category, monthly_limit, rollover, updated_at FROM budgets ORDER BY category ASC"),
     db.execute("SELECT id, pattern, category, is_transfer, created_at FROM category_rules ORDER BY created_at DESC"),
     db.execute("SELECT merchant_key, status, custom_name FROM recurring_overrides"),
+    db.execute("SELECT name, color, created_at FROM custom_categories ORDER BY name ASC"),
+    db.execute("SELECT id, transaction_id, category, amount, notes FROM transaction_splits ORDER BY created_at ASC"),
+    db.execute("SELECT id, name, kind, subtype, balance, notes, updated_at FROM manual_assets ORDER BY kind ASC, balance DESC"),
+    db.execute(`
+      SELECT date, liquid_cash, investments, manual_assets, credit_debt, loans,
+             manual_liabilities, total_assets, total_liabilities, net_worth
+      FROM net_worth_snapshots
+      ORDER BY date ASC
+    `),
+    db.execute(`
+      SELECT id, merchant_key, name, category, direction, amount, cadence, next_due_date,
+             account_name, cancel_url, status, notes, created_at, updated_at
+      FROM manual_recurring
+      ORDER BY amount DESC
+    `),
+    db.execute(`
+      SELECT id, name, type, target_amount, current_amount, monthly_contribution,
+             target_date, linked_account_id, color, notes, created_at, updated_at
+      FROM financial_goals
+      ORDER BY created_at DESC
+    `),
   ]);
 
   const items: PlaidItemRecord[] = itemsRes.rows.map((r) => ({
@@ -305,43 +805,110 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     updatedAt: Number(r.updated_at),
   }));
 
-  const transactions: TransactionRecord[] = txRes.rows.map((r) => ({
-    id: String(r.id),
-    accountId: String(r.account_id),
-    accountName: String(r.account_name),
-    accountMask: r.account_mask ? String(r.account_mask) : null,
-    institutionName: String(r.institution_name),
-    plaidTransactionId: r.plaid_transaction_id ? String(r.plaid_transaction_id) : null,
-    date: String(r.date),
-    authorizedDate: r.authorized_date ? String(r.authorized_date) : null,
-    name: String(r.name),
-    merchantName: r.merchant_name ? String(r.merchant_name) : null,
-    normalizedMerchant: String(r.normalized_merchant),
-    amount: Number(r.amount),
-    isoCurrencyCode: String(r.iso_currency_code),
-    category: (r.user_category ? String(r.user_category) : String(r.category)) as CategoryName,
-    plaidPrimaryCategory: r.plaid_primary_category ? String(r.plaid_primary_category) : null,
-    plaidDetailedCategory: r.plaid_detailed_category ? String(r.plaid_detailed_category) : null,
-    pending: Number(r.pending) === 1,
-    isTransfer: Number(r.is_transfer) === 1,
-    isExcluded: Number(r.is_excluded) === 1,
-    userCategory: r.user_category ? (String(r.user_category) as CategoryName) : null,
-    notes: r.notes ? String(r.notes) : null,
-    source: String(r.source) as TransactionRecord["source"],
-  }));
+  const splitsByTx = new Map<string, TransactionSplitRecord[]>();
+  for (const r of splitsRes.rows) {
+    const txId = String(r.transaction_id);
+    const list = splitsByTx.get(txId) ?? [];
+    list.push({
+      id: String(r.id),
+      transactionId: txId,
+      category: String(r.category),
+      amount: Number(r.amount),
+      notes: r.notes ? String(r.notes) : null,
+    });
+    splitsByTx.set(txId, list);
+  }
+
+  const transactions: TransactionRecord[] = txRes.rows.map((r) => {
+    const id = String(r.id);
+    const splits = splitsByTx.get(id);
+    return {
+      id,
+      accountId: String(r.account_id),
+      accountName: String(r.account_name),
+      accountMask: r.account_mask ? String(r.account_mask) : null,
+      institutionName: String(r.institution_name),
+      plaidTransactionId: r.plaid_transaction_id ? String(r.plaid_transaction_id) : null,
+      date: String(r.date),
+      authorizedDate: r.authorized_date ? String(r.authorized_date) : null,
+      name: String(r.name),
+      merchantName: r.merchant_name ? String(r.merchant_name) : null,
+      normalizedMerchant: String(r.normalized_merchant),
+      amount: Number(r.amount),
+      isoCurrencyCode: String(r.iso_currency_code),
+      category: r.user_category ? String(r.user_category) : String(r.category),
+      plaidPrimaryCategory: r.plaid_primary_category ? String(r.plaid_primary_category) : null,
+      plaidDetailedCategory: r.plaid_detailed_category ? String(r.plaid_detailed_category) : null,
+      pending: Number(r.pending) === 1,
+      isTransfer: Number(r.is_transfer) === 1,
+      isExcluded: Number(r.is_excluded) === 1,
+      userCategory: r.user_category ? String(r.user_category) : null,
+      notes: r.notes ? String(r.notes) : null,
+      source: String(r.source) as TransactionRecord["source"],
+      splits: splits && splits.length > 0 ? splits : undefined,
+    };
+  });
 
   const budgets: BudgetRecord[] = budgetsRes.rows.map((r) => ({
-    category: String(r.category) as CategoryName,
+    category: String(r.category),
     monthlyLimit: Number(r.monthly_limit),
+    rollover: Number(r.rollover) === 1,
     updatedAt: Number(r.updated_at),
   }));
 
   const rules: CategoryRule[] = rulesRes.rows.map((r) => ({
     id: String(r.id),
     pattern: String(r.pattern),
-    category: String(r.category) as CategoryName,
+    category: String(r.category),
     isTransfer: Number(r.is_transfer) === 1,
     createdAt: Number(r.created_at),
+  }));
+
+  const customCategories: CustomCategoryRecord[] = customCatsRes.rows.map((r) => ({
+    name: String(r.name),
+    color: String(r.color),
+    createdAt: Number(r.created_at),
+  }));
+
+  const manualAssets: ManualAssetRecord[] = manualAssetsRes.rows.map((r) => ({
+    id: String(r.id),
+    name: String(r.name),
+    kind: String(r.kind) as ManualAssetKind,
+    subtype: String(r.subtype) as ManualAssetSubtype,
+    balance: Number(r.balance),
+    notes: r.notes ? String(r.notes) : null,
+    updatedAt: Number(r.updated_at),
+  }));
+
+  const recordedSnapshots: NetWorthSnapshotRecord[] = snapshotsRes.rows.map((r) => ({
+    date: String(r.date),
+    liquidCash: Number(r.liquid_cash),
+    investments: Number(r.investments),
+    manualAssets: Number(r.manual_assets),
+    creditDebt: Number(r.credit_debt),
+    loans: Number(r.loans),
+    manualLiabilities: Number(r.manual_liabilities),
+    totalAssets: Number(r.total_assets),
+    totalLiabilities: Number(r.total_liabilities),
+    netWorth: Number(r.net_worth),
+    isEstimated: false,
+  }));
+
+  const manualRecurring: ManualRecurringRecord[] = manualRecRes.rows.map((r) => ({
+    id: String(r.id),
+    merchantKey: String(r.merchant_key),
+    name: String(r.name),
+    category: String(r.category),
+    direction: String(r.direction) as "expense" | "income",
+    amount: Number(r.amount),
+    cadence: String(r.cadence) as RecurringCadence,
+    nextDueDate: String(r.next_due_date),
+    accountName: String(r.account_name),
+    cancelUrl: r.cancel_url ? String(r.cancel_url) : null,
+    status: String(r.status) as "active" | "canceled" | "dismissed",
+    notes: r.notes ? String(r.notes) : null,
+    createdAt: Number(r.created_at),
+    updatedAt: Number(r.updated_at),
   }));
 
   const overrides = new Map<
@@ -356,21 +923,91 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     });
   }
 
+  const todayIso = getLocalIsoDate();
+
   const analytics = computeAnalytics({
     transactions,
     accounts,
     budgets,
+    manualAssets,
+    customCategories,
     requestedMonth,
   });
 
-  const recurring = detectRecurringStreams(transactions, overrides);
+  // Record daily snapshot if there are live/manual balances
+  if (accounts.length > 0 || manualAssets.length > 0) {
+    await recordNetWorthSnapshot(analytics.netWorth, todayIso);
+    const existingIdx = recordedSnapshots.findIndex((s) => s.date === todayIso);
+    const todaySnap: NetWorthSnapshotRecord = {
+      date: todayIso,
+      ...analytics.netWorth,
+      isEstimated: false,
+    };
+    if (existingIdx >= 0) recordedSnapshots[existingIdx] = todaySnap;
+    else recordedSnapshots.push(todaySnap);
+  }
+
+  const netWorthHistory = buildNetWorthHistory({
+    snapshots: recordedSnapshots,
+    currentNetWorth: analytics.netWorth,
+    monthlyHistory: analytics.monthlyHistory,
+    todayIso,
+  });
+
+  const recurring = detectRecurringStreams(transactions, overrides, todayIso, manualRecurring);
+
+  const goals = computeGoalsProgress(
+    goalsRes.rows.map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      type: String(r.type) as GoalType,
+      targetAmount: Number(r.target_amount),
+      currentAmount: Number(r.current_amount),
+      monthlyContribution: Number(r.monthly_contribution),
+      targetDate: r.target_date ? String(r.target_date) : null,
+      linkedAccountId: r.linked_account_id ? String(r.linked_account_id) : null,
+      color: String(r.color),
+      notes: r.notes ? String(r.notes) : null,
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+    })),
+    accounts,
+    todayIso
+  );
+
+  const safeToSpend = computeSafeToSpend({
+    netWorth: analytics.netWorth,
+    upcomingBills: recurring.upcomingBills,
+    categoryBreakdown: analytics.categoryBreakdown,
+    goals,
+  });
+
+  const alerts = computeSmartAlerts({
+    transactions,
+    selectedMonth: analytics.selectedMonth,
+    categoryBreakdown: analytics.categoryBreakdown,
+    upcomingBills: recurring.upcomingBills,
+    priceHikes: recurring.priceHikes,
+    safeToSpend,
+    hasAccounts: accounts.some((a) => !a.hidden),
+  });
+
+  const allCategorySet = new Set<string>([
+    ...CATEGORIES,
+    ...customCategories.map((c) => c.name),
+  ]);
+  const allCategories = Array.from(allCategorySet);
+  const expenseCategories = allCategories.filter((c) => c !== "Income" && c !== "Transfer");
 
   return {
     plaidStatus: getPlaidStatus(),
     hasDemoData: items.some((i) => i.isDemo),
     ...analytics,
+    netWorthHistory,
+    safeToSpend,
     items,
     accounts,
+    manualAssets,
     transactions,
     recurringExpenses: recurring.expenses,
     recurringIncome: recurring.income,
@@ -380,5 +1017,10 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     priceHikes: recurring.priceHikes,
     budgets,
     rules,
+    customCategories,
+    allCategories,
+    expenseCategories,
+    goals,
+    alerts,
   };
 }

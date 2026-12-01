@@ -1,8 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import type { CategoryBreakdown, CategoryName, DailyPacePoint, MonthlySummary } from "@/types/finance";
-import { formatCompactCurrency, formatCurrency } from "@/lib/format";
+import type {
+  CategoryBreakdown,
+  CategoryName,
+  DailyPacePoint,
+  MonthlySummary,
+  NetWorthSnapshotRecord,
+} from "@/types/finance";
+import { formatCompactCurrency, formatCurrency, formatShortDate } from "@/lib/format";
 
 // ==========================================
 // 1. Monthly Income vs Spending + Gain/Loss Bar Chart
@@ -84,8 +90,8 @@ export function CashFlowBarChart({
         {/* Columns */}
         <div className="relative h-full pl-13 pr-1 pb-7 flex items-end justify-around gap-1.5 sm:gap-3">
           {history.map((m, idx) => {
-            const incHeight = Math.max(2, (m.income / ceiling) * 100);
-            const expHeight = Math.max(2, (m.spending / ceiling) * 100);
+            const incHeight = m.income > 0 ? Math.max(2, (m.income / ceiling) * 100) : 0;
+            const expHeight = m.spending > 0 ? Math.max(2, (m.spending / ceiling) * 100) : 0;
             const isSelected = m.month === selectedMonth;
             const isHovered = hoveredIdx === idx;
             return (
@@ -106,12 +112,20 @@ export function CashFlowBarChart({
                 <div className="w-full flex-1 flex items-end justify-center gap-1 sm:gap-1.5 max-w-[46px]">
                   <div
                     style={{ height: `${incHeight}%` }}
-                    className="flex-1 rounded-t-md bg-gradient-to-t from-emerald-600/90 to-emerald-400 transition-all duration-300 group-hover:brightness-110"
+                    className={`flex-1 rounded-t-md transition-all duration-300 ${
+                      incHeight > 0
+                        ? "bg-gradient-to-t from-emerald-600/90 to-emerald-400 group-hover:brightness-110"
+                        : "bg-slate-800/40 min-h-[2px]"
+                    }`}
                     title={`Income: ${formatCurrency(m.income)}`}
                   />
                   <div
                     style={{ height: `${expHeight}%` }}
-                    className="flex-1 rounded-t-md bg-gradient-to-t from-rose-600/90 to-rose-400 transition-all duration-300 group-hover:brightness-110"
+                    className={`flex-1 rounded-t-md transition-all duration-300 ${
+                      expHeight > 0
+                        ? "bg-gradient-to-t from-rose-600/90 to-rose-400 group-hover:brightness-110"
+                        : "bg-slate-800/40 min-h-[2px]"
+                    }`}
                     title={`Spending: ${formatCurrency(m.spending)}`}
                   />
                 </div>
@@ -125,11 +139,16 @@ export function CashFlowBarChart({
                   </span>
                   <span
                     className={`text-[9px] font-mono ${
-                      m.net >= 0 ? "text-emerald-400/90" : "text-rose-400/90"
+                      m.transactionCount === 0
+                        ? "text-slate-600"
+                        : m.net >= 0
+                          ? "text-emerald-400/90"
+                          : "text-rose-400/90"
                     }`}
                   >
-                    {m.net >= 0 ? "+" : ""}
-                    {formatCompactCurrency(m.net)}
+                    {m.transactionCount === 0
+                      ? "—"
+                      : `${m.net >= 0 ? "+" : ""}${formatCompactCurrency(m.net)}`}
                   </span>
                 </div>
               </button>
@@ -523,6 +542,237 @@ export function CategoryDonutChart({
             </button>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+// ==========================================
+// 4. Historical Net Worth Area Chart
+// ==========================================
+
+interface NetWorthHistoryChartProps {
+  history: NetWorthSnapshotRecord[];
+}
+
+export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  if (history.length === 0) {
+    return (
+      <div className="h-44 flex items-center justify-center text-xs text-slate-500">
+        Connect an account or add a manual asset/liability to start tracking your Net Worth over time.
+      </div>
+    );
+  }
+
+  const width = 680;
+  const height = 190;
+  const padL = 56;
+  const padR = 16;
+  const padT = 16;
+  const padB = 26;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const values = history.map((h) => h.netWorth);
+  const rawMin = Math.min(...values);
+  const rawMax = Math.max(...values);
+  const span = Math.max(500, rawMax - rawMin);
+  const minY = rawMin - span * 0.15;
+  const maxY = rawMax + span * 0.15;
+  const rangeY = Math.max(1, maxY - minY);
+
+  const xForIdx = (idx: number) =>
+    history.length === 1
+      ? padL + plotW / 2
+      : padL + (idx / (history.length - 1)) * plotW;
+  const yForVal = (val: number) =>
+    padT + plotH - ((val - minY) / rangeY) * plotH;
+
+  const linePath = history
+    .map((pt, idx) => `${idx === 0 ? "M" : "L"} ${xForIdx(idx).toFixed(1)} ${yForVal(pt.netWorth).toFixed(1)}`)
+    .join(" ");
+
+  const areaPath =
+    history.length > 1
+      ? `${linePath} L ${xForIdx(history.length - 1).toFixed(1)} ${(padT + plotH).toFixed(1)} L ${xForIdx(0).toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
+      : "";
+
+  const first = history[0];
+  const latest = history[history.length - 1];
+  const netDelta = latest.netWorth - first.netWorth;
+  const activeIdx = hoverIdx !== null ? hoverIdx : history.length - 1;
+  const active = history[activeIdx];
+  const hasEstimated = history.some((h) => h.isEstimated);
+
+  const zeroY = minY < 0 && maxY > 0 ? yForVal(0) : null;
+  const yTicks = [minY, minY + rangeY * 0.5, maxY];
+
+  return (
+    <div className="space-y-3">
+      {/* Live inspected point strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#0c121d] border border-slate-800/80 text-xs">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-white">{formatShortDate(active.date)}</span>
+          <span className="text-[10px] text-slate-500 font-mono">{active.date.slice(0, 4)}</span>
+          {active.isEstimated ? (
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
+              Est. from cash flow
+            </span>
+          ) : (
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+              Recorded
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 font-mono">
+          <span className="text-slate-300">
+            Assets: <strong className="text-white">{formatCurrency(active.totalAssets, { decimals: 0 })}</strong>
+          </span>
+          <span className="text-rose-400">
+            Debt: <strong>{formatCurrency(active.totalLiabilities, { decimals: 0 })}</strong>
+          </span>
+          <span className={active.netWorth >= 0 ? "text-emerald-400" : "text-rose-400"}>
+            Net Worth: <strong>{formatCurrency(active.netWorth, { decimals: 0 })}</strong>
+          </span>
+        </div>
+      </div>
+
+      {/* SVG Area Chart */}
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-48 select-none overflow-visible"
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        <defs>
+          <linearGradient id="nwAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={latest.netWorth >= 0 ? "#10b981" : "#f43f5e"} stopOpacity="0.28" />
+            <stop offset="100%" stopColor={latest.netWorth >= 0 ? "#10b981" : "#f43f5e"} stopOpacity="0.01" />
+          </linearGradient>
+        </defs>
+
+        {yTicks.map((val, idx) => {
+          const y = yForVal(val);
+          return (
+            <g key={idx}>
+              <line
+                x1={padL}
+                x2={width - padR}
+                y1={y}
+                y2={y}
+                stroke="#1e293b"
+                strokeDasharray="3 3"
+              />
+              <text
+                x={padL - 8}
+                y={y + 3}
+                textAnchor="end"
+                className="fill-slate-500 text-[9px] font-mono"
+              >
+                {formatCompactCurrency(val)}
+              </text>
+            </g>
+          );
+        })}
+
+        {zeroY !== null ? (
+          <line
+            x1={padL}
+            x2={width - padR}
+            y1={zeroY}
+            y2={zeroY}
+            stroke="#475569"
+            strokeWidth="1"
+            strokeDasharray="4 4"
+          />
+        ) : null}
+
+        {areaPath ? <path d={areaPath} fill="url(#nwAreaGrad)" /> : null}
+        {history.length > 1 ? (
+          <path
+            d={linePath}
+            fill="none"
+            stroke={latest.netWorth >= 0 ? "#10b981" : "#f43f5e"}
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : null}
+
+        {/* Active vertical guide & dot */}
+        <line
+          x1={xForIdx(activeIdx)}
+          x2={xForIdx(activeIdx)}
+          y1={padT}
+          y2={padT + plotH}
+          stroke="#334155"
+          strokeWidth="1"
+        />
+        {history.map((pt, idx) => (
+          <circle
+            key={pt.date}
+            cx={xForIdx(idx)}
+            cy={yForVal(pt.netWorth)}
+            r={idx === activeIdx ? 4.5 : history.length <= 12 ? 2.5 : 0}
+            className={
+              pt.netWorth >= 0
+                ? "fill-emerald-400 stroke-[#0b101b]"
+                : "fill-rose-400 stroke-[#0b101b]"
+            }
+            strokeWidth={idx === activeIdx ? 2 : 1}
+          />
+        ))}
+
+        {/* X axis labels */}
+        {history.map((pt, idx) => {
+          const step = Math.max(1, Math.ceil(history.length / 6));
+          if (idx !== 0 && idx !== history.length - 1 && idx % step !== 0) return null;
+          return (
+            <text
+              key={`lbl-${pt.date}`}
+              x={xForIdx(idx)}
+              y={height - 6}
+              textAnchor="middle"
+              className="fill-slate-500 text-[9px] font-mono"
+            >
+              {formatShortDate(pt.date)}
+            </text>
+          );
+        })}
+
+        {/* Hover hit targets */}
+        {history.map((pt, idx) => {
+          const colW = plotW / Math.max(1, history.length);
+          return (
+            <rect
+              key={`hit-${pt.date}`}
+              x={xForIdx(idx) - colW / 2}
+              y={padT}
+              width={colW}
+              height={plotH}
+              fill="transparent"
+              onMouseEnter={() => setHoverIdx(idx)}
+            />
+          );
+        })}
+      </svg>
+
+      {/* Footer note */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+        {history.length > 1 ? (
+          <span className={netDelta >= 0 ? "text-emerald-400 font-mono" : "text-rose-400 font-mono"}>
+            {formatCurrency(netDelta, { signed: true, decimals: 0 })} since {formatShortDate(first.date)}
+          </span>
+        ) : (
+          <span>First snapshot captured today — daily snapshots build your history automatically.</span>
+        )}
+        {hasEstimated ? (
+          <span className="text-[10px] text-slate-500">
+            Prior months estimated from cash flow; daily live snapshots record automatically
+          </span>
+        ) : null}
       </div>
     </div>
   );

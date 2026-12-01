@@ -4,38 +4,71 @@ import { useMemo, useState } from "react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  CalendarPlus,
   Check,
+  Download,
   EyeOff,
   FileSpreadsheet,
   Filter,
+  GitFork,
   Plus,
   Repeat,
   Search,
+  SlidersHorizontal,
   Sparkles,
+  Tag,
   Trash2,
   X,
 } from "lucide-react";
 import {
   CATEGORIES,
-  CATEGORY_COLORS,
+  getCategoryColor,
   type AccountRecord,
   type CategoryName,
+  type CategoryRule,
+  type CustomCategoryRecord,
   type TransactionRecord,
 } from "@/types/finance";
-import { formatCurrency, formatShortDate } from "@/lib/format";
+import { formatCurrency, formatShortDate, getLocalIsoDate } from "@/lib/format";
 
 interface TransactionsViewProps {
   transactions: TransactionRecord[];
   accounts: AccountRecord[];
+  rules: CategoryRule[];
+  allCategories: CategoryName[];
+  customCategories: CustomCategoryRecord[];
   selectedMonth: string;
   initialCategoryFilter?: CategoryName | "ALL";
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
 }
 
+const CUSTOM_COLOR_SWATCHES = [
+  "#14b8a6",
+  "#10b981",
+  "#38bdf8",
+  "#6366f1",
+  "#8b5cf6",
+  "#ec4899",
+  "#f43f5e",
+  "#f97316",
+  "#eab308",
+  "#84cc16",
+];
+
+function csvEscape(value: string): string {
+  if (/[",\n]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
 export default function TransactionsView({
   transactions,
   accounts,
+  rules,
+  allCategories,
+  customCategories,
   selectedMonth,
   initialCategoryFilter = "ALL",
   onRefresh,
@@ -47,7 +80,7 @@ export default function TransactionsView({
   const [categoryFilter, setCategoryFilter] = useState<CategoryName | "ALL">(initialCategoryFilter);
   const [accountFilter, setAccountFilter] = useState<string>("ALL");
 
-  // Editing transaction modal/drawer
+  // Editing transaction modal
   const [editingTx, setEditingTx] = useState<TransactionRecord | null>(null);
   const [editCategory, setEditCategory] = useState<CategoryName>("Other");
   const [editIsTransfer, setEditIsTransfer] = useState(false);
@@ -55,17 +88,23 @@ export default function TransactionsView({
   const [editNotes, setEditNotes] = useState("");
   const [applyRule, setApplyRule] = useState(true);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [markingRecurring, setMarkingRecurring] = useState(false);
+
+  // Split transaction editor inside Edit Modal
+  const [splitMode, setSplitMode] = useState(false);
+  const [splitLines, setSplitLines] = useState<Array<{ category: CategoryName; amount: string; notes: string }>>([]);
 
   // Manual Transaction Modal
   const [addOpen, setAddOpen] = useState(false);
   const [addType, setAddType] = useState<"expense" | "income">("expense");
-  const [addDate, setAddDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [addDate, setAddDate] = useState(() => getLocalIsoDate());
   const [addName, setAddName] = useState("");
   const [addAmount, setAddAmount] = useState("");
   const [addCategory, setAddCategory] = useState<CategoryName>("Dining");
   const [addAccountId, setAddAccountId] = useState<string>("");
   const [addNotes, setAddNotes] = useState("");
   const [submittingAdd, setSubmittingAdd] = useState(false);
+  const [recategorizing, setRecategorizing] = useState(false);
 
   // CSV Import Modal
   const [csvOpen, setCsvOpen] = useState(false);
@@ -76,17 +115,34 @@ export default function TransactionsView({
   const [csvFileName, setCsvFileName] = useState("");
   const [importingCsv, setImportingCsv] = useState(false);
 
+  // Custom Categories Modal
+  const [catManagerOpen, setCatManagerOpen] = useState(false);
+  const [newCatName, setNewCatName] = useState("");
+  const [newCatColor, setNewCatColor] = useState(CUSTOM_COLOR_SWATCHES[0]);
+  const [savingCat, setSavingCat] = useState(false);
+
+  // Rules Manager Modal
+  const [rulesManagerOpen, setRulesManagerOpen] = useState(false);
+  const [newRulePattern, setNewRulePattern] = useState("");
+  const [newRuleCategory, setNewRuleCategory] = useState<CategoryName>("Dining");
+  const [savingRule, setSavingRule] = useState(false);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return transactions.filter((tx) => {
       if (scope === "month" && !tx.date.startsWith(selectedMonth)) return false;
-      if (categoryFilter !== "ALL" && tx.category !== categoryFilter) return false;
+      if (categoryFilter !== "ALL") {
+        const matchesMain = tx.category === categoryFilter;
+        const matchesSplit = tx.splits?.some((s) => s.category === categoryFilter) ?? false;
+        if (!matchesMain && !matchesSplit) return false;
+      }
       if (accountFilter !== "ALL" && tx.accountId !== accountFilter) return false;
       if (typeFilter === "expense" && (tx.amount <= 0 || tx.isTransfer || tx.isExcluded)) return false;
       if (typeFilter === "income" && (tx.amount >= 0 || tx.isTransfer || tx.isExcluded)) return false;
       if (typeFilter === "transfer" && !tx.isTransfer && !tx.isExcluded) return false;
       if (q) {
-        const hay = `${tx.name} ${tx.merchantName ?? ""} ${tx.category} ${tx.accountName} ${tx.notes ?? ""}`.toLowerCase();
+        const splitCats = tx.splits?.map((s) => s.category).join(" ") ?? "";
+        const hay = `${tx.name} ${tx.merchantName ?? ""} ${tx.category} ${splitCats} ${tx.accountName} ${tx.notes ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -111,10 +167,50 @@ export default function TransactionsView({
     setEditIsExcluded(tx.isExcluded);
     setEditNotes(tx.notes ?? "");
     setApplyRule(true);
+
+    if (tx.splits && tx.splits.length >= 2) {
+      setSplitMode(true);
+      setSplitLines(
+        tx.splits.map((s) => ({
+          category: s.category,
+          amount: String(s.amount),
+          notes: s.notes ?? "",
+        }))
+      );
+    } else {
+      setSplitMode(false);
+      const half = Number((Math.abs(tx.amount) / 2).toFixed(2));
+      const rest = Number((Math.abs(tx.amount) - half).toFixed(2));
+      setSplitLines([
+        { category: tx.category === "Income" || tx.category === "Transfer" ? "Shopping" : tx.category, amount: String(half), notes: "" },
+        { category: "Personal", amount: String(rest), notes: "" },
+      ]);
+    }
   };
+
+  const splitSum = useMemo(
+    () => splitLines.reduce((s, l) => s + (Number(l.amount) || 0), 0),
+    [splitLines]
+  );
 
   const handleSaveEdit = async () => {
     if (!editingTx) return;
+    const txAbs = Math.abs(editingTx.amount);
+
+    if (splitMode) {
+      if (splitLines.length < 2) {
+        onNotify("Add at least 2 split lines or disable split mode.", "error");
+        return;
+      }
+      if (Math.abs(splitSum - txAbs) > 0.02) {
+        onNotify(
+          `Split amounts must sum to ${formatCurrency(txAbs)} (currently ${formatCurrency(splitSum)}).`,
+          "error"
+        );
+        return;
+      }
+    }
+
     setSavingEdit(true);
     try {
       const res = await fetch(`/api/transactions/${editingTx.id}`, {
@@ -125,23 +221,81 @@ export default function TransactionsView({
           isTransfer: editIsTransfer || editCategory === "Transfer",
           isExcluded: editIsExcluded,
           notes: editNotes,
-          applyRuleToMerchant: applyRule,
+          applyRuleToMerchant: !splitMode && applyRule,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Update failed");
+
+      // Persist or clear splits
+      if (splitMode) {
+        const splitRes = await fetch(`/api/transactions/${editingTx.id}/splits`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            splits: splitLines.map((l) => ({
+              category: l.category,
+              amount: Number(l.amount),
+              notes: l.notes.trim() || null,
+            })),
+          }),
+        });
+        const splitBody = await splitRes.json();
+        if (!splitRes.ok) throw new Error(splitBody.error || "Failed to save splits");
+      } else if (editingTx.splits && editingTx.splits.length > 0) {
+        await fetch(`/api/transactions/${editingTx.id}/splits`, { method: "DELETE" });
+      }
+
       setEditingTx(null);
       await onRefresh();
       onNotify(
-        applyRule && data.backfilled > 1
-          ? `Updated & saved auto-rule across ${data.backfilled} matching transactions`
-          : "Transaction updated",
+        splitMode
+          ? `Saved ${splitLines.length}-way split transaction`
+          : applyRule && data.backfilled > 1
+            ? `Updated & saved auto-rule across ${data.backfilled} matching transactions`
+            : "Transaction updated",
         "success"
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Could not update transaction", "error");
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  const handleMarkAsRecurring = async () => {
+    if (!editingTx) return;
+    setMarkingRecurring(true);
+    try {
+      const [y, m, d] = editingTx.date.split("-").map(Number);
+      const nextDt = new Date(Date.UTC(y, m, 1));
+      const maxD = new Date(Date.UTC(nextDt.getUTCFullYear(), nextDt.getUTCMonth() + 1, 0)).getUTCDate();
+      const nextDueDate = `${nextDt.getUTCFullYear()}-${String(nextDt.getUTCMonth() + 1).padStart(2, "0")}-${String(
+        Math.min(d || 1, maxD)
+      ).padStart(2, "0")}`;
+
+      const res = await fetch("/api/recurring/manual", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editingTx.merchantName || editingTx.name,
+          amount: Math.abs(editingTx.amount),
+          direction: editingTx.amount < 0 ? "income" : "expense",
+          cadence: "monthly",
+          nextDueDate,
+          category: editCategory,
+          accountName: editingTx.accountName,
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || "Could not track as recurring");
+      setEditingTx(null);
+      await onRefresh();
+      onNotify(`Added "${editingTx.merchantName || editingTx.name}" to Recurring & Bill Calendar`, "success");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Could not add recurring bill", "error");
+    } finally {
+      setMarkingRecurring(false);
     }
   };
 
@@ -221,12 +375,141 @@ export default function TransactionsView({
     }
   };
 
+  const handleRecategorize = async () => {
+    setRecategorizing(true);
+    try {
+      const res = await fetch("/api/transactions/recategorize", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Re-categorization failed");
+      await onRefresh();
+      onNotify(
+        data.updated > 0
+          ? `Updated ${data.updated} auto-categorized transaction${data.updated === 1 ? "" : "s"}`
+          : "All transactions are already up to date",
+        data.updated > 0 ? "success" : "info"
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Re-categorization failed", "error");
+    } finally {
+      setRecategorizing(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    if (filtered.length === 0) {
+      onNotify("No transactions to export with current filters.", "info");
+      return;
+    }
+    const headers = ["Date", "Merchant", "Description", "Category", "Account", "Amount", "Transfer", "Excluded", "Notes"];
+    const lines = [
+      headers.join(","),
+      ...filtered.map((tx) =>
+        [
+          tx.date,
+          csvEscape(tx.merchantName || tx.name),
+          csvEscape(tx.name),
+          csvEscape(tx.splits && tx.splits.length > 0 ? tx.splits.map((s) => `${s.category}:$${s.amount}`).join("; ") : tx.category),
+          csvEscape(tx.accountName),
+          (-tx.amount).toFixed(2), // Standard accounting sign: negative = expense, positive = income
+          tx.isTransfer ? "Yes" : "No",
+          tx.isExcluded ? "Yes" : "No",
+          csvEscape(tx.notes ?? ""),
+        ].join(",")
+      ),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `cently-transactions-${scope === "month" ? selectedMonth : "all"}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify(`Exported ${filtered.length} transactions to CSV`, "success");
+  };
+
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCatName.trim()) return;
+    setSavingCat(true);
+    try {
+      const res = await fetch("/api/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: newCatName.trim(), color: newCatColor }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not create category");
+      setNewCatName("");
+      await onRefresh();
+      onNotify(`Created custom category "${data.name}"`, "success");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to create category", "error");
+    } finally {
+      setSavingCat(false);
+    }
+  };
+
+  const handleDeleteCategory = async (name: string) => {
+    if (!window.confirm(`Delete custom category "${name}"? Transactions using it will move to Other.`)) {
+      return;
+    }
+    try {
+      const res = await fetch(`/api/categories?name=${encodeURIComponent(name)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Failed to delete category");
+      await onRefresh();
+      onNotify(`Deleted custom category "${name}"`, "info");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Delete failed", "error");
+    }
+  };
+
+  const handleCreateRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRulePattern.trim()) return;
+    setSavingRule(true);
+    try {
+      const res = await fetch("/api/rules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pattern: newRulePattern.trim(),
+          category: newRuleCategory,
+          isTransfer: newRuleCategory === "Transfer",
+          applyToExisting: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not create rule");
+      setNewRulePattern("");
+      await onRefresh();
+      onNotify(
+        `Saved rule (${data.backfilled} matching transaction${data.backfilled === 1 ? "" : "s"} updated)`,
+        "success"
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to save rule", "error");
+    } finally {
+      setSavingRule(false);
+    }
+  };
+
+  const handleDeleteRule = async (id: string) => {
+    try {
+      const res = await fetch(`/api/rules?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Failed to delete rule");
+      await onRefresh();
+      onNotify("Deleted auto-categorization rule", "info");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Delete failed", "error");
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Filter & Actions Bar */}
       <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800/80 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex-1 min-w-[220px]">
+          <div className="relative flex-1 min-w-[200px]">
             <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -240,8 +523,48 @@ export default function TransactionsView({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => setRulesManagerOpen(true)}
+              className="px-2.5 py-2 rounded-lg bg-[#192231] hover:bg-[#222e42] border border-slate-700/70 text-xs text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" />
+              <span>Rules</span>
+              {rules.length > 0 ? (
+                <span className="px-1.5 py-0.2 rounded-full bg-indigo-500/20 text-indigo-300 text-[10px] font-mono">
+                  {rules.length}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCatManagerOpen(true)}
+              className="px-2.5 py-2 rounded-lg bg-[#192231] hover:bg-[#222e42] border border-slate-700/70 text-xs text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Tag className="w-3.5 h-3.5 text-pink-400" />
+              <span>Categories</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRecategorize()}
+              disabled={recategorizing}
+              title="Re-run smart categories and merchant cleanup on auto-categorized transactions"
+              className="px-2.5 py-2 rounded-lg bg-[#192231] hover:bg-[#222e42] border border-slate-700/70 text-xs text-slate-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Sparkles className={`w-3.5 h-3.5 text-emerald-400 ${recategorizing ? "animate-pulse" : ""}`} />
+              <span>{recategorizing ? "Updating..." : "Re-categorize"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="px-2.5 py-2 rounded-lg bg-[#192231] hover:bg-[#222e42] border border-slate-700/70 text-xs text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+              title="Export filtered transactions as CSV"
+            >
+              <Download className="w-3.5 h-3.5 text-slate-300" />
+              <span>Export</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setCsvOpen(true)}
-              className="px-3 py-2 rounded-lg bg-[#192231] hover:bg-[#222e42] border border-slate-700/70 text-xs text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 py-2 rounded-lg bg-[#192231] hover:bg-[#222e42] border border-slate-700/70 text-xs text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-sky-400" />
               <span>Import CSV</span>
@@ -303,7 +626,7 @@ export default function TransactionsView({
                 className="px-2 py-1 rounded-lg bg-[#0a0f18] border border-slate-800 text-slate-200 outline-none cursor-pointer"
               >
                 <option value="ALL">All Categories</option>
-                {CATEGORIES.map((c) => (
+                {allCategories.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
@@ -355,6 +678,8 @@ export default function TransactionsView({
                 {filtered.slice(0, 250).map((tx) => {
                   const isIncome = tx.amount < 0;
                   const dimmed = tx.isTransfer || tx.isExcluded;
+                  const catColor = getCategoryColor(tx.category, customCategories);
+                  const hasSplits = Boolean(tx.splits && tx.splits.length >= 2);
                   return (
                     <tr
                       key={tx.id}
@@ -406,20 +731,32 @@ export default function TransactionsView({
                         </div>
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
-                        <span
-                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border"
-                          style={{
-                            backgroundColor: `${CATEGORY_COLORS[tx.category]}18`,
-                            borderColor: `${CATEGORY_COLORS[tx.category]}40`,
-                            color: CATEGORY_COLORS[tx.category],
-                          }}
-                        >
+                        {hasSplits ? (
+                          <div className="inline-flex items-center gap-1 flex-wrap">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-500/15 border border-indigo-500/35 text-indigo-300">
+                              <GitFork className="w-3 h-3" />
+                              Split ({tx.splits!.length})
+                            </span>
+                            <span className="text-[10px] text-slate-400">
+                              {tx.splits!.map((s) => s.category).join(" + ")}
+                            </span>
+                          </div>
+                        ) : (
                           <span
-                            className="w-1.5 h-1.5 rounded-full"
-                            style={{ backgroundColor: CATEGORY_COLORS[tx.category] }}
-                          />
-                          {tx.category}
-                        </span>
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border"
+                            style={{
+                              backgroundColor: `${catColor}18`,
+                              borderColor: `${catColor}40`,
+                              color: catColor,
+                            }}
+                          >
+                            <span
+                              className="w-1.5 h-1.5 rounded-full"
+                              style={{ backgroundColor: catColor }}
+                            />
+                            {tx.category}
+                          </span>
+                        )}
                         {tx.isExcluded ? (
                           <span className="ml-1.5 inline-flex items-center gap-0.5 text-[10px] text-slate-400">
                             <EyeOff className="w-3 h-3" /> Excluded
@@ -457,14 +794,14 @@ export default function TransactionsView({
         )}
       </div>
 
-      {/* Edit Transaction Modal */}
+      {/* Edit Transaction Modal (with Split Transaction + Track as Recurring) */}
       {editingTx ? (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setEditingTx(null)}
         >
           <div
-            className="w-full max-w-md rounded-2xl bg-[#111722] border border-slate-700/80 shadow-2xl p-5 space-y-4"
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-[#111722] border border-slate-700/80 shadow-2xl p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-2">
@@ -489,45 +826,139 @@ export default function TransactionsView({
             </div>
 
             <div className="space-y-3 text-xs">
-              <div>
-                <label className="block text-[11px] uppercase tracking-wider text-slate-400 mb-1">
-                  Category
-                </label>
-                <select
-                  value={editCategory}
-                  onChange={(e) => {
-                    const next = e.target.value as CategoryName;
-                    setEditCategory(next);
-                    if (next === "Transfer") setEditIsTransfer(true);
-                    else setEditIsTransfer(false);
-                  }}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
-                >
-                  {CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <label className="flex items-center gap-2.5 p-2.5 rounded-lg bg-[#0c121d] border border-slate-800 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={applyRule}
-                  onChange={(e) => setApplyRule(e.target.checked)}
-                  className="accent-emerald-500"
-                />
-                <div>
-                  <div className="text-slate-200 font-medium inline-flex items-center gap-1">
-                    <Sparkles className="w-3 h-3 text-emerald-400" />
-                    Always categorize &quot;{editingTx.normalizedMerchant}&quot; as {editCategory}
+              {/* Toggle Split Mode for positive expenses */}
+              {editingTx.amount > 0 ? (
+                <div className="flex items-center justify-between p-2.5 rounded-lg bg-[#0c121d] border border-slate-800">
+                  <div className="flex items-center gap-2">
+                    <GitFork className="w-3.5 h-3.5 text-indigo-400" />
+                    <span className="text-slate-200 font-medium">Split across categories</span>
                   </div>
-                  <div className="text-[10px] text-slate-500">
-                    Saves a rule and updates all past &amp; future syncs for this merchant.
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSplitMode((v) => !v)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
+                      splitMode
+                        ? "bg-indigo-500/25 text-indigo-300 border border-indigo-500/40"
+                        : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                    }`}
+                  >
+                    {splitMode ? "Splitting Active" : "Split Transaction"}
+                  </button>
                 </div>
-              </label>
+              ) : null}
+
+              {splitMode ? (
+                <div className="p-3 rounded-xl bg-[#0a0f18] border border-indigo-500/30 space-y-2.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-indigo-300 font-medium">Split Allocation</span>
+                    <span
+                      className={`font-mono ${
+                        Math.abs(splitSum - Math.abs(editingTx.amount)) <= 0.02
+                          ? "text-emerald-400"
+                          : "text-amber-300"
+                      }`}
+                    >
+                      {formatCurrency(splitSum)} / {formatCurrency(Math.abs(editingTx.amount))}
+                    </span>
+                  </div>
+
+                  {splitLines.map((line, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <select
+                        value={line.category}
+                        onChange={(e) => {
+                          const next = [...splitLines];
+                          next[idx] = { ...next[idx], category: e.target.value };
+                          setSplitLines(next);
+                        }}
+                        className="flex-1 px-2 py-1.5 rounded-lg bg-[#111722] border border-slate-700 text-white outline-none"
+                      >
+                        {allCategories
+                          .filter((c) => c !== "Income" && c !== "Transfer")
+                          .map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                      </select>
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        value={line.amount}
+                        onChange={(e) => {
+                          const next = [...splitLines];
+                          next[idx] = { ...next[idx], amount: e.target.value };
+                          setSplitLines(next);
+                        }}
+                        className="w-24 px-2 py-1.5 rounded-lg bg-[#111722] border border-slate-700 text-white font-mono outline-none"
+                      />
+                      {splitLines.length > 2 ? (
+                        <button
+                          type="button"
+                          onClick={() => setSplitLines((prev) => prev.filter((_, i) => i !== idx))}
+                          className="p-1 text-slate-400 hover:text-rose-400 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rem = Math.max(0.01, Number((Math.abs(editingTx.amount) - splitSum).toFixed(2)));
+                      setSplitLines((prev) => [...prev, { category: "Other", amount: String(rem), notes: "" }]);
+                    }}
+                    className="text-[11px] text-indigo-300 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" /> Add split line
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-[11px] uppercase tracking-wider text-slate-400 mb-1">
+                      Category
+                    </label>
+                    <select
+                      value={editCategory}
+                      onChange={(e) => {
+                        const next = e.target.value as CategoryName;
+                        setEditCategory(next);
+                        if (next === "Transfer") setEditIsTransfer(true);
+                        else setEditIsTransfer(false);
+                      }}
+                      className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                    >
+                      {allCategories.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <label className="flex items-center gap-2.5 p-2.5 rounded-lg bg-[#0c121d] border border-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={applyRule}
+                      onChange={(e) => setApplyRule(e.target.checked)}
+                      className="accent-emerald-500"
+                    />
+                    <div>
+                      <div className="text-slate-200 font-medium inline-flex items-center gap-1">
+                        <Sparkles className="w-3 h-3 text-emerald-400" />
+                        Always categorize &quot;{editingTx.normalizedMerchant}&quot; as {editCategory}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        Saves a rule and updates all past &amp; future syncs for this merchant.
+                      </div>
+                    </div>
+                  </label>
+                </>
+              )}
 
               <div className="flex items-center gap-4">
                 <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
@@ -562,6 +993,23 @@ export default function TransactionsView({
                   className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white placeholder-slate-500 outline-none"
                 />
               </div>
+
+              {/* One-click Track as Recurring */}
+              {!editIsTransfer && !editIsExcluded ? (
+                <button
+                  type="button"
+                  disabled={markingRecurring}
+                  onClick={() => void handleMarkAsRecurring()}
+                  className="w-full py-2 px-3 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <CalendarPlus className="w-3.5 h-3.5" />
+                  <span>
+                    {markingRecurring
+                      ? "Adding to Recurring..."
+                      : "Track as Monthly Recurring Bill / Paycheck"}
+                  </span>
+                </button>
+              ) : null}
             </div>
 
             <div className="flex items-center justify-between pt-2 border-t border-slate-800">
@@ -596,6 +1044,207 @@ export default function TransactionsView({
                   {savingEdit ? "Saving..." : "Save"}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Custom Categories Manager Modal */}
+      {catManagerOpen ? (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setCatManagerOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-[#111722] border border-slate-700/80 shadow-2xl p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Tag className="w-4 h-4 text-pink-400" />
+                <h3 className="text-sm font-semibold text-white">Manage Custom Categories</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCatManagerOpen(false)}
+                className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateCategory} className="space-y-3 p-3 rounded-xl bg-[#0c121d] border border-slate-800">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  required
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                  placeholder="e.g. Pets, Coffee, Family Support, Gifts"
+                  className="flex-1 px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={savingCat}
+                  className="px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07110d] font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Add
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {CUSTOM_COLOR_SWATCHES.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setNewCatColor(c)}
+                    className={`w-5 h-5 rounded-full cursor-pointer ${
+                      newCatColor === c ? "ring-2 ring-white scale-110" : "opacity-75"
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+            </form>
+
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                Your Custom Categories ({customCategories.length})
+              </div>
+              {customCategories.length === 0 ? (
+                <p className="text-slate-500 py-2">No custom categories yet.</p>
+              ) : (
+                customCategories.map((cat) => (
+                  <div
+                    key={cat.name}
+                    className="flex items-center justify-between px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-800"
+                  >
+                    <span className="inline-flex items-center gap-2 text-slate-200 font-medium">
+                      <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: cat.color }} />
+                      {cat.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteCategory(cat.name)}
+                      className="p-1 rounded text-slate-400 hover:text-rose-400 cursor-pointer"
+                      title="Delete custom category"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+
+              <div className="pt-2 text-[10px] uppercase tracking-wider text-slate-500">
+                Built-in Categories ({CATEGORIES.length})
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {CATEGORIES.map((c) => (
+                  <span
+                    key={c}
+                    className="px-2 py-0.5 rounded-full bg-slate-800/70 text-slate-400 text-[10px]"
+                  >
+                    {c}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Auto-Categorization Rules Manager Modal */}
+      {rulesManagerOpen ? (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setRulesManagerOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl bg-[#111722] border border-slate-700/80 shadow-2xl p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-indigo-400" />
+                <h3 className="text-sm font-semibold text-white">Auto-Categorization Rules</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRulesManagerOpen(false)}
+                className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateRule} className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-3 rounded-xl bg-[#0c121d] border border-slate-800">
+              <input
+                type="text"
+                required
+                value={newRulePattern}
+                onChange={(e) => setNewRulePattern(e.target.value)}
+                placeholder="Merchant keyword (e.g. zelle to aliya)"
+                className="sm:col-span-6 px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+              />
+              <select
+                value={newRuleCategory}
+                onChange={(e) => setNewRuleCategory(e.target.value)}
+                className="sm:col-span-4 px-2.5 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
+              >
+                {allCategories.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                disabled={savingRule}
+                className="sm:col-span-2 px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07110d] font-semibold cursor-pointer disabled:opacity-50"
+              >
+                Add
+              </button>
+            </form>
+
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              {rules.length === 0 ? (
+                <p className="text-slate-500 text-center py-6">
+                  No rules saved yet. Add one above or check &quot;Always categorize&quot; when editing any transaction.
+                </p>
+              ) : (
+                rules.map((rule) => {
+                  const catColor = getCategoryColor(rule.category, customCategories);
+                  return (
+                    <div
+                      key={rule.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-[#0a0f18] border border-slate-800"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono text-slate-200 truncate">
+                          &quot;{rule.pattern}&quot;
+                        </span>
+                        <span className="text-slate-500">→</span>
+                        <span
+                          className="px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0"
+                          style={{
+                            backgroundColor: `${catColor}20`,
+                            color: catColor,
+                          }}
+                        >
+                          {rule.category}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteRule(rule.id)}
+                        className="p-1 rounded text-slate-400 hover:text-rose-400 cursor-pointer"
+                        title="Delete rule"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>
@@ -691,11 +1340,13 @@ export default function TransactionsView({
                     onChange={(e) => setAddCategory(e.target.value as CategoryName)}
                     className="w-full px-3 py-2 rounded-lg bg-[#0a0f18] border border-slate-700 text-white outline-none"
                   >
-                    {CATEGORIES.filter((c) => c !== "Income").map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
+                    {allCategories
+                      .filter((c) => c !== "Income")
+                      .map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
                   </select>
                 </div>
               ) : (
