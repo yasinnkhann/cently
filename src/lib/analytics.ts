@@ -11,6 +11,7 @@ import {
   type AnnualReportSummary,
   type BudgetRecord,
   type CategoryBreakdown,
+  type CategoryContributorItem,
   type CategoryName,
   type CategoryRule,
   type CustomCategoryRecord,
@@ -871,6 +872,7 @@ export function computeSmartAlerts(input: {
         title: `${cat.category} is over budget by $${Math.round(cat.spent - limit)}`,
         detail: `Spent $${Math.round(cat.spent)} of $${Math.round(limit)} limit.`,
         targetTab: "budgets",
+        targetCategory: cat.category,
       });
     } else if (pct >= 85) {
       alerts.push({
@@ -880,6 +882,7 @@ export function computeSmartAlerts(input: {
         title: `${cat.category} is at ${Math.round(pct)}% of budget`,
         detail: `$${Math.round(limit - cat.spent)} remaining for the month.`,
         targetTab: "budgets",
+        targetCategory: cat.category,
       });
     }
   }

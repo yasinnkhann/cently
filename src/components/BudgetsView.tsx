@@ -1,7 +1,21 @@
 "use client";
 
-import { useState } from "react";
-import { Check, Pencil, PiggyBank, RefreshCcw, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  GitFork,
+  ListFilter,
+  Pencil,
+  PiggyBank,
+  RefreshCcw,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   getCategoryColor,
   type BudgetRecord,
@@ -9,42 +23,64 @@ import {
   type CategoryName,
   type CustomCategoryRecord,
   type SafeToSpendSummary,
+  type TransactionRecord,
 } from "@/types/finance";
-import { formatCurrency } from "@/lib/format";
+import { getBudgetCategoryContributors } from "@/lib/categoryContributors";
+import { formatCurrency, formatShortDate } from "@/lib/format";
 
 interface BudgetsViewProps {
+  selectedMonth: string;
   monthLabel: string;
   categoryBreakdown: CategoryBreakdown[];
   budgets: BudgetRecord[];
+  transactions: TransactionRecord[];
   expenseCategories: CategoryName[];
   customCategories: CustomCategoryRecord[];
   safeToSpend: SafeToSpendSummary;
   totalIncome: number;
   totalSpending: number;
+  initialInspectCategory?: CategoryName | null;
+  onInspectTransactions: (category: CategoryName) => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
 }
 
 export default function BudgetsView({
+  selectedMonth,
   monthLabel,
   categoryBreakdown,
   budgets,
+  transactions,
   expenseCategories,
   customCategories,
   safeToSpend,
   totalIncome,
   totalSpending,
+  initialInspectCategory = null,
+  onInspectTransactions,
   onRefresh,
   onNotify,
 }: BudgetsViewProps) {
   const [editingCat, setEditingCat] = useState<CategoryName | null>(null);
+  const [inspectCat, setInspectCat] = useState<CategoryName | null>(initialInspectCategory);
   const [limitInput, setLimitInput] = useState("");
   const [rolloverInput, setRolloverInput] = useState(false);
   const [saving, setSaving] = useState(false);
   const [autoSuggesting, setAutoSuggesting] = useState(false);
 
+  useEffect(() => {
+    if (initialInspectCategory) {
+      setInspectCat(initialInspectCategory);
+    }
+  }, [initialInspectCategory]);
+
   const budgetMap = new Map(budgets.map((b) => [b.category, b]));
   const spentMap = new Map(categoryBreakdown.map((c) => [c.category, c]));
+
+  const inspectedContributors = useMemo(() => {
+    if (!inspectCat) return [];
+    return getBudgetCategoryContributors(transactions, selectedMonth, inspectCat);
+  }, [inspectCat, selectedMonth, transactions]);
 
   const totalBudgeted = budgets.reduce((s, b) => {
     const stats = spentMap.get(b.category);
@@ -62,6 +98,7 @@ export default function BudgetsView({
   );
 
   const startEdit = (cat: CategoryName) => {
+    setInspectCat(null);
     setEditingCat(cat);
     const existing = budgetMap.get(cat);
     const suggested = spentMap.get(cat)?.suggestedLimit;
@@ -130,6 +167,16 @@ export default function BudgetsView({
     }
   };
 
+  const inspectedStats = inspectCat ? spentMap.get(inspectCat) ?? null : null;
+  const inspectedBudget = inspectCat ? budgetMap.get(inspectCat) ?? null : null;
+  const inspectedLimit =
+    inspectedStats?.effectiveBudgetLimit ?? (inspectedBudget ? inspectedBudget.monthlyLimit : null);
+  const inspectedSpent = inspectedStats?.spent ?? 0;
+  const inspectedPrevSpent = inspectedStats?.previousSpent ?? 0;
+  const inspectedOver = inspectedLimit !== null && inspectedSpent > inspectedLimit;
+  const inspectedPct =
+    inspectedLimit && inspectedLimit > 0 ? Math.round((inspectedSpent / inspectedLimit) * 100) : null;
+
   return (
     <div className="space-y-5">
       {/* Safe to Spend Strip */}
@@ -175,7 +222,7 @@ export default function BudgetsView({
             <div>
               <h3 className="text-sm font-semibold text-slate-900">{monthLabel} Budget Tracker</h3>
               <p className="text-xs text-slate-500">
-                Set monthly limits, enable unused-budget rollover, or auto-suggest from past spending.
+                Click any category card to see its underlying charges, or edit limits and rollover.
               </p>
             </div>
           </div>
@@ -255,6 +302,7 @@ export default function BudgetsView({
           const stats = spentMap.get(category);
           const spent = stats?.spent ?? 0;
           const prevSpent = stats?.previousSpent ?? 0;
+          const txCount = stats?.transactionCount ?? 0;
           const budgetRec = budgetMap.get(category) ?? null;
           const baseLimit = budgetRec ? budgetRec.monthlyLimit : null;
           const rolloverAmount = stats?.rolloverAmount ?? 0;
@@ -263,17 +311,25 @@ export default function BudgetsView({
           const isOver = effectiveLimit !== null && spent > effectiveLimit;
           const isWarn = effectiveLimit !== null && !isOver && pct >= 80;
           const isEditing = editingCat === category;
+          const isInspected = inspectCat === category;
           const color = getCategoryColor(category, customCategories);
 
           return (
             <div
               key={category}
-              className={`p-4 rounded-2xl bg-white shadow-xs border transition-colors space-y-3 ${
-                isOver
-                  ? "border-rose-300"
-                  : isWarn
-                    ? "border-amber-300"
-                    : "border-slate-200/90"
+              onClick={() => {
+                if (!isEditing) setInspectCat(category);
+              }}
+              className={`p-4 rounded-2xl bg-white shadow-xs border transition-all space-y-3 ${
+                !isEditing ? "cursor-pointer hover:shadow-md hover:border-slate-300" : ""
+              } ${
+                isInspected
+                  ? "ring-2 ring-emerald-500/40 border-emerald-400"
+                  : isOver
+                    ? "border-rose-300"
+                    : isWarn
+                      ? "border-amber-300"
+                      : "border-slate-200/90"
               }`}
             >
               <div className="flex items-center justify-between gap-2">
@@ -294,7 +350,10 @@ export default function BudgetsView({
                 {!isEditing ? (
                   <button
                     type="button"
-                    onClick={() => startEdit(category)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startEdit(category);
+                    }}
                     className="px-2 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 text-[11px] text-slate-600 inline-flex items-center gap-1 cursor-pointer border border-slate-200 shrink-0"
                   >
                     <Pencil className="w-3 h-3" />
@@ -309,6 +368,7 @@ export default function BudgetsView({
                     e.preventDefault();
                     void handleSaveBudget(category, limitInput, rolloverInput);
                   }}
+                  onClick={(e) => e.stopPropagation()}
                   className="space-y-2.5"
                 >
                   <div className="flex items-center gap-2">
@@ -340,6 +400,14 @@ export default function BudgetsView({
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     ) : null}
+                    <button
+                      type="button"
+                      onClick={() => setEditingCat(null)}
+                      className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+                      title="Cancel"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   </div>
 
                   <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer">
@@ -400,12 +468,26 @@ export default function BudgetsView({
                             ? `Over by ${formatCurrency(spent - effectiveLimit, { decimals: 0 })}`
                             : `${formatCurrency(effectiveLimit - spent, { decimals: 0 })} left`}
                         </span>
-                        <span className="text-slate-500 font-mono">{Math.round(pct)}%</span>
+                        <div className="flex items-center gap-2 font-mono text-slate-500">
+                          {txCount > 0 ? (
+                            <span className="inline-flex items-center gap-0.5 text-slate-500 font-sans">
+                              {txCount} tx{txCount === 1 ? "" : "ns"}
+                              <ChevronRight className="w-3 h-3 text-slate-400" />
+                            </span>
+                          ) : null}
+                          <span>{Math.round(pct)}%</span>
+                        </div>
                       </div>
                     </div>
                   ) : (
-                    <div className="text-[11px] text-slate-500">
-                      Last month: {formatCurrency(prevSpent, { decimals: 0 })}
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span>Last month: {formatCurrency(prevSpent, { decimals: 0 })}</span>
+                      {txCount > 0 ? (
+                        <span className="inline-flex items-center gap-0.5 text-emerald-700 font-medium">
+                          {txCount} tx{txCount === 1 ? "" : "ns"}
+                          <ChevronRight className="w-3 h-3" />
+                        </span>
+                      ) : null}
                     </div>
                   )}
                 </>
@@ -414,6 +496,185 @@ export default function BudgetsView({
           );
         })}
       </div>
+
+      {/* Category Spend Breakdown Modal */}
+      {inspectCat ? (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setInspectCat(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl bg-white border border-slate-300 shadow-2xl p-5 space-y-4 text-xs"
+          >
+            {/* Header */}
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span
+                    className="w-3 h-3 rounded-full shrink-0"
+                    style={{ backgroundColor: getCategoryColor(inspectCat, customCategories) }}
+                  />
+                  <h3 className="text-base font-bold text-slate-900">{inspectCat}</h3>
+                  <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-medium">
+                    {monthLabel}
+                  </span>
+                  {inspectedOver && inspectedLimit !== null ? (
+                    <span className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-semibold">
+                      Over by {formatCurrency(inspectedSpent - inspectedLimit, { decimals: 0 })} ({inspectedPct}%)
+                    </span>
+                  ) : null}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Exact transactions, splits, and refund offsets counted in your {monthLabel} {inspectCat} total.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectCat(null)}
+                className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer shrink-0"
+                title="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* KPI Summary Row */}
+            <div className="grid grid-cols-3 gap-2.5 font-mono">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[10px] font-sans text-slate-500 uppercase">Spent ({monthLabel})</div>
+                <div className={`text-base font-bold mt-0.5 ${inspectedOver ? "text-rose-600" : "text-slate-900"}`}>
+                  {formatCurrency(inspectedSpent)}
+                </div>
+                <div className="text-[10px] font-sans text-slate-500 mt-0.5">
+                  {inspectedContributors.length} item{inspectedContributors.length === 1 ? "" : "s"}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[10px] font-sans text-slate-500 uppercase">Budget Limit</div>
+                <div className="text-base font-bold text-slate-900 mt-0.5">
+                  {inspectedLimit !== null ? formatCurrency(inspectedLimit, { decimals: 0 }) : "—"}
+                </div>
+                <div className="text-[10px] font-sans text-slate-500 mt-0.5">
+                  {inspectedStats?.rolloverAmount
+                    ? `Incl. +${formatCurrency(inspectedStats.rolloverAmount, { decimals: 0 })} rollover`
+                    : inspectedStats?.suggestedLimit
+                      ? `Suggested: ${formatCurrency(inspectedStats.suggestedLimit, { decimals: 0 })}`
+                      : "Monthly cap"}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[10px] font-sans text-slate-500 uppercase">Last Month</div>
+                <div className="text-base font-bold text-slate-700 mt-0.5">
+                  {formatCurrency(inspectedPrevSpent, { decimals: 0 })}
+                </div>
+                <div className="text-[10px] font-sans text-slate-500 mt-0.5">
+                  {inspectedPrevSpent > 0
+                    ? `${inspectedSpent >= inspectedPrevSpent ? "+" : ""}${formatCurrency(
+                        inspectedSpent - inspectedPrevSpent,
+                        { decimals: 0 }
+                      )} MoM`
+                    : "Prior month"}
+                </div>
+              </div>
+            </div>
+
+            {/* Itemized Transactions */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-500">
+                <span>Breakdown ({inspectedContributors.length})</span>
+                <span>Largest First</span>
+              </div>
+
+              {inspectedContributors.length === 0 ? (
+                <div className="p-6 rounded-xl bg-slate-50 border border-slate-200 text-center text-slate-500 text-xs">
+                  No expenses categorized as {inspectCat} in {monthLabel}.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-200/80 max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/40 px-3">
+                  {inspectedContributors.map((item) => {
+                    const isOffset = item.amount < 0;
+                    return (
+                      <div key={item.key} className="py-2.5 flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-semibold text-slate-900 truncate">
+                              {item.merchant}
+                            </span>
+                            {item.kind === "split" ? (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[9px] font-medium inline-flex items-center gap-0.5">
+                                <GitFork className="w-2.5 h-2.5" /> Split
+                              </span>
+                            ) : item.kind === "reimbursement" ? (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[9px] font-medium inline-flex items-center gap-0.5">
+                                <RotateCcw className="w-2.5 h-2.5" /> Offset
+                              </span>
+                            ) : null}
+                          </div>
+                          {item.rawName && item.rawName.toLowerCase() !== item.merchant.toLowerCase() ? (
+                            <div className="text-[10px] text-slate-500 font-mono truncate">
+                              {item.rawName}
+                            </div>
+                          ) : null}
+                          <div className="text-[10px] text-slate-500">
+                            {formatShortDate(item.date)} • {item.accountName}
+                            {item.notes ? ` • "${item.notes}"` : ""}
+                          </div>
+                        </div>
+
+                        <span
+                          className={`font-mono font-semibold shrink-0 flex items-center gap-0.5 ${
+                            isOffset ? "text-emerald-600" : "text-slate-900"
+                          }`}
+                        >
+                          {isOffset
+                            ? `+${formatCurrency(Math.abs(item.amount))}`
+                            : `-${formatCurrency(item.amount)}`}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {inspectedOver ? (
+              <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
+                Spot a flight, transfer, or mis-categorized charge? Open this view in{" "}
+                <strong>Transactions</strong> to re-categorize, split, or exclude it.
+              </div>
+            ) : null}
+
+            {/* Footer Actions */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => startEdit(inspectCat)}
+                className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Edit {inspectCat} Limit</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const cat = inspectCat;
+                  setInspectCat(null);
+                  onInspectTransactions(cat);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+              >
+                <ListFilter className="w-3.5 h-3.5" />
+                <span>Edit in Transactions</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

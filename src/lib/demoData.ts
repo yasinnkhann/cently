@@ -163,18 +163,20 @@ export async function seedDemoData(): Promise<{ accounts: number; transactions: 
       amount: 2150.0,
     });
 
-    // Recurring Subscriptions (Netflix has a price hike in the latest month!)
+    // Recurring Subscriptions (ensure price hike shows even on days 1-3 of a new month)
+    const isLatestNetflixCycle = todayDay >= 4 ? offset === 0 : offset <= 1;
     pushIfReached(4, {
       accountId: creditId,
       name: "NETFLIX.COM *882910 CA",
       merchant: "Netflix",
-      amount: offset === 0 ? 22.99 : 17.99,
+      amount: isLatestNetflixCycle ? 22.99 : 17.99,
     });
+    const isLatestSpotifyCycle = todayDay >= 7 ? offset === 0 : offset <= 1;
     pushIfReached(7, {
       accountId: creditId,
       name: "SPOTIFY USA",
       merchant: "Spotify",
-      amount: offset === 0 ? 11.99 : 10.99,
+      amount: isLatestSpotifyCycle ? 11.99 : 10.99,
     });
     pushIfReached(10, {
       accountId: creditId,

@@ -325,6 +325,19 @@ export interface SmartAlertRecord {
   title: string;
   detail: string;
   targetTab: "overview" | "transactions" | "recurring" | "budgets" | "goals" | "reports" | "accounts";
+  targetCategory?: CategoryName;
+}
+
+export interface CategoryContributorItem {
+  key: string;
+  transactionId: string;
+  date: string;
+  merchant: string;
+  rawName: string;
+  accountName: string;
+  amount: number;
+  kind: "charge" | "split" | "reimbursement";
+  notes: string | null;
 }
 
 export interface PlaidStatusInfo {

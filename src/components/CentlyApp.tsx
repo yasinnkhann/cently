@@ -57,6 +57,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
   const [selectedMonth, setSelectedMonth] = useState<string>(initialData.selectedMonth);
   const [txCategoryJump, setTxCategoryJump] = useState<CategoryName | "ALL">("ALL");
   const [txTagJump, setTxTagJump] = useState<string | "ALL">("ALL");
+  const [budgetInspectJump, setBudgetInspectJump] = useState<CategoryName | null>(null);
   const [syncingAll, setSyncingAll] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
   const [toast, setToast] = useState<ToastMsg | null>(null);
@@ -150,13 +151,16 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
     }
   };
 
-  // Clear jump filters when leaving Transactions tab
+  // Clear jump filters when leaving their destination tabs
   useEffect(() => {
     if (activeTab !== "transactions") {
       if (txCategoryJump !== "ALL") setTxCategoryJump("ALL");
       if (txTagJump !== "ALL") setTxTagJump("ALL");
     }
-  }, [activeTab, txCategoryJump, txTagJump]);
+    if (activeTab !== "budgets" && budgetInspectJump !== null) {
+      setBudgetInspectJump(null);
+    }
+  }, [activeTab, txCategoryJump, txTagJump, budgetInspectJump]);
 
   const handleLockApp = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -656,7 +660,12 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                       <button
                         key={al.id}
                         type="button"
-                        onClick={() => setActiveTab(al.targetTab)}
+                        onClick={() => {
+                          if (al.targetTab === "budgets" && al.targetCategory) {
+                            setBudgetInspectJump(al.targetCategory);
+                          }
+                          setActiveTab(al.targetTab);
+                        }}
                         className={`text-left p-3 rounded-xl border text-xs transition-colors cursor-pointer ${
                           al.severity === "danger"
                             ? "bg-rose-50 border-rose-300 hover:bg-rose-100/80"
@@ -958,14 +967,21 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
           {/* BUDGETS TAB */}
           {activeTab === "budgets" ? (
             <BudgetsView
+              selectedMonth={data.selectedMonth}
               monthLabel={currentMonth.label}
               categoryBreakdown={data.categoryBreakdown}
               budgets={data.budgets}
+              transactions={data.transactions}
               expenseCategories={data.expenseCategories}
               customCategories={data.customCategories}
               safeToSpend={data.safeToSpend}
               totalIncome={currentMonth.income}
               totalSpending={currentMonth.spending}
+              initialInspectCategory={budgetInspectJump}
+              onInspectTransactions={(cat) => {
+                setTxCategoryJump(cat);
+                setActiveTab("transactions");
+              }}
               onRefresh={() => refreshData()}
               onNotify={notify}
             />

@@ -34,6 +34,7 @@ import {
   verifyGoogleIdToken,
 } from "@/lib/googleOAuth";
 import { filterAlertsBySettings } from "@/lib/notifications";
+import { getBudgetCategoryContributors } from "@/lib/categoryContributors";
 import { getCancellationLink } from "@/lib/cancelLinks";
 import { parseBankCsv } from "@/lib/csv";
 import { getDb, resetDbForTests } from "@/lib/db";
@@ -979,5 +980,57 @@ describe("Rocket Money Parity Features (Splits, Rollover, Safe to Spend, Net Wor
       if (prevAllowed === undefined) delete process.env.ALLOWED_GOOGLE_EMAILS;
       else process.env.ALLOWED_GOOGLE_EMAILS = prevAllowed;
     }
+  });
+
+  it("extracts exact budget category contributors matching charges, splits, and refund offsets", () => {
+    const txs: TransactionRecord[] = [
+      makeTx({
+        id: "tx_uber",
+        date: "2026-11-18",
+        merchantName: "Uber",
+        amount: 64.5,
+        category: "Transportation",
+      }),
+      makeTx({
+        id: "tx_split_multi",
+        date: "2026-11-12",
+        merchantName: "Target",
+        amount: 120,
+        category: "Shopping",
+        splits: [
+          { id: "sp1", transactionId: "tx_split_multi", category: "Groceries", amount: 80, notes: null },
+          { id: "sp2", transactionId: "tx_split_multi", category: "Transportation", amount: 40, notes: "Transit pass" },
+        ],
+      }),
+      makeTx({
+        id: "tx_refund",
+        date: "2026-11-20",
+        merchantName: "Lyft Refund",
+        amount: -15,
+        category: "Income",
+        offsetCategory: "Transportation",
+      }),
+      makeTx({
+        id: "tx_transfer_ignored",
+        date: "2026-11-21",
+        merchantName: "Payment Thank You",
+        amount: 300,
+        category: "Transportation",
+        isTransfer: true,
+      }),
+      makeTx({
+        id: "tx_other_month",
+        date: "2026-10-15",
+        merchantName: "Shell",
+        amount: 55,
+        category: "Transportation",
+      }),
+    ];
+
+    const contributors = getBudgetCategoryContributors(txs, "2026-11", "Transportation");
+    expect(contributors).toHaveLength(3);
+    expect(contributors.map((c) => c.kind)).toEqual(["charge", "split", "reimbursement"]);
+    const netSum = contributors.reduce((s, c) => s + c.amount, 0);
+    expect(netSum).toBeCloseTo(89.5, 2);
   });
 });
