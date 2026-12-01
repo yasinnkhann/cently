@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -45,7 +45,7 @@ import {
   CategoryDonutChart,
   SpendingPaceChart,
 } from "@/components/Charts";
-import CommandPalette from "@/components/CommandPalette";
+import CommandPalette, { HeaderSearchBar } from "@/components/CommandPalette";
 import { useMoney, usePrivacy } from "@/components/PrivacyProvider";
 import PlaidLinkButton from "@/components/PlaidLinkButton";
 import TransactionsView from "@/components/TransactionsView";
@@ -86,6 +86,7 @@ export default function CentlyApp({
   const [toast, setToast] = useState<ToastMsg | null>(null);
   const [stsMode, setStsMode] = useState<"all" | "checking">("checking");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const desktopSearchRef = useRef<HTMLInputElement | null>(null);
   const { privacyMode, togglePrivacyMode } = usePrivacy();
   const { formatMoney, redactText } = useMoney();
 
@@ -93,7 +94,12 @@ export default function CentlyApp({
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setPaletteOpen((v) => !v);
+        if (window.innerWidth >= 640 && desktopSearchRef.current) {
+          desktopSearchRef.current.focus();
+          desktopSearchRef.current.select();
+        } else {
+          setPaletteOpen((v) => !v);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -568,9 +574,9 @@ export default function CentlyApp({
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Action Bar */}
-        <header className="sticky top-0 z-20 px-4 sm:px-6 py-3.5 bg-white/90 backdrop-blur-md border-b border-slate-200/90 flex flex-wrap items-center justify-between gap-3">
+        <header className="sticky top-0 z-20 px-4 sm:px-6 py-3 bg-white/90 backdrop-blur-md border-b border-slate-200/90 flex items-center justify-between gap-3">
           {/* Month Switcher */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <div className="inline-flex items-center rounded-xl bg-white shadow-xs border border-slate-200 p-1">
               <button
                 type="button"
@@ -598,7 +604,8 @@ export default function CentlyApp({
             {data.hasDemoData ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11px]">
                 <Sparkles className="w-3 h-3" />
-                <span>Demo Data Active</span>
+                <span className="hidden xl:inline">Demo Data Active</span>
+                <span className="xl:hidden">Demo</span>
                 <button
                   type="button"
                   onClick={() => void handleClearDemo()}
@@ -611,33 +618,43 @@ export default function CentlyApp({
             ) : null}
           </div>
 
-          {/* Right Action Buttons */}
-          <div className="hidden sm:flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(true)}
-              className="px-2.5 py-2 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-500 hover:text-slate-800 text-xs inline-flex items-center gap-2 cursor-pointer transition-colors"
-              title="Open Command Palette (Cmd+K)"
-            >
-              <Search className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Jump...</span>
-              <kbd className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-mono text-slate-500">
-                ⌘K
-              </kbd>
-            </button>
+          {/* Centered Search Bar with Live Dropdown */}
+          <div className="hidden sm:flex flex-1 justify-center min-w-0 px-2">
+            <HeaderSearchBar
+              inputRef={desktopSearchRef}
+              data={data}
+              privacyMode={privacyMode}
+              reviewCount={reviewCount}
+              liveItemsCount={liveItemsCount}
+              onTogglePrivacy={togglePrivacyMode}
+              onSyncAll={() => void handleSyncAll()}
+              onNavigateTab={(tab) => setActiveTab(tab)}
+              onInspectBudget={(cat) => {
+                setBudgetInspectJump(cat);
+                setActiveTab("budgets");
+              }}
+              onJumpTransactions={(opts) => jumpToTransactions(opts)}
+              onJumpRecurring={(merchantKey) => {
+                setRecurringHighlightKey(merchantKey);
+                setActiveTab("recurring");
+              }}
+            />
+          </div>
 
+          {/* Right Action Buttons */}
+          <div className="hidden sm:flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={togglePrivacyMode}
-              className={`px-2.5 py-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              className={`p-2 rounded-xl border inline-flex items-center justify-center cursor-pointer transition-colors ${
                 privacyMode
                   ? "bg-indigo-50 hover:bg-indigo-100 border-indigo-300 text-indigo-700"
-                  : "bg-white shadow-2xs hover:bg-slate-50 border-slate-200 text-slate-700"
+                  : "bg-white shadow-2xs hover:bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900"
               }`}
-              title={privacyMode ? "Show Dollar Balances (Shift+P)" : "Hide Dollar Balances (Shift+P)"}
+              title={privacyMode ? "Show Balances (Shift+P)" : "Hide Balances (Shift+P)"}
+              aria-label={privacyMode ? "Show Balances" : "Hide Balances"}
             >
-              {privacyMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              <span className="hidden lg:inline">{privacyMode ? "Hidden" : "Privacy"}</span>
+              {privacyMode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
 
             {!data.hasDemoData && !hasAnyData ? (

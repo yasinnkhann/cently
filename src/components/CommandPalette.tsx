@@ -41,9 +41,7 @@ interface CommandItem {
   run: () => void;
 }
 
-interface CommandPaletteProps {
-  open: boolean;
-  onClose: () => void;
+export interface GlobalSearchProps {
   data: DashboardPayload;
   privacyMode: boolean;
   reviewCount: number;
@@ -62,34 +60,22 @@ interface CommandPaletteProps {
   onJumpRecurring: (merchantKey: string) => void;
 }
 
-export default function CommandPalette({
-  open,
-  onClose,
-  data,
-  privacyMode,
-  reviewCount,
-  liveItemsCount,
-  onTogglePrivacy,
-  onSyncAll,
-  onNavigateTab,
-  onInspectBudget,
-  onJumpTransactions,
-  onJumpRecurring,
-}: CommandPaletteProps) {
-  const [query, setQuery] = useState("");
-  const [selectedIdx, setSelectedIdx] = useState(0);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
+  const {
+    data,
+    privacyMode,
+    reviewCount,
+    liveItemsCount,
+    onTogglePrivacy,
+    onSyncAll,
+    onNavigateTab,
+    onInspectBudget,
+    onJumpTransactions,
+    onJumpRecurring,
+  } = props;
   const { formatMoney } = useMoney();
 
-  useEffect(() => {
-    if (!open) return;
-    setQuery("");
-    setSelectedIdx(0);
-    const id = setTimeout(() => inputRef.current?.focus(), 20);
-    return () => clearTimeout(id);
-  }, [open]);
-
-  const allItems = useMemo<CommandItem[]>(() => {
+  return useMemo<CommandItem[]>(() => {
     const list: CommandItem[] = [
       {
         id: "action-privacy",
@@ -254,23 +240,258 @@ export default function CommandPalette({
     onJumpTransactions,
     onJumpRecurring,
   ]);
+}
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) {
-      // Show compact curated defaults when empty
-      return allItems
-        .filter((i) => i.section === "Quick Actions" || i.section === "Views")
-        .slice(0, 12);
-    }
-    const tokens = q.split(/\s+/).filter(Boolean);
+function filterSearchItems(allItems: CommandItem[], query: string): CommandItem[] {
+  const q = query.trim().toLowerCase();
+  if (!q) {
     return allItems
-      .filter((item) => {
-        const hay = `${item.section} ${item.title} ${item.subtitle ?? ""} ${item.keywords ?? ""}`.toLowerCase();
-        return tokens.every((tok) => hay.includes(tok));
-      })
-      .slice(0, 14);
-  }, [allItems, query]);
+      .filter((i) => i.section === "Quick Actions" || i.section === "Views")
+      .slice(0, 10);
+  }
+  const tokens = q.split(/\s+/).filter(Boolean);
+  return allItems
+    .filter((item) => {
+      const hay = `${item.section} ${item.title} ${item.subtitle ?? ""} ${item.keywords ?? ""}`.toLowerCase();
+      return tokens.every((tok) => hay.includes(tok));
+    })
+    .slice(0, 12);
+}
+
+function SearchItemIcon({ item, privacyMode }: { item: CommandItem; privacyMode: boolean }) {
+  if (item.id === "action-privacy") {
+    return privacyMode ? (
+      <Eye className="w-3.5 h-3.5 text-emerald-600" />
+    ) : (
+      <EyeOff className="w-3.5 h-3.5 text-slate-500" />
+    );
+  }
+  if (item.id === "action-sync") return <RefreshCw className="w-3.5 h-3.5 text-sky-600" />;
+  if (item.id === "action-backup") return <Download className="w-3.5 h-3.5 text-indigo-600" />;
+  if (item.id === "action-review") return <Sparkles className="w-3.5 h-3.5 text-amber-600" />;
+  switch (item.icon) {
+    case "nav":
+      return <LayoutDashboard className="w-3.5 h-3.5 text-emerald-600" />;
+    case "account":
+      return <Landmark className="w-3.5 h-3.5 text-sky-600" />;
+    case "category":
+      return <PiggyBank className="w-3.5 h-3.5 text-indigo-600" />;
+    case "bill":
+      return <Repeat className="w-3.5 h-3.5 text-pink-600" />;
+    case "goal":
+      return <Target className="w-3.5 h-3.5 text-emerald-600" />;
+    case "merchant":
+      return <BarChart3 className="w-3.5 h-3.5 text-violet-600" />;
+    default:
+      return <ListFilter className="w-3.5 h-3.5 text-slate-500" />;
+  }
+}
+
+function SearchResultsList({
+  items,
+  selectedIdx,
+  query,
+  privacyMode,
+  onHover,
+  onSelect,
+}: {
+  items: CommandItem[];
+  selectedIdx: number;
+  query: string;
+  privacyMode: boolean;
+  onHover: (idx: number) => void;
+  onSelect: (item: CommandItem) => void;
+}) {
+  return (
+    <>
+      <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+        {items.length === 0 ? (
+          <div className="py-8 text-center text-xs text-slate-500">
+            No matches for &ldquo;{query}&rdquo;.
+          </div>
+        ) : (
+          items.map((item, idx) => {
+            const selected = idx === selectedIdx;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => onHover(idx)}
+                onClick={() => onSelect(item)}
+                className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                  selected ? "bg-emerald-50/90" : "hover:bg-slate-50"
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center shrink-0">
+                    <SearchItemIcon item={item} privacyMode={privacyMode} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-900 truncate">
+                      {item.title}
+                    </div>
+                    {item.subtitle ? (
+                      <div className="text-[11px] text-slate-500 truncate">{item.subtitle}</div>
+                    ) : null}
+                  </div>
+                </div>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium capitalize shrink-0">
+                  {item.badge || item.section}
+                </span>
+              </button>
+            );
+          })
+        )}
+      </div>
+      <div className="px-3.5 py-2 bg-slate-50/90 border-t border-slate-200/80 flex items-center justify-between text-[10px] text-slate-500">
+        <span>↑↓ Navigate • ↵ Open • Esc Close</span>
+        <span>⌘K Search • Shift+P Privacy</span>
+      </div>
+    </>
+  );
+}
+
+/**
+ * Centered desktop header search pill with inline live dropdown results (Stripe / Mercury style).
+ */
+export function HeaderSearchBar({
+  inputRef,
+  ...props
+}: GlobalSearchProps & {
+  inputRef?: React.RefObject<HTMLInputElement | null>;
+}) {
+  const [query, setQuery] = useState("");
+  const [focused, setFocused] = useState(false);
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const localInputRef = useRef<HTMLInputElement | null>(null);
+  const activeRef = inputRef ?? localInputRef;
+
+  const allItems = useSearchIndex(props);
+  const filtered = useMemo(() => filterSearchItems(allItems, query), [allItems, query]);
+
+  useEffect(() => {
+    setSelectedIdx(0);
+  }, [query]);
+
+  useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      if (!containerRef.current?.contains(e.target as Node)) {
+        setFocused(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, []);
+
+  const handleSelect = (item: CommandItem) => {
+    item.run();
+    setFocused(false);
+    setQuery("");
+    activeRef.current?.blur();
+  };
+
+  return (
+    <div ref={containerRef} className="relative flex-1 max-w-md mx-auto">
+      <div
+        className={`flex items-center gap-2 px-3 py-2 rounded-xl border transition-all ${
+          focused
+            ? "bg-white border-emerald-400 ring-2 ring-emerald-500/15 shadow-xs"
+            : "bg-slate-100/80 hover:bg-slate-100 border-slate-200/80"
+        }`}
+      >
+        <Search className={`w-3.5 h-3.5 shrink-0 ${focused ? "text-emerald-600" : "text-slate-400"}`} />
+        <input
+          ref={activeRef}
+          type="text"
+          value={query}
+          onFocus={() => setFocused(true)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            if (!focused) setFocused(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setSelectedIdx((i) => (filtered.length > 0 ? (i + 1) % filtered.length : 0));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setSelectedIdx((i) =>
+                filtered.length > 0 ? (i - 1 + filtered.length) % filtered.length : 0
+              );
+            } else if (e.key === "Enter" && filtered[selectedIdx]) {
+              e.preventDefault();
+              handleSelect(filtered[selectedIdx]);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              setFocused(false);
+              activeRef.current?.blur();
+            }
+          }}
+          placeholder="Search transactions, merchants, budgets..."
+          className="flex-1 min-w-0 bg-transparent text-xs text-slate-900 placeholder-slate-400 outline-none"
+        />
+        {query ? (
+          <button
+            type="button"
+            onClick={() => {
+              setQuery("");
+              activeRef.current?.focus();
+            }}
+            className="p-0.5 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+            title="Clear search"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        ) : (
+          <kbd className="hidden md:inline-flex px-1.5 py-0.5 rounded-md bg-white/90 border border-slate-200 text-[10px] font-mono text-slate-400 shrink-0">
+            ⌘K
+          </kbd>
+        )}
+      </div>
+
+      {focused ? (
+        <div className="absolute left-0 right-0 top-full mt-2 z-40 rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
+          <SearchResultsList
+            items={filtered}
+            selectedIdx={selectedIdx}
+            query={query}
+            privacyMode={props.privacyMode}
+            onHover={setSelectedIdx}
+            onSelect={handleSelect}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Compact mobile overlay palette when viewport hides the centered header bar.
+ */
+export default function CommandPalette({
+  open,
+  onClose,
+  ...props
+}: GlobalSearchProps & {
+  open: boolean;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const allItems = useSearchIndex(props);
+  const filtered = useMemo(() => filterSearchItems(allItems, query), [allItems, query]);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setSelectedIdx(0);
+    const id = setTimeout(() => inputRef.current?.focus(), 20);
+    return () => clearTimeout(id);
+  }, [open]);
 
   useEffect(() => {
     setSelectedIdx(0);
@@ -278,34 +499,9 @@ export default function CommandPalette({
 
   if (!open) return null;
 
-  const renderIcon = (item: CommandItem) => {
-    if (item.id === "action-privacy") {
-      return privacyMode ? <Eye className="w-4 h-4 text-emerald-600" /> : <EyeOff className="w-4 h-4 text-slate-500" />;
-    }
-    if (item.id === "action-sync") return <RefreshCw className="w-4 h-4 text-sky-600" />;
-    if (item.id === "action-backup") return <Download className="w-4 h-4 text-indigo-600" />;
-    if (item.id === "action-review") return <Sparkles className="w-4 h-4 text-amber-600" />;
-    switch (item.icon) {
-      case "nav":
-        return <LayoutDashboard className="w-4 h-4 text-emerald-600" />;
-      case "account":
-        return <Landmark className="w-4 h-4 text-sky-600" />;
-      case "category":
-        return <PiggyBank className="w-4 h-4 text-indigo-600" />;
-      case "bill":
-        return <Repeat className="w-4 h-4 text-pink-600" />;
-      case "goal":
-        return <Target className="w-4 h-4 text-emerald-600" />;
-      case "merchant":
-        return <BarChart3 className="w-4 h-4 text-violet-600" />;
-      default:
-        return <ListFilter className="w-4 h-4 text-slate-500" />;
-    }
-  };
-
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-start justify-center pt-16 sm:pt-24 px-4"
+      className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-start justify-center pt-16 px-4"
       onClick={onClose}
     >
       <div
@@ -331,13 +527,13 @@ export default function CommandPalette({
         className="w-full max-w-xl rounded-2xl bg-white border border-slate-300 shadow-2xl overflow-hidden"
       >
         <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200">
-          <Search className="w-4 h-4 text-slate-400 shrink-0" />
+          <Search className="w-4 h-4 text-emerald-600 shrink-0" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to merchant, transaction, budget, account, or action..."
+            placeholder="Search transactions, merchants, budgets..."
             className="flex-1 text-sm text-slate-900 placeholder-slate-400 outline-none bg-transparent"
           />
           <button
@@ -349,55 +545,17 @@ export default function CommandPalette({
           </button>
         </div>
 
-        <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
-          {filtered.length === 0 ? (
-            <div className="py-10 text-center text-xs text-slate-500">
-              No matches for &ldquo;{query}&rdquo;.
-            </div>
-          ) : (
-            filtered.map((item, idx) => {
-              const selected = idx === selectedIdx;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onMouseEnter={() => setSelectedIdx(idx)}
-                  onClick={() => {
-                    item.run();
-                    onClose();
-                  }}
-                  className={`w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
-                    selected ? "bg-emerald-50/90" : "hover:bg-slate-50"
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center shrink-0">
-                      {renderIcon(item)}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-900 truncate">
-                        {item.title}
-                      </div>
-                      {item.subtitle ? (
-                        <div className="text-[11px] text-slate-500 truncate">{item.subtitle}</div>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium capitalize">
-                      {item.badge || item.section}
-                    </span>
-                  </div>
-                </button>
-              );
-            })
-          )}
-        </div>
-
-        <div className="px-4 py-2 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-500">
-          <span>↑↓ Navigate • ↵ Select • Esc Close</span>
-          <span>⌘K Palette • Shift+P Privacy Mode</span>
-        </div>
+        <SearchResultsList
+          items={filtered}
+          selectedIdx={selectedIdx}
+          query={query}
+          privacyMode={props.privacyMode}
+          onHover={setSelectedIdx}
+          onSelect={(item) => {
+            item.run();
+            onClose();
+          }}
+        />
       </div>
     </div>
   );
