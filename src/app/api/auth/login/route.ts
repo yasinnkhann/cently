@@ -3,6 +3,7 @@ import {
   AUTH_COOKIE_NAME,
   createSessionToken,
   isAuthEnabled,
+  isPasswordAuthEnabled,
   verifyPassword,
 } from "@/lib/auth";
 
@@ -12,6 +13,13 @@ export async function POST(request: Request) {
   try {
     if (!isAuthEnabled()) {
       return NextResponse.json({ ok: true, authEnabled: false });
+    }
+
+    if (!isPasswordAuthEnabled()) {
+      return NextResponse.json(
+        { error: "Passcode sign-in is disabled. Please continue with Google." },
+        { status: 403 }
+      );
     }
 
     const body = (await request.json()) as { password?: string };

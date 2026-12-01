@@ -335,6 +335,7 @@ export interface PlaidStatusInfo {
 
 export interface SystemStatusInfo {
   authEnabled: boolean;
+  authMode: "google" | "password" | "both" | "none";
   storageMode: "cloud" | "local" | "ephemeral";
   isVercel: boolean;
   hasWebhookUrl: boolean;

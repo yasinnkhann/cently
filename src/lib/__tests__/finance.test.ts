@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createClient } from "@libsql/client";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
@@ -14,7 +15,24 @@ import {
   computeTagSummaries,
   loadDashboardPayload,
 } from "@/lib/analytics";
-import { createSessionToken, verifyPassword, verifySessionToken } from "@/lib/auth";
+import {
+  createGoogleSessionToken,
+  createSessionToken,
+  getAuthMode,
+  getSessionInfo,
+  isAllowedGoogleEmail,
+  isGoogleAuthEnabled,
+  signOAuthStateCookie,
+  verifyOAuthStateCookie,
+  verifyPassword,
+  verifySessionToken,
+} from "@/lib/auth";
+import {
+  buildGoogleAuthorizeUrl,
+  generatePkcePair,
+  sanitizeNextPath,
+  verifyGoogleIdToken,
+} from "@/lib/googleOAuth";
 import { filterAlertsBySettings } from "@/lib/notifications";
 import { getCancellationLink } from "@/lib/cancelLinks";
 import { parseBankCsv } from "@/lib/csv";
@@ -800,5 +818,166 @@ describe("Rocket Money Parity Features (Splits, Rollover, Safe to Spend, Net Wor
     );
     expect(filtered).toHaveLength(1);
     expect(filtered[0].kind).toBe("price_hike");
+  });
+
+  it("enforces Google OAuth allowlist, signed sessions, PKCE/state cookies, and RS256 ID token checks", async () => {
+    const prevPw = process.env.CENTLY_PASSWORD;
+    const prevCid = process.env.GOOGLE_CLIENT_ID;
+    const prevCsec = process.env.GOOGLE_CLIENT_SECRET;
+    const prevAllowed = process.env.ALLOWED_GOOGLE_EMAILS;
+
+    try {
+      delete process.env.CENTLY_PASSWORD;
+      process.env.GOOGLE_CLIENT_ID = "test-client-id.apps.googleusercontent.com";
+      process.env.GOOGLE_CLIENT_SECRET = "test-google-secret-value";
+      delete process.env.ALLOWED_GOOGLE_EMAILS;
+
+      // Safety invariant: Google OAuth MUST stay disabled if ALLOWED_GOOGLE_EMAILS is unset
+      expect(isGoogleAuthEnabled()).toBe(false);
+      expect(getAuthMode()).toBe("none");
+
+      process.env.ALLOWED_GOOGLE_EMAILS = "Owner@Gmail.com, partner@example.com";
+      expect(isGoogleAuthEnabled()).toBe(true);
+      expect(getAuthMode()).toBe("google");
+      expect(isAllowedGoogleEmail("owner@gmail.com")).toBe(true);
+      expect(isAllowedGoogleEmail("stranger@gmail.com")).toBe(false);
+
+      // Google session token creation, verification & revocation on allowlist change
+      const now = Date.now();
+      const gToken = await createGoogleSessionToken("Owner@Gmail.com", now);
+      const info = await getSessionInfo(gToken, now + 5000);
+      expect(info).toEqual({ valid: true, provider: "google", email: "owner@gmail.com" });
+      expect(await verifySessionToken(`${gToken}x`, now + 5000)).toBe(false);
+      expect(await verifySessionToken(gToken, now + 35 * 24 * 60 * 60 * 1000)).toBe(false);
+
+      // Old passcode tokens are rejected when CENTLY_PASSWORD is removed
+      const pwToken = await createSessionToken(now);
+      expect(await verifySessionToken(pwToken, now + 1000)).toBe(false);
+
+      // Removing an email from ALLOWED_GOOGLE_EMAILS immediately invalidates its cookie
+      process.env.ALLOWED_GOOGLE_EMAILS = "partner@example.com";
+      expect(await verifySessionToken(gToken, now + 5000)).toBe(false);
+      process.env.ALLOWED_GOOGLE_EMAILS = "owner@gmail.com";
+
+      // OAuth state cookie HMAC round-trip + tamper/expiry rejection + open-redirect sanitization
+      expect(sanitizeNextPath("/accounts")).toBe("/accounts");
+      expect(sanitizeNextPath("//evil.com")).toBe("/");
+      expect(sanitizeNextPath("https://evil.com")).toBe("/");
+
+      const { codeVerifier, codeChallenge } = generatePkcePair();
+      const authUrl = buildGoogleAuthorizeUrl({
+        clientId: process.env.GOOGLE_CLIENT_ID,
+        redirectUri: "https://cently.vercel.app/api/auth/google/callback",
+        state: "state-123",
+        nonce: "nonce-456",
+        codeChallenge,
+      });
+      expect(authUrl).toContain("code_challenge_method=S256");
+      expect(authUrl).toContain("prompt=select_account");
+
+      const signedCookie = await signOAuthStateCookie({
+        state: "state-123",
+        nonce: "nonce-456",
+        codeVerifier,
+        next: "/",
+        redirectUri: "https://cently.vercel.app/api/auth/google/callback",
+        issuedAt: now,
+      });
+      const verifiedState = await verifyOAuthStateCookie(signedCookie, now + 30_000);
+      expect(verifiedState?.state).toBe("state-123");
+      expect(verifiedState?.nonce).toBe("nonce-456");
+      expect(await verifyOAuthStateCookie(`${signedCookie}bad`, now + 30_000)).toBeNull();
+      expect(await verifyOAuthStateCookie(signedCookie, now + 15 * 60 * 1000)).toBeNull();
+
+      // Full RS256 Google ID-token verification with a freshly generated RSA keypair
+      const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+      const pubJwk = { ...(publicKey.export({ format: "jwk" }) as crypto.JsonWebKey), kid: "test-kid-1" };
+      const nowSec = Math.floor(now / 1000);
+
+      const signJwt = (claims: Record<string, unknown>) => {
+        const hdr = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT", kid: "test-kid-1" })).toString("base64url");
+        const pay = Buffer.from(JSON.stringify(claims)).toString("base64url");
+        const sig = crypto.sign("sha256", Buffer.from(`${hdr}.${pay}`, "utf8"), privateKey).toString("base64url");
+        return `${hdr}.${pay}.${sig}`;
+      };
+
+      const validIdToken = signJwt({
+        iss: "https://accounts.google.com",
+        aud: "test-client-id.apps.googleusercontent.com",
+        sub: "google-sub-12345",
+        email: "Owner@Gmail.com",
+        email_verified: true,
+        nonce: "nonce-456",
+        iat: nowSec - 10,
+        exp: nowSec + 3600,
+        name: "Yasin",
+      });
+
+      const identity = await verifyGoogleIdToken(validIdToken, {
+        expectedClientId: "test-client-id.apps.googleusercontent.com",
+        expectedNonce: "nonce-456",
+        nowSec,
+        resolveJwk: async (kid) => (kid === "test-kid-1" ? pubJwk : undefined),
+      });
+      expect(identity.email).toBe("owner@gmail.com");
+      expect(identity.emailVerified).toBe(true);
+
+      // Wrong nonce rejected
+      await expect(
+        verifyGoogleIdToken(validIdToken, {
+          expectedClientId: "test-client-id.apps.googleusercontent.com",
+          expectedNonce: "wrong-nonce",
+          nowSec,
+          resolveJwk: async () => pubJwk,
+        })
+      ).rejects.toThrow(/nonce/i);
+
+      // Unverified email rejected
+      const unverifiedToken = signJwt({
+        iss: "https://accounts.google.com",
+        aud: "test-client-id.apps.googleusercontent.com",
+        sub: "google-sub-12345",
+        email: "owner@gmail.com",
+        email_verified: false,
+        nonce: "nonce-456",
+        exp: nowSec + 3600,
+      });
+      await expect(
+        verifyGoogleIdToken(unverifiedToken, {
+          expectedClientId: "test-client-id.apps.googleusercontent.com",
+          expectedNonce: "nonce-456",
+          nowSec,
+          resolveJwk: async () => pubJwk,
+        })
+      ).rejects.toThrow(/not verified/i);
+
+      // Expired token rejected
+      const expiredToken = signJwt({
+        iss: "https://accounts.google.com",
+        aud: "test-client-id.apps.googleusercontent.com",
+        sub: "google-sub-12345",
+        email: "owner@gmail.com",
+        email_verified: true,
+        nonce: "nonce-456",
+        exp: nowSec - 10,
+      });
+      await expect(
+        verifyGoogleIdToken(expiredToken, {
+          expectedClientId: "test-client-id.apps.googleusercontent.com",
+          expectedNonce: "nonce-456",
+          nowSec,
+          resolveJwk: async () => pubJwk,
+        })
+      ).rejects.toThrow(/expired/i);
+    } finally {
+      if (prevPw === undefined) delete process.env.CENTLY_PASSWORD;
+      else process.env.CENTLY_PASSWORD = prevPw;
+      if (prevCid === undefined) delete process.env.GOOGLE_CLIENT_ID;
+      else process.env.GOOGLE_CLIENT_ID = prevCid;
+      if (prevCsec === undefined) delete process.env.GOOGLE_CLIENT_SECRET;
+      else process.env.GOOGLE_CLIENT_SECRET = prevCsec;
+      if (prevAllowed === undefined) delete process.env.ALLOWED_GOOGLE_EMAILS;
+      else process.env.ALLOWED_GOOGLE_EMAILS = prevAllowed;
+    }
   });
 });

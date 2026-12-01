@@ -322,10 +322,10 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
             <button
               type="button"
               onClick={() => void handleLockApp()}
-              className="w-full px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-100 text-slate-600 hover:text-slate-900 text-[11px] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-600 hover:text-slate-900 text-[11px] inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Lock Cently</span>
+              <span>{data.systemStatus.authMode === "google" ? "Sign Out" : "Lock Cently"}</span>
             </button>
           ) : null}
         </div>
@@ -433,7 +433,7 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                 <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
                 <span>
                   <strong>Cloud setup reminder:</strong>{" "}
-                  {!data.systemStatus.authEnabled ? "Set CENTLY_PASSWORD to lock this public URL" : ""}
+                  {!data.systemStatus.authEnabled ? "Configure Google OAuth or CENTLY_PASSWORD to lock this public URL" : ""}
                   {!data.systemStatus.authEnabled && data.systemStatus.storageMode === "ephemeral" ? " and " : ""}
                   {data.systemStatus.storageMode === "ephemeral"
                     ? "add DATABASE_URL (Turso) so synced banks persist across cold starts"

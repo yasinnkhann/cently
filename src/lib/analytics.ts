@@ -1,5 +1,5 @@
 import { getDb, getStorageMode } from "@/lib/db";
-import { isAuthEnabled } from "@/lib/auth";
+import { getAuthMode, isAuthEnabled } from "@/lib/auth";
 import { getPlaidStatus, getPlaidWebhookUrl } from "@/lib/plaid";
 import { detectRecurringStreams } from "@/lib/recurring";
 import { getLocalIsoDate } from "@/lib/format";
@@ -1372,6 +1372,7 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
 
   const systemStatus: SystemStatusInfo = {
     authEnabled: isAuthEnabled(),
+    authMode: getAuthMode(),
     storageMode: getStorageMode(),
     isVercel: Boolean(process.env.VERCEL),
     hasWebhookUrl: Boolean(getPlaidWebhookUrl()),

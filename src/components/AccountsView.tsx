@@ -775,7 +775,7 @@ export default function AccountsView({
           <div className="space-y-2">
             <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
               <span className="text-slate-600 inline-flex items-center gap-2">
-                <Lock className="w-3.5 h-3.5 text-slate-500" /> Passcode Protection
+                <Lock className="w-3.5 h-3.5 text-slate-500" /> Access Protection
               </span>
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
@@ -786,11 +786,15 @@ export default function AccountsView({
                       : "bg-slate-100 text-slate-500"
                 }`}
               >
-                {systemStatus.authEnabled
-                  ? "Enabled"
-                  : systemStatus.isVercel
-                    ? "Set CENTLY_PASSWORD"
-                    : "Local (Optional)"}
+                {systemStatus.authMode === "google"
+                  ? "Google OAuth"
+                  : systemStatus.authMode === "both"
+                    ? "Google + Passcode"
+                    : systemStatus.authMode === "password"
+                      ? "Passcode"
+                      : systemStatus.isVercel
+                        ? "Configure Auth"
+                        : "Local (Optional)"}
               </span>
             </div>
 
@@ -826,8 +830,11 @@ export default function AccountsView({
           </div>
 
           <p className="text-[11px] text-slate-500 leading-relaxed">
-            Set <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">CENTLY_PASSWORD</code> and Turso{" "}
-            <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">DATABASE_URL</code> in Vercel env for private, persistent cloud hosting.
+            Configure Google OAuth (<code className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">GOOGLE_CLIENT_ID</code>,{" "}
+            <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">GOOGLE_CLIENT_SECRET</code>,{" "}
+            <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">ALLOWED_GOOGLE_EMAILS</code>) or{" "}
+            <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">CENTLY_PASSWORD</code> plus Turso{" "}
+            <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">DATABASE_URL</code> for private, persistent cloud hosting.
           </p>
         </div>
 
