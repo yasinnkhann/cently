@@ -35,6 +35,7 @@ import { getCategoryColor, type CategoryName, type DashboardPayload } from "@/ty
 import { computeReviewQueue } from "@/lib/refundMatcher";
 import {
   computeAnalytics,
+  computeNeedsWantsSavings,
   computeSafeToSpend,
   computeSmartAlerts,
   getCurrentMonthKey,
@@ -178,10 +179,15 @@ export default function CentlyApp({
           hasAccounts: prev.accounts.some((a) => !a.hidden),
           largeTxThreshold: prev.notificationSettings.largeTxThreshold,
         });
+        const nextNeedsWants = computeNeedsWantsSavings({
+          income: analytics.currentMonth.income,
+          categoryTotals: analytics.categoryBreakdown,
+        });
         return {
           ...prev,
           ...analytics,
           safeToSpend: nextSafeToSpend,
+          needsWantsSavings: nextNeedsWants,
           alerts: nextAlerts,
         };
       });
@@ -1112,6 +1118,102 @@ export default function CentlyApp({
                 </div>
               </div>
 
+              {/* Compact Financial Health Strip: Emergency Runway + 50/30/20 Snapshot */}
+              {(data.emergencyRunway && data.emergencyRunway.liquidCash > 0) ||
+              data.needsWantsSavings ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {data.emergencyRunway && data.emergencyRunway.liquidCash > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("reports")}
+                      className="p-4 rounded-2xl bg-white hover:border-emerald-300 shadow-xs border border-slate-200/90 flex items-center justify-between gap-4 text-left cursor-pointer transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11px] uppercase tracking-wider font-semibold text-slate-500">
+                          Emergency Fund Runway
+                        </div>
+                        <div className="flex items-baseline gap-2 mt-1">
+                          <span className="text-xl font-bold font-mono text-emerald-700">
+                            {data.emergencyRunway.monthsTotalRunway.toFixed(1)} mo
+                          </span>
+                          <span className="text-[11px] text-slate-500 truncate">
+                            ({data.emergencyRunway.monthsEssentialsRunway.toFixed(1)} mo essentials-only)
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                            data.emergencyRunway.tier === "strong"
+                              ? "bg-emerald-50 text-emerald-700"
+                              : data.emergencyRunway.tier === "solid"
+                                ? "bg-sky-50 text-sky-700"
+                                : "bg-amber-50 text-amber-700"
+                          }`}
+                        >
+                          {data.emergencyRunway.tier === "strong"
+                            ? "6+ Mo Funded"
+                            : data.emergencyRunway.tier === "solid"
+                              ? "3–6 Mo Solid"
+                              : "Building"}
+                        </span>
+                        <div className="text-[10px] text-slate-500 font-mono mt-1">
+                          Avg {formatMoney(data.emergencyRunway.avgMonthlySpend, { decimals: 0 })}/mo →
+                        </div>
+                      </div>
+                    </button>
+                  ) : null}
+
+                  {data.needsWantsSavings ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("reports")}
+                      className="p-4 rounded-2xl bg-white hover:border-indigo-300 shadow-xs border border-slate-200/90 flex flex-col justify-between gap-2 text-left cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center justify-between w-full">
+                        <span className="text-[11px] uppercase tracking-wider font-semibold text-slate-500">
+                          50 / 30 / 20 Rule ({currentMonth.shortLabel})
+                        </span>
+                        <span className="text-[10px] text-indigo-600 font-medium">Details →</span>
+                      </div>
+                      {(() => {
+                        const nw = data.needsWantsSavings;
+                        const total = Math.max(1, nw.needsPct + nw.wantsPct + nw.savingsPct);
+                        return (
+                          <>
+                            <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden flex">
+                              <div
+                                className="h-full bg-indigo-500"
+                                style={{ width: `${(nw.needsPct / total) * 100}%` }}
+                              />
+                              <div
+                                className="h-full bg-amber-400"
+                                style={{ width: `${(nw.wantsPct / total) * 100}%` }}
+                              />
+                              <div
+                                className="h-full bg-emerald-500"
+                                style={{ width: `${(nw.savingsPct / total) * 100}%` }}
+                              />
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] font-mono text-slate-600">
+                              <span>
+                                <strong className="text-indigo-700">{nw.needsPct}%</strong> Needs
+                              </span>
+                              <span>
+                                <strong className="text-amber-700">{nw.wantsPct}%</strong> Wants
+                              </span>
+                              <span>
+                                <strong className="text-emerald-700">{nw.savingsPct}%</strong> Saved
+                              </span>
+                            </div>
+                          </>
+                        );
+                      })()}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
               {/* Bottom Row: Category Breakdown + Upcoming Bills + Goals + Recent Transactions */}
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
                 {/* Left Col: Category Donut + Goals Mini Card */}
@@ -1409,6 +1511,9 @@ export default function CentlyApp({
               merchantInsights={data.merchantInsights}
               transactions={data.transactions}
               customCategories={data.customCategories}
+              emergencyRunway={data.emergencyRunway}
+              selectedMonthLabel={currentMonth.label}
+              monthNeedsWantsSavings={data.needsWantsSavings}
               onJumpToTag={(tag) => {
                 jumpToTransactions({ tag, scope: "all" });
               }}

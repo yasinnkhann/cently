@@ -7,7 +7,9 @@ import {
   BarChart3,
   Hash,
   ListFilter,
+  Scale,
   Search,
+  ShieldCheck,
   Store,
   TrendingDown,
   TrendingUp,
@@ -17,9 +19,12 @@ import {
   getCategoryColor,
   type AnnualReportSummary,
   type CustomCategoryRecord,
+  type EmergencyFundSummary,
   type MerchantInsightRecord,
+  type NeedsWantsSavingsSummary,
   type TransactionRecord,
 } from "@/types/finance";
+import { computeNeedsWantsSavings } from "@/lib/analyticsCore";
 import { formatShortDate } from "@/lib/format";
 import { useMoney } from "@/components/PrivacyProvider";
 
@@ -28,6 +33,9 @@ interface ReportsViewProps {
   merchantInsights: MerchantInsightRecord[];
   transactions: TransactionRecord[];
   customCategories: CustomCategoryRecord[];
+  emergencyRunway?: EmergencyFundSummary;
+  selectedMonthLabel?: string;
+  monthNeedsWantsSavings?: NeedsWantsSavingsSummary;
   onJumpToTag: (tag: string) => void;
   onInspectMerchant: (merchantName: string) => void;
 }
@@ -37,6 +45,9 @@ export default function ReportsView({
   merchantInsights,
   transactions,
   customCategories,
+  emergencyRunway,
+  selectedMonthLabel,
+  monthNeedsWantsSavings,
   onJumpToTag,
   onInspectMerchant,
 }: ReportsViewProps) {
@@ -44,11 +55,28 @@ export default function ReportsView({
   const [selectedYear, setSelectedYear] = useState<string>(
     annualReports[0]?.year ?? String(new Date().getFullYear())
   );
+  const [splitScope, setSplitScope] = useState<"month" | "annual">("annual");
   const [merchantSearch, setMerchantSearch] = useState("");
   const [inspectedMerchantKey, setInspectedMerchantKey] = useState<string | null>(null);
 
   const report =
     annualReports.find((r) => r.year === selectedYear) ?? annualReports[0] ?? null;
+
+  const annualNeedsWantsSavings = useMemo(
+    () =>
+      report
+        ? computeNeedsWantsSavings({
+            income: report.totalIncome,
+            categoryTotals: report.categoryTotals,
+          })
+        : null,
+    [report]
+  );
+
+  const activeSplit =
+    splitScope === "month" && monthNeedsWantsSavings
+      ? monthNeedsWantsSavings
+      : annualNeedsWantsSavings ?? monthNeedsWantsSavings ?? null;
 
   const filteredMerchants = useMemo(() => {
     const q = merchantSearch.trim().toLowerCase();
@@ -184,6 +212,272 @@ export default function ReportsView({
           </div>
         </div>
       </div>
+
+      {/* Emergency Fund Runway + 50 / 30 / 20 Rule */}
+      {(emergencyRunway && (emergencyRunway.liquidCash > 0 || emergencyRunway.avgMonthlySpend > 0)) ||
+      activeSplit ? (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+          {/* Emergency Fund Runway Card */}
+          {emergencyRunway ? (
+            <div className="xl:col-span-5 p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">Emergency Fund Runway</h3>
+                    <p className="text-[11px] text-slate-500">
+                      Based on {emergencyRunway.monthsSampled || 1}-month average spending
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide ${
+                    emergencyRunway.tier === "strong"
+                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                      : emergencyRunway.tier === "solid"
+                        ? "bg-sky-50 text-sky-700 border border-sky-200"
+                        : emergencyRunway.tier === "building"
+                          ? "bg-amber-50 text-amber-700 border border-amber-200"
+                          : "bg-rose-50 text-rose-700 border border-rose-200"
+                  }`}
+                >
+                  {emergencyRunway.tier === "strong"
+                    ? "6+ Mo Funded"
+                    : emergencyRunway.tier === "solid"
+                      ? "3–6 Mo Solid"
+                      : emergencyRunway.tier === "building"
+                        ? "Building"
+                        : "Low Buffer"}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-baseline justify-between gap-3">
+                <div>
+                  <div className="text-3xl font-bold font-mono text-slate-900">
+                    {emergencyRunway.monthsTotalRunway.toFixed(1)}{" "}
+                    <span className="text-sm font-sans font-medium text-slate-500">months</span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    at full spending ({formatCurrency(emergencyRunway.avgMonthlySpend, { decimals: 0 })}/mo)
+                  </div>
+                </div>
+
+                {emergencyRunway.avgMonthlyNeeds > 0 ? (
+                  <div className="text-right">
+                    <div className="text-lg font-bold font-mono text-emerald-700">
+                      {emergencyRunway.monthsEssentialsRunway.toFixed(1)} mo
+                    </div>
+                    <div className="text-[10px] text-slate-500">
+                      essentials-only ({formatCurrency(emergencyRunway.avgMonthlyNeeds, { decimals: 0 })}/mo)
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-500">6-Month Benchmark ({formatCurrency(emergencyRunway.targetAmount6Mo, { decimals: 0 })})</span>
+                  <span
+                    className={`font-mono font-semibold ${
+                      emergencyRunway.surplusOrGap6Mo >= 0 ? "text-emerald-700" : "text-amber-700"
+                    }`}
+                  >
+                    {emergencyRunway.surplusOrGap6Mo >= 0
+                      ? `+${formatCurrency(emergencyRunway.surplusOrGap6Mo, { decimals: 0 })} surplus`
+                      : `${formatCurrency(Math.abs(emergencyRunway.surplusOrGap6Mo), { decimals: 0 })} to 6 mo`}
+                  </span>
+                </div>
+                <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      emergencyRunway.tier === "strong"
+                        ? "bg-emerald-500"
+                        : emergencyRunway.tier === "solid"
+                          ? "bg-sky-500"
+                          : "bg-amber-500"
+                    }`}
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        (emergencyRunway.monthsTotalRunway / Math.max(1, emergencyRunway.targetMonths)) *
+                          100
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono">
+                  <span>Cash: {formatCurrency(emergencyRunway.liquidCash, { decimals: 0 })}</span>
+                  <span>Target: {emergencyRunway.targetMonths} mo</span>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {/* 50 / 30 / 20 Rule Card */}
+          {activeSplit ? (
+            <div className="xl:col-span-7 p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                    <Scale className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      50 / 30 / 20 Cash Allocation
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Needs (≤50%) • Wants (≤30%) • Savings &amp; Investing (≥20%)
+                    </p>
+                  </div>
+                </div>
+
+                {monthNeedsWantsSavings ? (
+                  <div className="inline-flex rounded-lg bg-slate-100 border border-slate-200 p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setSplitScope("month")}
+                      className={`px-2.5 py-1 rounded-md cursor-pointer transition-all ${
+                        splitScope === "month"
+                          ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                          : "text-slate-500 hover:text-slate-900"
+                      }`}
+                    >
+                      {selectedMonthLabel || "Selected Month"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSplitScope("annual")}
+                      className={`px-2.5 py-1 rounded-md cursor-pointer transition-all ${
+                        splitScope === "annual"
+                          ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                          : "text-slate-500 hover:text-slate-900"
+                      }`}
+                    >
+                      {report.year} YTD
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Stacked ratio bar */}
+              {(() => {
+                const barTotal = Math.max(
+                  1,
+                  activeSplit.needsPct + activeSplit.wantsPct + activeSplit.savingsPct
+                );
+                return (
+                  <div className="space-y-1.5">
+                    <div className="h-3 w-full rounded-full bg-slate-100 overflow-hidden flex">
+                      <div
+                        className="h-full bg-indigo-500 transition-all duration-300"
+                        style={{ width: `${(activeSplit.needsPct / barTotal) * 100}%` }}
+                        title={`Needs: ${activeSplit.needsPct}%`}
+                      />
+                      <div
+                        className="h-full bg-amber-400 transition-all duration-300"
+                        style={{ width: `${(activeSplit.wantsPct / barTotal) * 100}%` }}
+                        title={`Wants: ${activeSplit.wantsPct}%`}
+                      />
+                      <div
+                        className="h-full bg-emerald-500 transition-all duration-300"
+                        style={{ width: `${(activeSplit.savingsPct / barTotal) * 100}%` }}
+                        title={`Savings & Investing: ${activeSplit.savingsPct}%`}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                {/* Needs */}
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                      <span className="w-2 h-2 rounded-full bg-indigo-500" />
+                      Needs
+                    </span>
+                    <span
+                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                        activeSplit.needsPct <= 50
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      {activeSplit.needsPct}% / 50%
+                    </span>
+                  </div>
+                  <div className="font-mono text-base font-bold text-slate-900">
+                    {formatCurrency(activeSplit.needsAmount, { decimals: 0 })}
+                  </div>
+                  <div className="text-[10px] text-slate-500 truncate">
+                    {activeSplit.needsCategories.slice(0, 3).map((c) => c.category).join(", ") ||
+                      "Housing, Utilities, Groceries"}
+                  </div>
+                </div>
+
+                {/* Wants */}
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                      <span className="w-2 h-2 rounded-full bg-amber-400" />
+                      Wants
+                    </span>
+                    <span
+                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                        activeSplit.wantsPct <= 30
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-rose-100 text-rose-700"
+                      }`}
+                    >
+                      {activeSplit.wantsPct}% / 30%
+                    </span>
+                  </div>
+                  <div className="font-mono text-base font-bold text-slate-900">
+                    {formatCurrency(activeSplit.wantsAmount, { decimals: 0 })}
+                  </div>
+                  <div className="text-[10px] text-slate-500 truncate">
+                    {activeSplit.wantsCategories.slice(0, 3).map((c) => c.category).join(", ") ||
+                      "Dining, Shopping, Travel"}
+                  </div>
+                </div>
+
+                {/* Savings */}
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                      Savings
+                    </span>
+                    <span
+                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                        activeSplit.savingsPct >= 20
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      {activeSplit.savingsPct}% / 20%
+                    </span>
+                  </div>
+                  <div
+                    className={`font-mono text-base font-bold ${
+                      activeSplit.savingsAmount > 0 ? "text-emerald-700" : "text-slate-600"
+                    }`}
+                  >
+                    {formatCurrency(activeSplit.savingsAmount, { decimals: 0 })}
+                  </div>
+                  <div className="text-[10px] text-slate-500 truncate">
+                    {activeSplit.investedAmount > 0
+                      ? `${formatCurrency(activeSplit.cashSavedAmount, { decimals: 0 })} cash + ${formatCurrency(activeSplit.investedAmount, { decimals: 0 })} inv`
+                      : "Retained cash after spend"}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Category Breakdown + Top Tags Row */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">

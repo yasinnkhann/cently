@@ -9,8 +9,10 @@ import {
   computeAnalytics,
   computeAnnualReports,
   computeCashYieldSummary,
+  computeEmergencyRunway,
   computeGoalsProgress,
   computeMerchantInsights,
+  computeNeedsWantsSavings,
   computeSafeToSpend,
   computeSmartAlerts,
   computeTagSummaries,
@@ -1806,5 +1808,150 @@ describe("Cash Yield, Backup/Restore, Schedule History, Security & Privacy", () 
     expect(redactDollarText("Dining is over budget by $192", false)).toBe(
       "Dining is over budget by $192"
     );
+  });
+
+  it("computes 50/30/20 Needs, Wants, and Savings including split transactions and deficit clamping", () => {
+    const txs = [
+      makeTx({
+        id: "inc-1",
+        date: "2026-10-01",
+        amount: -6000,
+        category: "Income",
+      }),
+      makeTx({
+        id: "rent-1",
+        date: "2026-10-02",
+        amount: 2000,
+        category: "Housing",
+      }),
+      makeTx({
+        id: "costco-split",
+        date: "2026-10-05",
+        amount: 500,
+        category: "Shopping",
+        splits: [
+          { id: "sp1", transactionId: "costco-split", category: "Groceries", amount: 300, notes: null },
+          { id: "sp2", transactionId: "costco-split", category: "Entertainment", amount: 200, notes: null },
+        ],
+      }),
+      makeTx({
+        id: "dining-1",
+        date: "2026-10-08",
+        amount: 700,
+        category: "Dining",
+      }),
+      makeTx({
+        id: "invest-1",
+        date: "2026-10-15",
+        amount: 500,
+        category: "Investments",
+      }),
+    ];
+
+    const analytics = computeAnalytics({
+      transactions: txs,
+      budgets: [],
+      accounts: [],
+      requestedMonth: "2026-10",
+    });
+
+    const summary = computeNeedsWantsSavings({
+      income: analytics.currentMonth.income,
+      categoryTotals: analytics.categoryBreakdown,
+    });
+
+    // Needs: Housing ($2000) + Groceries split ($300) = $2300
+    // Wants: Entertainment split ($200) + Dining ($700) = $900
+    // Savings: Investments ($500) + cash retained ($6000 - $3700 = $2300) = $2800
+    expect(summary.needsAmount).toBe(2300);
+    expect(summary.wantsAmount).toBe(900);
+    expect(summary.cashSavedAmount).toBe(2300);
+    expect(summary.savingsAmount).toBe(2800);
+
+    // Deficit month clamps cashSavedAmount to 0 and bases shares cleanly on inflow/outflow
+    const deficit = computeNeedsWantsSavings({
+      income: 1000,
+      categoryTotals: [
+        { category: "Housing", spent: 1200 },
+        { category: "Dining", spent: 400 },
+        { category: "Investments", spent: 100 },
+      ],
+    });
+    expect(deficit.needsAmount).toBe(1200);
+    expect(deficit.wantsAmount).toBe(400);
+    expect(deficit.cashSavedAmount).toBe(0);
+    expect(deficit.savingsAmount).toBe(100);
+
+    // Zero income & spend edge case yields zeros without NaN
+    const empty = computeNeedsWantsSavings({ income: 0, categoryTotals: [] });
+    expect(empty.needsAmount).toBe(0);
+    expect(empty.wantsAmount).toBe(0);
+    expect(empty.savingsAmount).toBe(0);
+    expect(empty.cashSavedAmount).toBe(0);
+  });
+
+  it("computes Emergency Fund Runway using completed prior months and essentials split", () => {
+    const txs = [
+      // Completed month 2026-09: $3000 total ($2000 Need, $1000 Want)
+      makeTx({ id: "sep-need", date: "2026-09-02", amount: 1700, category: "Housing" }),
+      makeTx({
+        id: "sep-split",
+        date: "2026-09-10",
+        amount: 600,
+        category: "Shopping",
+        splits: [
+          { id: "sp3", transactionId: "sep-split", category: "Groceries", amount: 300, notes: null },
+          { id: "sp4", transactionId: "sep-split", category: "Shopping", amount: 300, notes: null },
+        ],
+      }),
+      makeTx({ id: "sep-want", date: "2026-09-14", amount: 700, category: "Dining" }),
+      // Completed month 2026-10: $3000 total ($1000 Need, $2000 Want)
+      makeTx({ id: "oct-need", date: "2026-10-02", amount: 1000, category: "Utilities" }),
+      makeTx({ id: "oct-want", date: "2026-10-12", amount: 2000, category: "Travel" }),
+      // Incomplete current month 2026-11: should be excluded because completed months exist
+      makeTx({ id: "nov-cur", date: "2026-11-01", amount: 200, category: "Dining" }),
+    ];
+
+    const monthlyHistory = [
+      { month: "2026-09", label: "September 2026", shortLabel: "Sep", income: 5000, spending: 3000, net: 2000, savingsRate: 40, transactionCount: 3 },
+      { month: "2026-10", label: "October 2026", shortLabel: "Oct", income: 5000, spending: 3000, net: 2000, savingsRate: 40, transactionCount: 2 },
+      { month: "2026-11", label: "November 2026", shortLabel: "Nov", income: 5000, spending: 200, net: 4800, savingsRate: 96, transactionCount: 1 },
+    ];
+
+    // Average total spend across Sep & Oct = $3000/mo; average essentials = ($2000 + $1000)/2 = $1500/mo
+    // With $9000 liquid cash: 3.0 total months, 6.0 essentials months, 6-mo target = $18000, gap = -$9000
+    const runway = computeEmergencyRunway({
+      liquidCash: 9000,
+      monthlyHistory,
+      transactions: txs,
+      todayYm: "2026-11",
+    });
+
+    expect(runway.monthsTotalRunway).toBeCloseTo(3, 1);
+    expect(runway.monthsEssentialsRunway).toBeCloseTo(6, 1);
+    expect(runway.targetAmount6Mo).toBe(18000);
+    expect(runway.surplusOrGap6Mo).toBe(-9000);
+    expect(runway.tier).toBeDefined();
+  });
+
+  it("populates emergencyRunway and needsWantsSavings in loadDashboardPayload", async () => {
+    const client = createClient({ url: ":memory:" });
+    resetDbForTests(client);
+    await getDb();
+    await seedDemoData();
+
+    const payload = await loadDashboardPayload();
+    expect(payload.emergencyRunway).toBeDefined();
+    expect(payload.emergencyRunway!.monthsTotalRunway).toBeGreaterThan(0);
+    expect(payload.emergencyRunway!.monthsEssentialsRunway).toBeGreaterThanOrEqual(
+      payload.emergencyRunway!.monthsTotalRunway
+    );
+    expect(payload.needsWantsSavings).toBeDefined();
+    expect(payload.needsWantsSavings!.needsAmount).toBeGreaterThan(0);
+    expect(
+      payload.needsWantsSavings!.needsAmount +
+        payload.needsWantsSavings!.wantsAmount +
+        payload.needsWantsSavings!.savingsAmount
+    ).toBeGreaterThan(0);
   });
 });

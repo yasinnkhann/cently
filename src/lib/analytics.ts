@@ -8,8 +8,10 @@ import {
   computeAnalytics,
   computeAnnualReports,
   computeCashYieldSummary,
+  computeEmergencyRunway,
   computeGoalsProgress,
   computeMerchantInsights,
+  computeNeedsWantsSavings,
   computeSafeToSpend,
   computeSmartAlerts,
   computeTagSummaries,
@@ -453,6 +455,16 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
   });
 
   const cashYield = computeCashYieldSummary(accounts);
+  const emergencyRunway = computeEmergencyRunway({
+    liquidCash: analytics.netWorth.liquidCash,
+    monthlyHistory: analytics.monthlyHistory,
+    transactions,
+    todayYm: todayIso.slice(0, 7),
+  });
+  const needsWantsSavings = computeNeedsWantsSavings({
+    income: analytics.currentMonth.income,
+    categoryTotals: analytics.categoryBreakdown,
+  });
 
   const alerts = computeSmartAlerts({
     transactions,
@@ -517,6 +529,8 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     netWorthHistory,
     safeToSpend,
     cashYield,
+    emergencyRunway,
+    needsWantsSavings,
     items,
     accounts,
     manualAssets,

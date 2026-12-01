@@ -452,6 +452,33 @@ export interface CashYieldSummary {
   accounts: CashYieldAccountItem[];
 }
 
+export interface EmergencyFundSummary {
+  liquidCash: number;
+  avgMonthlySpend: number;
+  avgMonthlyNeeds: number;
+  monthsTotalRunway: number;
+  monthsEssentialsRunway: number;
+  targetMonths: number;
+  targetAmount6Mo: number;
+  surplusOrGap6Mo: number;
+  monthsSampled: number;
+  tier: "strong" | "solid" | "building" | "low";
+}
+
+export interface NeedsWantsSavingsSummary {
+  income: number;
+  needsAmount: number;
+  wantsAmount: number;
+  investedAmount: number;
+  cashSavedAmount: number;
+  savingsAmount: number;
+  needsPct: number;
+  wantsPct: number;
+  savingsPct: number;
+  needsCategories: Array<{ category: CategoryName; spent: number }>;
+  wantsCategories: Array<{ category: CategoryName; spent: number }>;
+}
+
 export interface SystemStatusInfo {
   authEnabled: boolean;
   authMode: "google" | "password" | "both" | "none";
@@ -564,6 +591,8 @@ export interface DashboardPayload {
   netWorthHistory: NetWorthSnapshotRecord[];
   safeToSpend: SafeToSpendSummary;
   cashYield?: CashYieldSummary;
+  emergencyRunway?: EmergencyFundSummary;
+  needsWantsSavings?: NeedsWantsSavingsSummary;
   items: PlaidItemRecord[];
   accounts: AccountRecord[];
   manualAssets: ManualAssetRecord[];

@@ -10,11 +10,13 @@ import {
   type CategoryName,
   type CustomCategoryRecord,
   type DailyPacePoint,
+  type EmergencyFundSummary,
   type FinancialGoalRecord,
   type GoalType,
   type ManualAssetRecord,
   type MerchantInsightRecord,
   type MonthlySummary,
+  type NeedsWantsSavingsSummary,
   type NetWorthSnapshotRecord,
   type NetWorthSummary,
   type RecurringStream,
@@ -841,6 +843,170 @@ export function buildNetWorthHistory(input: {
   }
 
   return estimated.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+const NON_EMERGENCY_HISTORY_SKIP_MIN_SPEND = 10;
+
+export const NEED_CATEGORY_SET = new Set<string>([
+  "Housing",
+  "Utilities",
+  "Groceries",
+  "Transportation",
+  "Health",
+  "Loans & Debt",
+  "Fees & Interest",
+]);
+
+export function classifyBudgetBucket(category: string): "needs" | "savings" | "wants" {
+  if (NEED_CATEGORY_SET.has(category)) return "needs";
+  if (category === "Investments") return "savings";
+  return "wants";
+}
+
+/**
+ * Computes classic 50 / 30 / 20 breakdown (Needs <=50%, Wants <=30%, Savings & Investing >=20%)
+ * cleanly across a single month or full annual totals.
+ */
+export function computeNeedsWantsSavings(input: {
+  income: number;
+  categoryTotals: Array<{ category: CategoryName; spent: number }>;
+}): NeedsWantsSavingsSummary {
+  let needsAmount = 0;
+  let wantsAmount = 0;
+  let investedAmount = 0;
+  const needsCategories: Array<{ category: CategoryName; spent: number }> = [];
+  const wantsCategories: Array<{ category: CategoryName; spent: number }> = [];
+
+  for (const row of input.categoryTotals) {
+    const amt = Math.max(0, Number(row.spent) || 0);
+    if (amt <= 0) continue;
+    const bucket = classifyBudgetBucket(row.category);
+    if (bucket === "needs") {
+      needsAmount += amt;
+      needsCategories.push({ category: row.category, spent: Number(amt.toFixed(2)) });
+    } else if (bucket === "savings") {
+      investedAmount += amt;
+    } else {
+      wantsAmount += amt;
+      wantsCategories.push({ category: row.category, spent: Number(amt.toFixed(2)) });
+    }
+  }
+
+  needsCategories.sort((a, b) => b.spent - a.spent);
+  wantsCategories.sort((a, b) => b.spent - a.spent);
+
+  const totalTrackedOut = needsAmount + wantsAmount + investedAmount;
+  const cashSavedAmount = Math.max(0, input.income - totalTrackedOut);
+  const savingsAmount = cashSavedAmount + investedAmount;
+  const denom = input.income > 0 ? input.income : Math.max(1, needsAmount + wantsAmount + savingsAmount);
+
+  const hasAny = input.income > 0 || totalTrackedOut > 0;
+
+  return {
+    income: Number(input.income.toFixed(2)),
+    needsAmount: Number(needsAmount.toFixed(2)),
+    wantsAmount: Number(wantsAmount.toFixed(2)),
+    investedAmount: Number(investedAmount.toFixed(2)),
+    cashSavedAmount: Number(cashSavedAmount.toFixed(2)),
+    savingsAmount: Number(savingsAmount.toFixed(2)),
+    needsPct: hasAny ? Number(((needsAmount / denom) * 100).toFixed(1)) : 0,
+    wantsPct: hasAny ? Number(((wantsAmount / denom) * 100).toFixed(1)) : 0,
+    savingsPct: hasAny ? Number(((savingsAmount / denom) * 100).toFixed(1)) : 0,
+    needsCategories,
+    wantsCategories,
+  };
+}
+
+/**
+ * Computes Emergency Fund Runway ("months of living expenses covered by liquid cash"),
+ * excluding incomplete current month whenever completed prior months exist.
+ */
+export function computeEmergencyRunway(input: {
+  liquidCash: number;
+  monthlyHistory: MonthlySummary[];
+  transactions: TransactionRecord[];
+  todayYm: string;
+  targetMonths?: number;
+}): EmergencyFundSummary {
+  const targetMonths = input.targetMonths ?? 6;
+  const completedWithSpend = input.monthlyHistory.filter(
+    (m) => m.month < input.todayYm && m.spending >= NON_EMERGENCY_HISTORY_SKIP_MIN_SPEND
+  );
+  const sampled =
+    completedWithSpend.length > 0
+      ? completedWithSpend.slice(-6)
+      : input.monthlyHistory.filter((m) => m.spending > 0).slice(-6);
+
+  const sampledMonthsSet = new Set(sampled.map((m) => m.month));
+  const monthsSampled = sampled.length;
+  const totalSampledSpend = sampled.reduce((s, m) => s + m.spending, 0);
+
+  let totalSampledNeeds = 0;
+  if (sampledMonthsSet.size > 0) {
+    for (const tx of input.transactions) {
+      if (tx.isTransfer || tx.isExcluded) continue;
+      const ym = tx.date.slice(0, 7);
+      if (!sampledMonthsSet.has(ym)) continue;
+
+      if (tx.amount < 0) {
+        if (tx.offsetCategory && classifyBudgetBucket(tx.offsetCategory) === "needs") {
+          totalSampledNeeds -= Math.abs(tx.amount);
+        }
+        continue;
+      }
+
+      if (tx.splits && tx.splits.length > 0) {
+        for (const s of tx.splits) {
+          if (classifyBudgetBucket(s.category) === "needs") {
+            totalSampledNeeds += Math.abs(s.amount);
+          }
+        }
+      } else {
+        const cat = (tx.userCategory ?? tx.category) as CategoryName;
+        if (classifyBudgetBucket(cat) === "needs") {
+          totalSampledNeeds += tx.amount;
+        }
+      }
+    }
+  }
+
+  const avgMonthlySpend =
+    monthsSampled > 0 ? Number((totalSampledSpend / monthsSampled).toFixed(2)) : 0;
+  const avgMonthlyNeeds =
+    monthsSampled > 0
+      ? Number((Math.max(0, totalSampledNeeds) / monthsSampled).toFixed(2))
+      : 0;
+
+  const liquidCash = Number(Math.max(0, input.liquidCash).toFixed(2));
+  const monthsTotalRunway =
+    avgMonthlySpend > 0 ? Number(Math.min(999, liquidCash / avgMonthlySpend).toFixed(1)) : 0;
+  const monthsEssentialsRunway =
+    avgMonthlyNeeds > 0 ? Number(Math.min(999, liquidCash / avgMonthlyNeeds).toFixed(1)) : 0;
+
+  const targetAmount6Mo = Number((avgMonthlySpend * targetMonths).toFixed(0));
+  const surplusOrGap6Mo = Number((liquidCash - targetAmount6Mo).toFixed(0));
+
+  const tier: EmergencyFundSummary["tier"] =
+    monthsTotalRunway >= targetMonths
+      ? "strong"
+      : monthsTotalRunway >= 3
+        ? "solid"
+        : monthsTotalRunway >= 1
+          ? "building"
+          : "low";
+
+  return {
+    liquidCash,
+    avgMonthlySpend,
+    avgMonthlyNeeds,
+    monthsTotalRunway,
+    monthsEssentialsRunway,
+    targetMonths,
+    targetAmount6Mo,
+    surplusOrGap6Mo,
+    monthsSampled,
+    tier,
+  };
 }
 
 export function computeCashYieldSummary(
