@@ -42,6 +42,8 @@ interface BudgetsViewProps {
   expenseCategories: CategoryName[];
   customCategories: CustomCategoryRecord[];
   safeToSpend: SafeToSpendSummary;
+  safeToSpendMode: "all" | "checking";
+  onChangeSafeToSpendMode: (mode: "all" | "checking") => void;
   totalIncome: number;
   totalSpending: number;
   initialInspectCategory?: CategoryName | null;
@@ -61,6 +63,8 @@ export default function BudgetsView({
   expenseCategories,
   customCategories,
   safeToSpend,
+  safeToSpendMode,
+  onChangeSafeToSpendMode,
   totalIncome,
   totalSpending,
   initialInspectCategory = null,
@@ -245,37 +249,72 @@ export default function BudgetsView({
   return (
     <div className="space-y-5">
       {/* Safe to Spend Strip */}
-      <div className="p-4 rounded-2xl bg-gradient-to-r from-sky-50/80 via-white to-emerald-50/50 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div
-            className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-              safeToSpend.safeToSpend >= 0
-                ? "bg-emerald-50 text-emerald-600"
-                : "bg-rose-50 text-rose-600"
-            }`}
-          >
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="text-[11px] uppercase tracking-wider text-slate-500">Safe to Spend</div>
-            <div className="text-[11px] text-slate-500">
-              Cash {formatCurrency(safeToSpend.liquidCash, { decimals: 0 })} − Cards{" "}
-              {formatCurrency(safeToSpend.creditCardDebt, { decimals: 0 })} − Bills{" "}
-              {formatCurrency(safeToSpend.upcomingBills30d, { decimals: 0 })}
-              {safeToSpend.monthlyGoalSavings > 0
-                ? ` − Goals ${formatCurrency(safeToSpend.monthlyGoalSavings, { decimals: 0 })}`
-                : ""}
+      {(() => {
+        const displaySts =
+          safeToSpendMode === "checking" ? safeToSpend.checkingSafeToSpend : safeToSpend.safeToSpend;
+        const displayCash =
+          safeToSpendMode === "checking" ? safeToSpend.checkingCash : safeToSpend.liquidCash;
+        return (
+          <div className="p-4 rounded-2xl bg-gradient-to-r from-sky-50/80 via-white to-emerald-50/50 shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div
+                className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                  displaySts >= 0 ? "bg-emerald-50 text-emerald-600" : "bg-rose-50 text-rose-600"
+                }`}
+              >
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[11px] uppercase tracking-wider text-slate-500">
+                    Safe to Spend
+                  </span>
+                  <div className="inline-flex rounded-md bg-slate-100 border border-slate-200 p-0.5 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => onChangeSafeToSpendMode("checking")}
+                      className={`px-1.5 py-0.5 rounded cursor-pointer transition-all ${
+                        safeToSpendMode === "checking"
+                          ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                          : "text-slate-500 hover:text-slate-900"
+                      }`}
+                    >
+                      Checking Only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeSafeToSpendMode("all")}
+                      className={`px-1.5 py-0.5 rounded cursor-pointer transition-all ${
+                        safeToSpendMode === "all"
+                          ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                          : "text-slate-500 hover:text-slate-900"
+                      }`}
+                    >
+                      All Cash
+                    </button>
+                  </div>
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  {safeToSpendMode === "checking" ? "Checking" : "All Cash"}{" "}
+                  {formatCurrency(displayCash, { decimals: 0 })} − Cards{" "}
+                  {formatCurrency(safeToSpend.creditCardDebt, { decimals: 0 })} − Bills{" "}
+                  {formatCurrency(safeToSpend.upcomingBills30d, { decimals: 0 })}
+                  {safeToSpend.monthlyGoalSavings > 0
+                    ? ` − Goals ${formatCurrency(safeToSpend.monthlyGoalSavings, { decimals: 0 })}`
+                    : ""}
+                </div>
+              </div>
+            </div>
+            <div
+              className={`text-2xl font-bold font-mono ${
+                displaySts >= 0 ? "text-emerald-600" : "text-rose-600"
+              }`}
+            >
+              {formatCurrency(displaySts, { decimals: 0 })}
             </div>
           </div>
-        </div>
-        <div
-          className={`text-2xl font-bold font-mono ${
-            safeToSpend.safeToSpend >= 0 ? "text-emerald-600" : "text-rose-600"
-          }`}
-        >
-          {formatCurrency(safeToSpend.safeToSpend, { decimals: 0 })}
-        </div>
-      </div>
+        );
+      })()}
 
       {/* Overall Budget Summary Banner */}
       <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">

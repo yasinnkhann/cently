@@ -1147,7 +1147,97 @@ export default function TransactionsView({
             No transactions match your filters.
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+            {/* Mobile Compact Card List */}
+            <div className="md:hidden divide-y divide-slate-200/80">
+              {pagedRows.map((tx) => {
+                const isIncome = tx.amount < 0;
+                const dimmed = tx.isTransfer || tx.isExcluded;
+                const catColor = getCategoryColor(tx.category, customCategories);
+                const hasSplits = Boolean(tx.splits && tx.splits.length >= 2);
+                const isChecked = selectedIds.has(tx.id);
+                return (
+                  <div
+                    key={`m-${tx.id}`}
+                    onClick={() => openEditor(tx)}
+                    className={`p-3.5 flex items-start gap-2.5 text-xs cursor-pointer ${
+                      dimmed ? "opacity-60" : ""
+                    } ${isChecked ? "bg-indigo-50/70" : "hover:bg-slate-50"}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleSelectRow(tx.id);
+                      }}
+                      onChange={() => {}}
+                      aria-label={`Select ${tx.merchantName || tx.name}`}
+                      className="accent-emerald-500 mt-1 cursor-pointer shrink-0"
+                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 truncate">
+                            {tx.merchantName || tx.name}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            {formatShortDate(tx.date)} • {tx.accountName}
+                            {tx.pending ? " • Pending" : ""}
+                          </div>
+                        </div>
+                        <span
+                          className={`font-mono font-semibold shrink-0 ${
+                            dimmed
+                              ? "text-slate-500 line-through"
+                              : isIncome
+                                ? "text-emerald-600"
+                                : "text-slate-900"
+                          }`}
+                        >
+                          {isIncome
+                            ? `+${formatCurrency(Math.abs(tx.amount))}`
+                            : `-${formatCurrency(tx.amount)}`}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {tx.offsetCategory && isIncome ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-teal-50 border border-teal-200 text-teal-700">
+                            Nets {tx.offsetCategory}
+                          </span>
+                        ) : hasSplits ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-indigo-50 border border-indigo-200 text-indigo-700">
+                            Split ({tx.splits!.length})
+                          </span>
+                        ) : (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border text-slate-800"
+                            style={{
+                              backgroundColor: `${catColor}18`,
+                              borderColor: `${catColor}45`,
+                            }}
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: catColor }} />
+                            {tx.category}
+                          </span>
+                        )}
+                        {(tx.tags ?? []).map((t) => (
+                          <span
+                            key={`mt-${t}`}
+                            className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 font-mono text-[9px]"
+                          >
+                            #{t}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 bg-slate-50">
@@ -1308,6 +1398,7 @@ export default function TransactionsView({
                 })}
               </tbody>
             </table>
+            </div>
 
             {/* Pagination Footer */}
             {totalPages > 1 ? (
@@ -1339,7 +1430,7 @@ export default function TransactionsView({
                 </div>
               </div>
             ) : null}
-          </div>
+          </>
         )}
       </div>
 

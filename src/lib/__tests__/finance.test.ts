@@ -40,6 +40,7 @@ import {
   findMatchingTransactionsForRule,
 } from "@/lib/rulePreview";
 import { computeReviewQueue, matchSameMerchantRefundCategory } from "@/lib/refundMatcher";
+import { computeCashRunway, computeDebtPayoffPlan } from "@/lib/cashflowPlanner";
 import { getCancellationLink } from "@/lib/cancelLinks";
 import { parseBankCsv } from "@/lib/csv";
 import { getDb, resetDbForTests } from "@/lib/db";
@@ -1156,5 +1157,262 @@ describe("Rocket Money Parity Features (Splits, Rollover, Safe to Spend, Net Wor
     ]);
     expect(review.map((r) => r.kind)).toEqual(["refund_match", "uncategorized"]);
     expect(review[0].suggestedOffsetCategory).toBe("Dining");
+  });
+
+  it("computes Checking-only Safe to Spend, 30-day Cash Runway, and Debt Payoff Avalanche vs Snowball plans", () => {
+    const accounts: AccountRecord[] = [
+      {
+        id: "chk",
+        itemId: "i1",
+        institutionName: "Wells Fargo",
+        plaidAccountId: null,
+        name: "Everyday Checking",
+        officialName: null,
+        mask: "7897",
+        type: "depository",
+        subtype: "checking",
+        currentBalance: 4500,
+        availableBalance: 4500,
+        limitAmount: null,
+        isoCurrencyCode: "USD",
+        hidden: false,
+        updatedAt: 0,
+      },
+      {
+        id: "sav",
+        itemId: "i1",
+        institutionName: "Wells Fargo",
+        plaidAccountId: null,
+        name: "Platinum Savings",
+        officialName: null,
+        mask: "0199",
+        type: "depository",
+        subtype: "savings",
+        currentBalance: 60000,
+        availableBalance: 60000,
+        limitAmount: null,
+        isoCurrencyCode: "USD",
+        hidden: false,
+        updatedAt: 0,
+      },
+      {
+        id: "cc1",
+        itemId: "i2",
+        institutionName: "Chase",
+        plaidAccountId: null,
+        name: "Sapphire",
+        officialName: null,
+        mask: "1111",
+        type: "credit",
+        subtype: "credit card",
+        currentBalance: 3000,
+        availableBalance: null,
+        limitAmount: 10000,
+        isoCurrencyCode: "USD",
+        hidden: false,
+        updatedAt: 0,
+      },
+      {
+        id: "cc2",
+        itemId: "i2",
+        institutionName: "Amex",
+        plaidAccountId: null,
+        name: "Gold",
+        officialName: null,
+        mask: "2222",
+        type: "credit",
+        subtype: "credit card",
+        currentBalance: 1000,
+        availableBalance: null,
+        limitAmount: 5000,
+        isoCurrencyCode: "USD",
+        hidden: false,
+        updatedAt: 0,
+      },
+    ];
+
+    const net = computeAnalytics({
+      transactions: [],
+      accounts,
+      budgets: [],
+    }).netWorth;
+
+    const sts = computeSafeToSpend({
+      netWorth: net,
+      accounts,
+      upcomingBills: [
+        {
+          merchantKey: "rent",
+          merchantName: "Avalon Rent",
+          category: "Housing",
+          direction: "expense",
+          cadence: "monthly",
+          lastAmount: 2000,
+          previousAmount: null,
+          averageAmount: 2000,
+          monthlyEquivalent: 2000,
+          annualEquivalent: 24000,
+          lastDate: "2026-11-01",
+          nextExpectedDate: "2026-12-05",
+          daysUntilNext: 4,
+          occurrences: 3,
+          priceChangeAmount: 0,
+          priceChangePct: 0,
+          status: "active",
+          accountName: "Everyday Checking",
+        },
+      ],
+      categoryBreakdown: [],
+      goals: [],
+    });
+
+    // $4,500 checking vs $64,500 combined liquidCash; $4,000 cards + $2,000 bill = $6,000 obligations
+    expect(sts.checkingCash).toBe(4500);
+    expect(sts.savingsCash).toBe(60000);
+    expect(sts.checkingSafeToSpend).toBe(-1500);
+    expect(sts.safeToSpend).toBe(58500);
+
+    // 30-day Cash Runway includes rent (-2000 on Dec 5) and paycheck (+3200 on Dec 15) and card min due
+    const runway = computeCashRunway({
+      startingChecking: 4500,
+      startingAllCash: 64500,
+      recurringExpenses: [
+        {
+          merchantKey: "rent",
+          merchantName: "Avalon Rent",
+          category: "Housing",
+          direction: "expense",
+          cadence: "monthly",
+          lastAmount: 2000,
+          previousAmount: null,
+          averageAmount: 2000,
+          monthlyEquivalent: 2000,
+          annualEquivalent: 24000,
+          lastDate: "2026-11-01",
+          nextExpectedDate: "2026-12-05",
+          daysUntilNext: 4,
+          occurrences: 3,
+          priceChangeAmount: 0,
+          priceChangePct: 0,
+          status: "active",
+          accountName: "Everyday Checking",
+        },
+      ],
+      recurringIncome: [
+        {
+          merchantKey: "payroll",
+          merchantName: "Payroll",
+          category: "Income",
+          direction: "income",
+          cadence: "monthly",
+          lastAmount: 3200,
+          previousAmount: null,
+          averageAmount: 3200,
+          monthlyEquivalent: 3200,
+          annualEquivalent: 38400,
+          lastDate: "2026-11-15",
+          nextExpectedDate: "2026-12-15",
+          daysUntilNext: 14,
+          occurrences: 3,
+          priceChangeAmount: 0,
+          priceChangePct: 0,
+          status: "active",
+          accountName: "Everyday Checking",
+        },
+      ],
+      liabilities: [
+        {
+          accountId: "cc1",
+          kind: "credit",
+          apr: 24.99,
+          minimumPayment: 100,
+          nextDueDate: "2026-12-10",
+          lastStatementBalance: 3000,
+          originationPrincipal: null,
+          updatedAt: 0,
+        },
+        {
+          accountId: "cc2",
+          kind: "credit",
+          apr: 14.99,
+          minimumPayment: 50,
+          nextDueDate: "2026-12-12",
+          lastStatementBalance: 1000,
+          originationPrincipal: null,
+          updatedAt: 0,
+        },
+      ],
+      accounts,
+      startDateIso: "2026-12-01",
+      days: 30,
+    });
+
+    expect(runway.points).toHaveLength(31);
+    expect(runway.totalScheduledOut).toBe(2150);
+    expect(runway.totalScheduledIn).toBe(3200);
+    // Before Dec 15 paycheck, after Rent (-2000) and both card mins (-150), checking hits low of $2,350
+    expect(runway.minCheckingBalance).toBe(2350);
+
+    // Avalanche targets 24.99% Sapphire first; Snowball targets $1,000 Gold first
+    const avalanche = computeDebtPayoffPlan({
+      accounts,
+      liabilities: [
+        {
+          accountId: "cc1",
+          kind: "credit",
+          apr: 24.99,
+          minimumPayment: 100,
+          nextDueDate: null,
+          lastStatementBalance: null,
+          originationPrincipal: null,
+          updatedAt: 0,
+        },
+        {
+          accountId: "cc2",
+          kind: "credit",
+          apr: 14.99,
+          minimumPayment: 50,
+          nextDueDate: null,
+          lastStatementBalance: null,
+          originationPrincipal: null,
+          updatedAt: 0,
+        },
+      ],
+      strategy: "avalanche",
+      extraMonthly: 400,
+    });
+    const snowball = computeDebtPayoffPlan({
+      accounts,
+      liabilities: [
+        {
+          accountId: "cc1",
+          kind: "credit",
+          apr: 24.99,
+          minimumPayment: 100,
+          nextDueDate: null,
+          lastStatementBalance: null,
+          originationPrincipal: null,
+          updatedAt: 0,
+        },
+        {
+          accountId: "cc2",
+          kind: "credit",
+          apr: 14.99,
+          minimumPayment: 50,
+          nextDueDate: null,
+          lastStatementBalance: null,
+          originationPrincipal: null,
+          updatedAt: 0,
+        },
+      ],
+      strategy: "snowball",
+      extraMonthly: 400,
+    });
+
+    expect(avalanche?.accounts[0].accountId).toBe("cc1");
+    expect(snowball?.accounts[0].accountId).toBe("cc2");
+    expect(avalanche!.totalInterest).toBeLessThan(snowball!.totalInterest);
+    expect(avalanche!.interestSaved).toBeGreaterThan(0);
+    expect(avalanche!.monthsSaved).toBeGreaterThan(0);
   });
 });

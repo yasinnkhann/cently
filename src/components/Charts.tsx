@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type {
+  CashRunwayPoint,
   CategoryBreakdown,
   CategoryName,
   DailyPacePoint,
@@ -783,4 +784,196 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
 
 function setHoverDayOrIdx(setter: (v: number | null) => void, idx: number) {
   setter(idx);
+}
+
+// ==========================================
+// 5. 30-Day Cash Runway Forecast Chart
+// ==========================================
+
+interface CashRunwayChartProps {
+  points: CashRunwayPoint[];
+  mode: "checking" | "all";
+}
+
+export function CashRunwayChart({ points, mode }: CashRunwayChartProps) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  if (points.length === 0) {
+    return (
+      <div className="h-44 flex items-center justify-center text-xs text-slate-500">
+        Connect checking/savings accounts and track recurring bills to project your 30-day cash runway.
+      </div>
+    );
+  }
+
+  const values = points.map((p) => (mode === "checking" ? p.checkingBalance : p.allCashBalance));
+  const rawMin = Math.min(0, ...values);
+  const rawMax = Math.max(500, ...values);
+  const span = Math.max(100, rawMax - rawMin);
+  const minVal = rawMin - span * 0.08;
+  const maxVal = rawMax + span * 0.08;
+  const ySpan = Math.max(1, maxVal - minVal);
+
+  const width = 620;
+  const height = 190;
+  const padL = 56;
+  const padR = 16;
+  const padT = 16;
+  const padB = 26;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const xForIdx = (idx: number) =>
+    points.length <= 1 ? padL + plotW / 2 : padL + (idx / (points.length - 1)) * plotW;
+  const yForVal = (val: number) => padT + (1 - (val - minVal) / ySpan) * plotH;
+
+  const linePath = points
+    .map((pt, i) => {
+      const val = mode === "checking" ? pt.checkingBalance : pt.allCashBalance;
+      return `${i === 0 ? "M" : "L"}${xForIdx(i).toFixed(1)},${yForVal(val).toFixed(1)}`;
+    })
+    .join(" ");
+
+  const baselineY = yForVal(Math.max(minVal, 0));
+  const areaPath =
+    points.length > 1
+      ? `${linePath} L${xForIdx(points.length - 1).toFixed(1)},${baselineY.toFixed(1)} L${xForIdx(0).toFixed(
+          1
+        )},${baselineY.toFixed(1)} Z`
+      : "";
+
+  const activeIdx = hoverIdx !== null && points[hoverIdx] ? hoverIdx : 0;
+  const activePt = points[activeIdx];
+  const activeVal = mode === "checking" ? activePt.checkingBalance : activePt.allCashBalance;
+  const endVal = values[values.length - 1];
+  const minProj = Math.min(...values);
+  const dipsLow = minProj < 500;
+  const dipsNeg = minProj < 0;
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs min-h-[24px]">
+        <div className="flex items-center gap-2 font-mono">
+          <span className="text-slate-500">{activePt.label}:</span>
+          <span className={`font-bold ${activeVal < 0 ? "text-rose-600" : "text-slate-900"}`}>
+            {formatCurrency(activeVal, { decimals: 0 })}
+          </span>
+          {activePt.delta !== 0 ? (
+            <span className={activePt.delta > 0 ? "text-emerald-600" : "text-rose-600"}>
+              ({formatCurrency(activePt.delta, { signed: true, decimals: 0 })})
+            </span>
+          ) : null}
+        </div>
+
+        <div className="text-[11px] text-slate-500 truncate max-w-full sm:max-w-[340px]">
+          {activePt.events.length > 0
+            ? activePt.events
+                .map((e) => `${e.name} ${formatCurrency(e.amount, { signed: true, decimals: 0 })}`)
+                .join(" • ")
+            : `30-day low: ${formatCurrency(minProj, { decimals: 0 })} • Day 30: ${formatCurrency(endVal, { decimals: 0 })}`}
+        </div>
+      </div>
+
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-44 select-none overflow-visible"
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        <defs>
+          <linearGradient id="runwayAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={dipsNeg ? "#e11d48" : "#0284c7"} stopOpacity="0.22" />
+            <stop offset="100%" stopColor={dipsNeg ? "#e11d48" : "#0284c7"} stopOpacity="0.01" />
+          </linearGradient>
+        </defs>
+
+        {[0, 0.5, 1].map((r) => {
+          const v = minVal + ySpan * r;
+          const y = yForVal(v);
+          return (
+            <g key={r}>
+              <line x1={padL} x2={width - padR} y1={y} y2={y} stroke="#e2e8f0" strokeDasharray="3 3" />
+              <text x={padL - 8} y={y + 3} textAnchor="end" className="fill-slate-400 text-[9px] font-mono">
+                {formatCompactCurrency(v)}
+              </text>
+            </g>
+          );
+        })}
+
+        {minVal < 0 && maxVal > 0 ? (
+          <line
+            x1={padL}
+            x2={width - padR}
+            y1={yForVal(0)}
+            y2={yForVal(0)}
+            stroke="#fb7185"
+            strokeWidth="1"
+            strokeDasharray="4 4"
+          />
+        ) : null}
+
+        {areaPath ? <path d={areaPath} fill="url(#runwayAreaGrad)" /> : null}
+        <path
+          d={linePath}
+          fill="none"
+          stroke={dipsNeg ? "#e11d48" : dipsLow ? "#d97706" : "#0284c7"}
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+
+        {/* Event markers (green dots on paydays, rose dots on bill heavy days) */}
+        {points.map((pt, idx) => {
+          if (pt.events.length === 0 && idx !== activeIdx) return null;
+          const val = mode === "checking" ? pt.checkingBalance : pt.allCashBalance;
+          const hasIncome = pt.events.some((e) => e.amount > 0);
+          return (
+            <circle
+              key={pt.date}
+              cx={xForIdx(idx)}
+              cy={yForVal(val)}
+              r={idx === activeIdx ? 4.5 : 3}
+              className={
+                pt.delta > 0 || hasIncome
+                  ? "fill-emerald-600 stroke-white"
+                  : pt.delta < 0
+                    ? "fill-rose-500 stroke-white"
+                    : "fill-sky-600 stroke-white"
+              }
+              strokeWidth={idx === activeIdx ? 2 : 1.5}
+            />
+          );
+        })}
+
+        {[0, 7, 15, 22, points.length - 1].map((idx) => {
+          if (!points[idx]) return null;
+          return (
+            <text
+              key={`rw-${idx}`}
+              x={xForIdx(idx)}
+              y={height - 6}
+              textAnchor="middle"
+              className="fill-slate-400 text-[9px] font-mono"
+            >
+              {points[idx].label}
+            </text>
+          );
+        })}
+
+        {points.map((pt, idx) => {
+          const colW = plotW / Math.max(1, points.length - 1);
+          return (
+            <rect
+              key={`hit-${pt.date}`}
+              x={xForIdx(idx) - colW / 2}
+              y={padT}
+              width={colW}
+              height={plotH}
+              fill="transparent"
+              onMouseEnter={() => setHoverIdx(idx)}
+            />
+          );
+        })}
+      </svg>
+    </div>
+  );
 }

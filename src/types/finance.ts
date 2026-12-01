@@ -277,11 +277,52 @@ export interface NetWorthSnapshotRecord {
 
 export interface SafeToSpendSummary {
   liquidCash: number;
+  checkingCash: number;
+  savingsCash: number;
   creditCardDebt: number;
   upcomingBills30d: number;
   monthlyGoalSavings: number;
   remainingBudgets: number;
   safeToSpend: number;
+  checkingSafeToSpend: number;
+}
+
+export interface CashRunwayPoint {
+  date: string;
+  label: string;
+  checkingBalance: number;
+  allCashBalance: number;
+  delta: number;
+  events: Array<{
+    name: string;
+    amount: number; // >0 inflow, <0 bill/card due
+    kind: "income" | "bill" | "card_due";
+  }>;
+}
+
+export interface DebtPayoffAccountResult {
+  accountId: string;
+  name: string;
+  balance: number;
+  apr: number;
+  minimumPayment: number;
+  payoffMonth: number;
+  totalInterest: number;
+}
+
+export interface DebtPayoffPlan {
+  strategy: "avalanche" | "snowball";
+  extraMonthly: number;
+  totalBalance: number;
+  totalMinimumPayment: number;
+  blendedApr: number;
+  monthsToDebtFree: number;
+  baselineMonthsToDebtFree: number;
+  totalInterest: number;
+  baselineInterest: number;
+  interestSaved: number;
+  monthsSaved: number;
+  accounts: DebtPayoffAccountResult[];
 }
 
 export type GoalType = "savings" | "debt_payoff";

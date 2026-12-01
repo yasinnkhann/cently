@@ -30,6 +30,12 @@ import {
 } from "lucide-react";
 import { getCategoryColor, type CategoryName, type DashboardPayload } from "@/types/finance";
 import { computeReviewQueue } from "@/lib/refundMatcher";
+import {
+  computeAnalytics,
+  computeSafeToSpend,
+  computeSmartAlerts,
+  getCurrentMonthKey,
+} from "@/lib/analyticsCore";
 import { formatCurrency, formatShortDate } from "@/lib/format";
 import {
   CashFlowBarChart,
@@ -67,6 +73,27 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
   const [syncingAll, setSyncingAll] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
   const [toast, setToast] = useState<ToastMsg | null>(null);
+  const [stsMode, setStsMode] = useState<"all" | "checking">("checking");
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("cently_sts_mode");
+      if (saved === "all" || saved === "checking") {
+        setStsMode(saved);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleSetStsMode = useCallback((mode: "all" | "checking") => {
+    setStsMode(mode);
+    try {
+      localStorage.setItem("cently_sts_mode", mode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   const notify = useCallback((text: string, type: "success" | "error" | "info" = "info") => {
     const id = Date.now();
@@ -89,15 +116,46 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
     [selectedMonth]
   );
 
-  // Sync month selection with backend analytics
-  const handleSelectMonth = async (month: string) => {
-    setSelectedMonth(month);
-    try {
-      await refreshData(month);
-    } catch {
-      notify("Could not switch month", "error");
-    }
-  };
+  // Instant 0ms client-side month switch using shared analyticsCore
+  const handleSelectMonth = useCallback(
+    (month: string) => {
+      setSelectedMonth(month);
+      setData((prev) => {
+        const analytics = computeAnalytics({
+          transactions: prev.transactions,
+          accounts: prev.accounts,
+          budgets: prev.budgets,
+          manualAssets: prev.manualAssets,
+          customCategories: prev.customCategories,
+          requestedMonth: month,
+        });
+        const nextSafeToSpend = computeSafeToSpend({
+          netWorth: analytics.netWorth,
+          accounts: prev.accounts,
+          upcomingBills: prev.upcomingBills,
+          categoryBreakdown: analytics.categoryBreakdown,
+          goals: prev.goals,
+        });
+        const nextAlerts = computeSmartAlerts({
+          transactions: prev.transactions,
+          selectedMonth: analytics.selectedMonth,
+          categoryBreakdown: analytics.categoryBreakdown,
+          upcomingBills: prev.upcomingBills,
+          priceHikes: prev.priceHikes,
+          safeToSpend: nextSafeToSpend,
+          hasAccounts: prev.accounts.some((a) => !a.hidden),
+          largeTxThreshold: prev.notificationSettings.largeTxThreshold,
+        });
+        return {
+          ...prev,
+          ...analytics,
+          safeToSpend: nextSafeToSpend,
+          alerts: nextAlerts,
+        };
+      });
+    },
+    []
+  );
 
   const monthIdx = data.availableMonths.indexOf(data.selectedMonth);
   const canGoPrevMonth = monthIdx !== -1 && monthIdx < data.availableMonths.length - 1;
@@ -238,34 +296,70 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
     [data.transactions]
   );
 
+  const needsReauthItems = useMemo(
+    () =>
+      data.items.filter(
+        (i) => !i.isDemo && (i.status === "needs_reauth" || i.status === "error")
+      ),
+    [data.items]
+  );
+
+  const isEarlyMonthBanner = useMemo(() => {
+    const now = new Date();
+    const todayYm = getCurrentMonthKey(now);
+    const day = now.getDate();
+    return (
+      day <= 4 &&
+      currentMonth.month === todayYm &&
+      previousMonth !== null &&
+      previousMonth.spending >= 100 &&
+      currentMonth.spending < previousMonth.spending * 0.15
+    );
+  }, [currentMonth.month, currentMonth.spending, previousMonth]);
+
   const navItems: Array<{
     id: TabId;
     label: string;
+    mobileLabel: string;
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
+    badgeTone?: "amber" | "rose" | "emerald";
   }> = [
-    { id: "overview", label: "Overview", icon: LayoutDashboard },
+    { id: "overview", label: "Overview", mobileLabel: "Home", icon: LayoutDashboard },
     {
       id: "transactions",
       label: "Transactions",
+      mobileLabel: "Txns",
       icon: ListFilter,
       badge: reviewCount > 0 ? reviewCount : undefined,
+      badgeTone: "amber",
     },
     {
       id: "recurring",
       label: "Recurring & Bills",
+      mobileLabel: "Bills",
       icon: Repeat,
       badge: data.priceHikes.length > 0 ? data.priceHikes.length : undefined,
+      badgeTone: "amber",
     },
-    { id: "budgets", label: "Budgets", icon: PiggyBank },
+    { id: "budgets", label: "Budgets", mobileLabel: "Budgets", icon: PiggyBank },
     {
       id: "goals",
       label: "Goals",
+      mobileLabel: "Goals",
       icon: Target,
       badge: data.goals.length > 0 ? data.goals.length : undefined,
+      badgeTone: "emerald",
     },
-    { id: "reports", label: "Reports & Insights", icon: BarChart3 },
-    { id: "accounts", label: "Accounts & Net Worth", icon: Landmark },
+    { id: "reports", label: "Reports & Insights", mobileLabel: "Reports", icon: BarChart3 },
+    {
+      id: "accounts",
+      label: "Accounts & Net Worth",
+      mobileLabel: "Accounts",
+      icon: Landmark,
+      badge: needsReauthItems.length > 0 ? needsReauthItems.length : undefined,
+      badgeTone: "rose",
+    },
   ];
 
   const recentNonTransferTx = data.transactions
@@ -287,24 +381,47 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
             </div>
           </div>
 
-          <div className="sm:hidden">
-            <PlaidLinkButton
-              configured={data.plaidStatus.configured}
-              label="Link Bank"
-              onSuccess={(s) => {
-                void refreshData();
-                notify(`Connected ${s.institutionName} (+${s.added} transactions)`, "success");
-              }}
-              onError={(msg) => notify(msg, "error")}
-              onNeedsSetup={() => {
-                setActiveTab("accounts");
-                notify("Follow the 2-minute Plaid setup guide below to add your keys", "info");
-              }}
-            />
+          <div className="flex items-center gap-2 lg:hidden">
+            {liveItemsCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => void handleSyncAll()}
+                disabled={syncingAll}
+                className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer disabled:opacity-50"
+                title="Sync Banks"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingAll ? "animate-spin" : ""}`} />
+              </button>
+            ) : null}
+            <div className="sm:hidden">
+              <PlaidLinkButton
+                configured={data.plaidStatus.configured}
+                label="Link"
+                onSuccess={(s) => {
+                  void refreshData();
+                  notify(`Connected ${s.institutionName} (+${s.added} transactions)`, "success");
+                }}
+                onError={(msg) => notify(msg, "error")}
+                onNeedsSetup={() => {
+                  setActiveTab("accounts");
+                  notify("Follow the 2-minute Plaid setup guide below to add your keys", "info");
+                }}
+              />
+            </div>
+            {data.systemStatus.authEnabled ? (
+              <button
+                type="button"
+                onClick={() => void handleLockApp()}
+                className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+                title={data.systemStatus.authMode === "google" ? "Sign Out" : "Lock Cently"}
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            ) : null}
           </div>
         </div>
 
-        <nav className="p-2.5 flex lg:flex-col gap-1 overflow-x-auto lg:flex-1">
+        <nav className="hidden lg:flex lg:flex-col gap-1 lg:flex-1 p-2.5">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -324,11 +441,13 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                   <span>{item.label}</span>
                 </span>
                 {item.badge ? (
-                    <span
+                  <span
                     className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
-                      item.id === "recurring" || item.id === "transactions"
-                        ? "bg-amber-100 text-amber-700"
-                        : "bg-emerald-50 text-emerald-700"
+                      item.badgeTone === "rose"
+                        ? "bg-rose-100 text-rose-700"
+                        : item.badgeTone === "amber"
+                          ? "bg-amber-100 text-amber-700"
+                          : "bg-emerald-50 text-emerald-700"
                     }`}
                   >
                     {item.badge}
@@ -481,7 +600,63 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
         </header>
 
         {/* Main View Canvas */}
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
+        <main className="flex-1 p-4 sm:p-6 pb-24 lg:pb-6 max-w-7xl w-full mx-auto space-y-6">
+          {/* Global Re-authenticate Bank Alert Banner */}
+          {needsReauthItems.length > 0 ? (
+            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2.5 text-amber-900 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <div className="min-w-0">
+                  <strong>Bank connection needs attention:</strong>{" "}
+                  {needsReauthItems.map((i) => i.institutionName).join(", ")}. Re-authenticate so balances and transactions keep syncing.
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {needsReauthItems.map((item) =>
+                  item.status === "needs_reauth" ? (
+                    <PlaidLinkButton
+                      key={item.id}
+                      configured={data.plaidStatus.configured}
+                      updateItemId={item.id}
+                      label={`Reconnect ${item.institutionName}`}
+                      variant="warning"
+                      onSuccess={(s) => {
+                        void refreshData();
+                        notify(`Reconnected ${s.institutionName}`, "success");
+                      }}
+                      onError={(msg) => notify(msg, "error")}
+                    />
+                  ) : (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveTab("accounts")}
+                      className="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-semibold text-xs cursor-pointer"
+                    >
+                      Inspect {item.institutionName} →
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          {/* Early-Month Comparison Helper */}
+          {isEarlyMonthBanner && previousMonth && activeTab === "overview" ? (
+            <div className="px-4 py-2.5 rounded-2xl bg-sky-50/80 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-sky-900">
+                Early in <strong>{currentMonth.label}</strong> ({formatCurrency(currentMonth.spending, { decimals: 0 })} cleared so far) — jump to full <strong>{previousMonth.label}</strong> numbers anytime.
+              </span>
+              <button
+                type="button"
+                onClick={() => handleSelectMonth(previousMonth.month)}
+                className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-100 border border-sky-300 text-sky-700 font-semibold text-[11px] cursor-pointer"
+              >
+                View {previousMonth.label} →
+              </button>
+            </div>
+          ) : null}
+
           {/* Cloud Deployment Readiness Warning (Vercel only, when auth or persistent DB isn't set yet) */}
           {data.systemStatus.isVercel &&
           (!data.systemStatus.authEnabled || data.systemStatus.storageMode === "ephemeral") ? (
@@ -667,36 +842,67 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
                   </div>
                 </div>
 
-                {/* 4. Safe to Spend (Rocket Money's signature spendable balance) */}
-                <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                      Safe to Spend
-                    </span>
-                    <ShieldCheck
-                      className={`w-4 h-4 ${
-                        safeToSpend.safeToSpend >= 0 ? "text-sky-600" : "text-rose-600"
-                      }`}
-                    />
-                  </div>
-                  <div
-                    className={`text-2xl font-bold font-mono mt-2 ${
-                      safeToSpend.safeToSpend >= 0 ? "text-sky-700" : "text-rose-600"
-                    }`}
-                  >
-                    {formatCurrency(safeToSpend.safeToSpend, { decimals: 0 })}
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-1.5 truncate" title="Liquid Cash minus Credit Card balances, Upcoming 30-day Bills, and Monthly Goal Contributions">
-                    Cash {formatCurrency(safeToSpend.liquidCash, { decimals: 0 })} − Cards{" "}
-                    {formatCurrency(safeToSpend.creditCardDebt, { decimals: 0 })}
-                    {safeToSpend.upcomingBills30d > 0
-                      ? ` − Bills ${formatCurrency(safeToSpend.upcomingBills30d, { decimals: 0 })}`
-                      : ""}
-                    {safeToSpend.monthlyGoalSavings > 0
-                      ? ` − Goals ${formatCurrency(safeToSpend.monthlyGoalSavings, { decimals: 0 })}`
-                      : ""}
-                  </div>
-                </div>
+                {/* 4. Safe to Spend (with Checking-Only vs. All Cash toggle) */}
+                {(() => {
+                  const displaySts =
+                    stsMode === "checking" ? safeToSpend.checkingSafeToSpend : safeToSpend.safeToSpend;
+                  const displayCash =
+                    stsMode === "checking" ? safeToSpend.checkingCash : safeToSpend.liquidCash;
+                  return (
+                    <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                          Safe to Spend
+                        </span>
+                        <div className="inline-flex rounded-md bg-slate-100 border border-slate-200 p-0.5 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => handleSetStsMode("checking")}
+                            className={`px-1.5 py-0.5 rounded cursor-pointer transition-all ${
+                              stsMode === "checking"
+                                ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                                : "text-slate-500 hover:text-slate-900"
+                            }`}
+                          >
+                            Checking
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSetStsMode("all")}
+                            className={`px-1.5 py-0.5 rounded cursor-pointer transition-all ${
+                              stsMode === "all"
+                                ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                                : "text-slate-500 hover:text-slate-900"
+                            }`}
+                          >
+                            All Cash
+                          </button>
+                        </div>
+                      </div>
+                      <div
+                        className={`text-2xl font-bold font-mono mt-2 ${
+                          displaySts >= 0 ? "text-sky-700" : "text-rose-600"
+                        }`}
+                      >
+                        {formatCurrency(displaySts, { decimals: 0 })}
+                      </div>
+                      <div
+                        className="text-[11px] text-slate-500 mt-1.5 truncate"
+                        title="Checking or All Liquid Cash minus Credit Card balances, Upcoming 30-day Bills, and Monthly Goal Contributions"
+                      >
+                        {stsMode === "checking" ? "Checking" : "Cash"}{" "}
+                        {formatCurrency(displayCash, { decimals: 0 })} − Cards{" "}
+                        {formatCurrency(safeToSpend.creditCardDebt, { decimals: 0 })}
+                        {safeToSpend.upcomingBills30d > 0
+                          ? ` − Bills ${formatCurrency(safeToSpend.upcomingBills30d, { decimals: 0 })}`
+                          : ""}
+                        {safeToSpend.monthlyGoalSavings > 0
+                          ? ` − Goals ${formatCurrency(safeToSpend.monthlyGoalSavings, { decimals: 0 })}`
+                          : ""}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Smart Alerts & Insights Strip */}
@@ -1040,6 +1246,9 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
               priceHikes={data.priceHikes}
               monthlyTotal={data.monthlyRecurringTotal}
               annualTotal={data.annualRecurringTotal}
+              accounts={data.accounts}
+              liabilities={data.liabilities}
+              safeToSpend={data.safeToSpend}
               allCategories={data.allCategories}
               customCategories={data.customCategories}
               highlightMerchantKey={recurringHighlightKey}
@@ -1063,6 +1272,8 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
               expenseCategories={data.expenseCategories}
               customCategories={data.customCategories}
               safeToSpend={data.safeToSpend}
+              safeToSpendMode={stsMode}
+              onChangeSafeToSpendMode={handleSetStsMode}
               totalIncome={currentMonth.income}
               totalSpending={currentMonth.spending}
               initialInspectCategory={budgetInspectJump}
@@ -1123,9 +1334,43 @@ export default function CentlyApp({ initialData }: { initialData: DashboardPaylo
         </main>
       </div>
 
+      {/* Mobile Sticky Bottom PWA Nav Bar */}
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/90 px-1 py-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] grid grid-cols-7 gap-0.5 shadow-lg shadow-slate-900/5">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={`mob-${item.id}`}
+              type="button"
+              onClick={() => setActiveTab(item.id)}
+              className={`relative flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium cursor-pointer transition-colors ${
+                active ? "text-emerald-700 bg-emerald-50/90" : "text-slate-500 hover:text-slate-900"
+              }`}
+            >
+              <Icon className="w-4 h-4 mb-0.5" />
+              <span className="truncate max-w-full px-0.5">{item.mobileLabel}</span>
+              {item.badge ? (
+                <span
+                  className={`absolute top-0.5 right-1.5 min-w-[14px] h-3.5 px-1 rounded-full text-[9px] font-mono font-bold flex items-center justify-center ${
+                    item.badgeTone === "rose"
+                      ? "bg-rose-500 text-white"
+                      : item.badgeTone === "amber"
+                        ? "bg-amber-500 text-white"
+                        : "bg-emerald-600 text-white"
+                  }`}
+                >
+                  {item.badge}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </nav>
+
       {/* Toast Notification */}
       {toast ? (
-        <div className="fixed bottom-5 right-5 z-50 max-w-sm">
+        <div className="fixed bottom-20 lg:bottom-5 right-4 lg:right-5 z-50 max-w-sm">
           <div
             className={`px-4 py-3 rounded-xl border shadow-2xl text-xs font-medium flex items-center gap-2 backdrop-blur-md ${
               toast.type === "success"

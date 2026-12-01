@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertCircle,
   Bell,
@@ -43,6 +43,7 @@ import type {
 } from "@/types/finance";
 import PlaidLinkButton from "@/components/PlaidLinkButton";
 import { NetWorthHistoryChart } from "@/components/Charts";
+import { computeDebtPayoffPlan } from "@/lib/cashflowPlanner";
 import { formatCurrency, formatRelativeTime, formatShortDate } from "@/lib/format";
 
 interface AccountsViewProps {
@@ -119,6 +120,20 @@ export default function AccountsView({
 
   const liabilityByAcc = new Map(liabilities.map((l) => [l.accountId, l]));
   const totalHoldingsValue = holdings.reduce((s, h) => s + h.value, 0);
+
+  const [payoffStrategy, setPayoffStrategy] = useState<"avalanche" | "snowball">("avalanche");
+  const [extraMonthlyStr, setExtraMonthlyStr] = useState("250");
+  const debtPlan = useMemo(
+    () =>
+      computeDebtPayoffPlan({
+        accounts,
+        liabilities,
+        manualAssets,
+        strategy: payoffStrategy,
+        extraMonthly: Math.max(0, Number(extraMonthlyStr) || 0),
+      }),
+    [accounts, liabilities, manualAssets, payoffStrategy, extraMonthlyStr]
+  );
 
   const handleSaveNotifSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -760,6 +775,134 @@ export default function AccountsView({
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Credit Card & Debt Payoff Planner (Avalanche vs. Snowball) */}
+      {debtPlan ? (
+        <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center">
+                <CreditCard className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">Debt Payoff Simulator</h3>
+                <p className="text-[11px] text-slate-500">
+                  Uses synced card APRs, minimums &amp; loans ({debtPlan.blendedApr}% blended APR)
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+              <div className="inline-flex rounded-lg bg-slate-100 border border-slate-200 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setPayoffStrategy("avalanche")}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition-all ${
+                    payoffStrategy === "avalanche"
+                      ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                      : "text-slate-500 hover:text-slate-900"
+                  }`}
+                >
+                  Avalanche (Highest APR)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPayoffStrategy("snowball")}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition-all ${
+                    payoffStrategy === "snowball"
+                      ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                      : "text-slate-500 hover:text-slate-900"
+                  }`}
+                >
+                  Snowball (Smallest Balance)
+                </button>
+              </div>
+
+              <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1">
+                <span className="text-[11px] text-slate-500">+Extra/mo</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="50"
+                  value={extraMonthlyStr}
+                  onChange={(e) => setExtraMonthlyStr(e.target.value)}
+                  className="w-16 bg-transparent font-mono font-semibold text-slate-900 outline-none text-right"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-[10px] font-sans uppercase text-slate-500">Total Debt</div>
+              <div className="text-base font-bold text-rose-700 mt-0.5">
+                {formatCurrency(debtPlan.totalBalance, { decimals: 0 })}
+              </div>
+              <div className="text-[10px] font-sans text-slate-500 mt-0.5">
+                Min {formatCurrency(debtPlan.totalMinimumPayment, { decimals: 0 })}/mo
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-[10px] font-sans uppercase text-slate-500">Debt-Free In</div>
+              <div className="text-base font-bold text-slate-900 mt-0.5">
+                {debtPlan.monthsToDebtFree >= 360 ? "30+ yrs" : `${debtPlan.monthsToDebtFree} mo`}
+              </div>
+              <div className="text-[10px] font-sans text-emerald-700 mt-0.5">
+                {debtPlan.monthsSaved > 0
+                  ? `${debtPlan.monthsSaved} mo faster vs mins`
+                  : "Minimum payments only"}
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-[10px] font-sans uppercase text-slate-500">Est. Total Interest</div>
+              <div className="text-base font-bold text-amber-700 mt-0.5">
+                {formatCurrency(debtPlan.totalInterest, { decimals: 0 })}
+              </div>
+              <div className="text-[10px] font-sans text-slate-500 mt-0.5">
+                vs {formatCurrency(debtPlan.baselineInterest, { decimals: 0 })} baseline
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+              <div className="text-[10px] font-sans uppercase text-emerald-700">Interest Saved</div>
+              <div className="text-base font-bold text-emerald-700 mt-0.5">
+                {formatCurrency(debtPlan.interestSaved, { decimals: 0 })}
+              </div>
+              <div className="text-[10px] font-sans text-emerald-700 mt-0.5">
+                With +{formatCurrency(debtPlan.extraMonthly, { decimals: 0 })}/mo extra
+              </div>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-200/80 rounded-xl border border-slate-200 bg-slate-50/50 px-3 text-xs">
+            {debtPlan.accounts.map((acc, idx) => (
+              <div key={acc.accountId} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-5 h-5 rounded-full bg-white border border-slate-200 text-[10px] font-mono font-bold text-slate-600 flex items-center justify-center shrink-0">
+                    {idx + 1}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-900 truncate">{acc.name}</div>
+                    <div className="text-[10px] text-slate-500 font-mono">
+                      {acc.apr.toFixed(2)}% APR • Min {formatCurrency(acc.minimumPayment, { decimals: 0 })}/mo
+                    </div>
+                  </div>
+                </div>
+                <div className="text-right font-mono">
+                  <div className="font-semibold text-slate-900">
+                    {formatCurrency(acc.balance, { decimals: 0 })}
+                  </div>
+                  <div className="text-[10px] text-emerald-700">
+                    {acc.payoffMonth >= 360 ? "30+ yrs" : `Paid in ${acc.payoffMonth} mo`}
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       ) : null}

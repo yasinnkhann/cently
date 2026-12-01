@@ -20,13 +20,18 @@ import {
 } from "lucide-react";
 import {
   getCategoryColor,
+  type AccountLiabilityRecord,
+  type AccountRecord,
   type CategoryName,
   type CustomCategoryRecord,
   type RecurringCadence,
   type RecurringStream,
+  type SafeToSpendSummary,
 } from "@/types/finance";
 import { formatCurrency, formatShortDate, getLocalIsoDate } from "@/lib/format";
 import { projectRecurringEventsForMonth } from "@/lib/recurring";
+import { buildLiabilityDueStreams, computeCashRunway } from "@/lib/cashflowPlanner";
+import { CashRunwayChart } from "@/components/Charts";
 
 interface RecurringViewProps {
   expenses: RecurringStream[];
@@ -35,6 +40,9 @@ interface RecurringViewProps {
   priceHikes: RecurringStream[];
   monthlyTotal: number;
   annualTotal: number;
+  accounts: AccountRecord[];
+  liabilities: AccountLiabilityRecord[];
+  safeToSpend: SafeToSpendSummary;
   allCategories: CategoryName[];
   customCategories: CustomCategoryRecord[];
   highlightMerchantKey?: string | null;
@@ -62,6 +70,9 @@ export default function RecurringView({
   priceHikes,
   monthlyTotal,
   annualTotal,
+  accounts,
+  liabilities,
+  safeToSpend,
   allCategories,
   customCategories,
   highlightMerchantKey = null,
@@ -71,6 +82,7 @@ export default function RecurringView({
 }: RecurringViewProps) {
   const [showInactive, setShowInactive] = useState(false);
   const [updatingKey, setUpdatingKey] = useState<string | null>(null);
+  const [runwayMode, setRunwayMode] = useState<"checking" | "all">("checking");
 
   // Bill Calendar state
   const todayIso = useMemo(() => getLocalIsoDate(), []);
@@ -91,12 +103,35 @@ export default function RecurringView({
   const activeExpenses = expenses.filter((e) => e.status === "active");
   const inactiveExpenses = expenses.filter((e) => e.status !== "active");
 
-  // Compute calendar grid & projected recurring events for `calMonth`
+  const liabilityDueStreams = useMemo(
+    () => buildLiabilityDueStreams(liabilities, accounts, expenses),
+    [liabilities, accounts, expenses]
+  );
+
+  const runway = useMemo(
+    () =>
+      computeCashRunway({
+        startingChecking: safeToSpend.checkingCash,
+        startingAllCash: safeToSpend.liquidCash,
+        recurringExpenses: expenses,
+        recurringIncome: income,
+        liabilities,
+        accounts,
+        startDateIso: todayIso,
+        days: 30,
+      }),
+    [safeToSpend.checkingCash, safeToSpend.liquidCash, expenses, income, liabilities, accounts, todayIso]
+  );
+
+  // Compute calendar grid & projected recurring events (including synced card due dates) for `calMonth`
   const calendarData = useMemo(() => {
     const [y, m] = calMonth.split("-").map(Number);
     const firstWeekday = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
     const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-    const events = projectRecurringEventsForMonth([...expenses, ...income], calMonth);
+    const events = projectRecurringEventsForMonth(
+      [...expenses, ...income, ...liabilityDueStreams],
+      calMonth
+    );
 
     const byDay = new Map<number, typeof events>();
     let monthBillsTotal = 0;
@@ -281,6 +316,71 @@ export default function RecurringView({
               </div>
             ))}
           </div>
+        </div>
+      ) : null}
+
+      {/* 30-Day Cash Runway Forecast */}
+      {accounts.length > 0 || expenses.length > 0 || income.length > 0 ? (
+        <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                30-Day Paycheck &amp; Bill Cash Runway
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Projects daily {runwayMode === "checking" ? "checking" : "liquid cash"} balance from upcoming bills, card minimums &amp; paychecks
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 text-[11px]">
+              <div className="flex items-center gap-2 font-mono">
+                <span className="text-emerald-700">
+                  In: +{formatCurrency(runway.totalScheduledIn, { decimals: 0 })}
+                </span>
+                <span className="text-slate-300">•</span>
+                <span className="text-rose-700">
+                  Out: -{formatCurrency(runway.totalScheduledOut, { decimals: 0 })}
+                </span>
+                <span className="text-slate-300">•</span>
+                <span
+                  className={
+                    (runwayMode === "checking" ? runway.minCheckingBalance : runway.minAllCashBalance) < 0
+                      ? "text-rose-700 font-bold"
+                      : "text-slate-700"
+                  }
+                >
+                  Low: {formatCurrency(runwayMode === "checking" ? runway.minCheckingBalance : runway.minAllCashBalance, { decimals: 0 })}
+                </span>
+              </div>
+
+              <div className="inline-flex rounded-lg bg-slate-100 border border-slate-200 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setRunwayMode("checking")}
+                  className={`px-2 py-0.5 rounded-md cursor-pointer transition-all ${
+                    runwayMode === "checking"
+                      ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                      : "text-slate-500 hover:text-slate-900"
+                  }`}
+                >
+                  Checking ({formatCurrency(safeToSpend.checkingCash, { decimals: 0 })})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRunwayMode("all")}
+                  className={`px-2 py-0.5 rounded-md cursor-pointer transition-all ${
+                    runwayMode === "all"
+                      ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                      : "text-slate-500 hover:text-slate-900"
+                  }`}
+                >
+                  All Cash
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <CashRunwayChart points={runway.points} mode={runwayMode} />
         </div>
       ) : null}
 
