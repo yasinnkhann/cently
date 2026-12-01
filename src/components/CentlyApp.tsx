@@ -443,6 +443,15 @@ export default function CentlyApp({
           <div className="flex items-center gap-1.5 lg:hidden">
             <button
               type="button"
+              onClick={() => setWhatIfOpen(true)}
+              className="p-2 rounded-lg bg-slate-100 hover:bg-violet-50 text-slate-700 hover:text-violet-700 cursor-pointer"
+              title="Can I Afford This? What-If Simulator"
+              aria-label="Open What-If Simulator"
+            >
+              <Calculator className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() => setPaletteOpen(true)}
               className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
               title="Command Palette (Cmd+K)"
@@ -655,6 +664,7 @@ export default function CentlyApp({
               liveItemsCount={liveItemsCount}
               onTogglePrivacy={togglePrivacyMode}
               onSyncAll={() => void handleSyncAll()}
+              onOpenWhatIf={() => setWhatIfOpen(true)}
               onNavigateTab={(tab) => setActiveTab(tab)}
               onInspectBudget={(cat) => {
                 setBudgetInspectJump(cat);
@@ -1689,6 +1699,7 @@ export default function CentlyApp({
         liveItemsCount={liveItemsCount}
         onTogglePrivacy={togglePrivacyMode}
         onSyncAll={() => void handleSyncAll()}
+        onOpenWhatIf={() => setWhatIfOpen(true)}
         onNavigateTab={(tab) => setActiveTab(tab)}
         onInspectBudget={(cat) => {
           setBudgetInspectJump(cat);

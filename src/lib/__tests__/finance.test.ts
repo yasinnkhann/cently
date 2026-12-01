@@ -2791,4 +2791,154 @@ describe("Cash Yield, Backup/Restore, Schedule History, Security & Privacy", () 
     expect(restoredPayload.sharedIous?.length).toBe(1);
     expect(restoredPayload.sharedIous?.[0].owedAmount).toBe(200);
   });
+
+  it("simulates What-If payment methods, paycheck timing delay, installment APR, lost interest, and verdict", () => {
+    const accounts: AccountRecord[] = [
+      {
+        id: "chk",
+        itemId: "i1",
+        institutionName: "Wells Fargo",
+        plaidAccountId: null,
+        name: "Checking",
+        officialName: null,
+        mask: "1100",
+        type: "depository",
+        subtype: "checking",
+        currentBalance: 1800,
+        availableBalance: 1800,
+        limitAmount: null,
+        isoCurrencyCode: "USD",
+        hidden: false,
+        updatedAt: 1,
+      },
+      {
+        id: "hysa",
+        itemId: "i1",
+        institutionName: "Ally",
+        plaidAccountId: null,
+        name: "High Yield Savings",
+        officialName: null,
+        mask: "2200",
+        type: "depository",
+        subtype: "savings",
+        currentBalance: 20000,
+        availableBalance: 20000,
+        limitAmount: null,
+        isoCurrencyCode: "USD",
+        apy: 4.5,
+        hidden: false,
+        updatedAt: 1,
+      },
+    ];
+
+    const recurringIncome = [
+      {
+        merchantKey: "payroll",
+        merchantName: "Payroll",
+        category: "Income",
+        direction: "income" as const,
+        cadence: "biweekly" as const,
+        lastAmount: 2500,
+        previousAmount: 2500,
+        averageAmount: 2500,
+        monthlyEquivalent: 5416,
+        annualEquivalent: 65000,
+        lastDate: "2026-11-06",
+        nextExpectedDate: "2026-11-20",
+        daysUntilNext: 5,
+        occurrences: 4,
+        priceChangeAmount: 0,
+        priceChangePct: 0,
+        status: "active" as const,
+        accountName: "Checking",
+      },
+    ];
+
+    const baseInput = {
+      oneTimeExpense: 2200,
+      monthlyIncomeDelta: 0,
+      monthlySpendDelta: 0,
+      monthlySpendBucket: "wants" as const,
+      safeToSpend: {
+        liquidCash: 21800,
+        checkingCash: 1800,
+        savingsCash: 20000,
+        creditCardDebt: 0,
+        upcomingBills30d: 0,
+        monthlyGoalSavings: 0,
+        remainingBudgets: 0,
+        safeToSpend: 21800,
+        checkingSafeToSpend: 1800,
+      },
+      emergencyRunway: {
+        liquidCash: 21800,
+        avgMonthlySpend: 3500,
+        avgMonthlyNeeds: 2200,
+        monthsTotalRunway: 6.2,
+        monthsEssentialsRunway: 9.9,
+        targetMonths: 6,
+        targetAmount6Mo: 21000,
+        surplusOrGap6Mo: 800,
+        monthsSampled: 3,
+        tier: "strong" as const,
+      },
+      needsWantsSavings: {
+        income: 5400,
+        needsAmount: 2200,
+        wantsAmount: 1200,
+        investedAmount: 0,
+        cashSavedAmount: 2000,
+        savingsAmount: 2000,
+        needsPct: 40.7,
+        wantsPct: 22.2,
+        savingsPct: 37.0,
+        needsCategories: [],
+        wantsCategories: [],
+      },
+      monthlyHistory: [
+        { month: "2026-09", label: "Sep", shortLabel: "Sep", income: 5400, spending: 3400, net: 2000, savingsRate: 37, transactionCount: 4 },
+        { month: "2026-10", label: "Oct", shortLabel: "Oct", income: 5400, spending: 3400, net: 2000, savingsRate: 37, transactionCount: 4 },
+      ],
+      transactions: [],
+      recurringExpenses: [],
+      recurringIncome,
+      accounts,
+      todayIso: "2026-11-15",
+    };
+
+    // 1. Checking today goes negative (-$400) -> verdict is risky, while waitUntilNextPaycheck recovers positively!
+    const chkToday = simulateWhatIfScenario({ ...baseInput, paymentMethod: "checking" });
+    expect(chkToday.verdict).toBe("risky");
+    expect(chkToday.afterRunwayMinChecking).toBe(-400);
+    expect(chkToday.nextPaycheckDate).toBe("2026-11-20");
+    expect(chkToday.waitRunwayMinChecking).toBeGreaterThan(0);
+    expect(chkToday.comparisonPoints.length).toBe(31);
+    expect(chkToday.recoveryMonths).toBeCloseTo(1.1, 1);
+
+    const chkWait = simulateWhatIfScenario({
+      ...baseInput,
+      paymentMethod: "checking",
+      delayUntilNextPaycheck: true,
+    });
+    expect(chkWait.afterRunwayMinChecking).toBeGreaterThan(0);
+
+    // 2. HYSA keeps Checking untouched, deducts lost 4.5% annual interest ($99)
+    const fromSavings = simulateWhatIfScenario({ ...baseInput, paymentMethod: "savings" });
+    expect(fromSavings.afterCheckingSafeToSpend).toBe(1800);
+    expect(fromSavings.afterRunwayMinChecking).toBe(1800);
+    expect(fromSavings.lostAnnualInterest).toBe(99);
+    expect(fromSavings.verdict).toBe("comfortable");
+
+    // 3. Monthly Installments spreads cost cleanly across 12 months at 12% APR
+    const financed = simulateWhatIfScenario({
+      ...baseInput,
+      paymentMethod: "installments",
+      installmentMonths: 12,
+      installmentApr: 12,
+    });
+    expect(financed.effectiveMonthlyPaymentAdded).toBeGreaterThan(190);
+    expect(financed.effectiveMonthlyPaymentAdded).toBeLessThan(200);
+    expect(financed.totalInterestCost).toBeGreaterThan(100);
+    expect(financed.verdict).toBe("comfortable");
+  });
 });

@@ -48,6 +48,7 @@ export interface GlobalSearchProps {
   liveItemsCount: number;
   onTogglePrivacy: () => void;
   onSyncAll: () => void;
+  onOpenWhatIf?: () => void;
   onNavigateTab: (tab: CommandTabId) => void;
   onInspectBudget: (category: CategoryName) => void;
   onJumpTransactions: (opts: {
@@ -68,6 +69,7 @@ function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
     liveItemsCount,
     onTogglePrivacy,
     onSyncAll,
+    onOpenWhatIf,
     onNavigateTab,
     onInspectBudget,
     onJumpTransactions,
@@ -100,6 +102,19 @@ function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
         },
       },
     ];
+
+    if (onOpenWhatIf) {
+      list.push({
+        id: "action-whatif",
+        section: "Quick Actions",
+        title: "Open \"Can I Afford This?\" What-If Simulator",
+        subtitle: "Test a purchase, financing plan, or paycheck change",
+        badge: "Planner",
+        keywords: "what if afford purchase buy financing calculator simulator",
+        icon: "action",
+        run: () => onOpenWhatIf(),
+      });
+    }
 
     if (liveItemsCount > 0) {
       list.push({
@@ -235,6 +250,7 @@ function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
     formatMoney,
     onTogglePrivacy,
     onSyncAll,
+    onOpenWhatIf,
     onNavigateTab,
     onInspectBudget,
     onJumpTransactions,
