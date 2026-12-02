@@ -352,19 +352,16 @@ export default function WhatIfSimulator({
             <div className="space-y-1 text-xs">
               <div className="font-bold flex items-center gap-2 flex-wrap">
                 <span>{result.verdictTitle}</span>
-                {result.recoveryMonths !== null && result.avgMonthlyNetSurplus > 25 ? (
-                  <span
-                    className="px-2 py-0.5 rounded-full bg-white/85 border border-current/15 font-mono text-[10px] font-semibold"
-                    title="Time for your unspent leftover monthly cash (Income minus all spending) to rebuild this amount"
-                  >
-                    Leftover savings rebuilds it in ~{result.recoveryMonths} mo ({formatMoney(result.avgMonthlyNetSurplus, { decimals: 0 })}/mo net)
-                  </span>
-                ) : null}
               </div>
               <ul className="text-[11px] opacity-90 space-y-0.5">
                 {result.verdictReasons.map((r) => (
                   <li key={r}>• {r}</li>
                 ))}
+                {result.recoveryMonths !== null && result.avgMonthlyNetSurplus > 25 ? (
+                  <li title="Time for your unspent monthly cash (income minus all spending) to rebuild this amount">
+                    • Rebuilt in ~{result.recoveryMonths} mo from your {formatMoney(result.avgMonthlyNetSurplus, { decimals: 0 })}/mo leftover
+                  </li>
+                ) : null}
                 {result.nextPaycheckDate && result.nextPaycheckAmount ? (
                   <li>
                     • Next paycheck: {formatShortDate(result.nextPaycheckDate)} (+
