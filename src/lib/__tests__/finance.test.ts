@@ -2906,14 +2906,35 @@ describe("Cash Yield, Backup/Restore, Schedule History, Security & Privacy", () 
       todayIso: "2026-11-15",
     };
 
-    // 1. Checking today goes negative (-$400) -> verdict is risky, while waitUntilNextPaycheck recovers positively!
+    // 1. Checking alone is -$400 before Nov 20 paycheck, BUT $20k HYSA easily covers it -> verdict stays comfortable with $400 transfer guidance!
     const chkToday = simulateWhatIfScenario({ ...baseInput, paymentMethod: "checking" });
-    expect(chkToday.verdict).toBe("risky");
+    expect(chkToday.verdict).toBe("comfortable");
+    expect(chkToday.checkingTransferNeeded).toBe(400);
     expect(chkToday.afterRunwayMinChecking).toBe(-400);
     expect(chkToday.nextPaycheckDate).toBe("2026-11-20");
+    expect(chkToday.nextPaycheckAmount).toBe(2500);
     expect(chkToday.waitRunwayMinChecking).toBeGreaterThan(0);
     expect(chkToday.comparisonPoints.length).toBe(31);
     expect(chkToday.recoveryMonths).toBeCloseTo(1.1, 1);
+
+    // Truly risky only when even combined Checking + Savings cannot cover it
+    const trulyRisky = simulateWhatIfScenario({
+      ...baseInput,
+      safeToSpend: {
+        ...baseInput.safeToSpend,
+        liquidCash: 1800,
+        savingsCash: 0,
+        safeToSpend: 1800,
+      },
+      emergencyRunway: {
+        ...baseInput.emergencyRunway,
+        liquidCash: 1800,
+        monthsTotalRunway: 0.5,
+      },
+      paymentMethod: "checking",
+    });
+    expect(trulyRisky.verdict).toBe("risky");
+    expect(trulyRisky.checkingTransferNeeded).toBe(0);
 
     const chkWait = simulateWhatIfScenario({
       ...baseInput,
@@ -2921,6 +2942,7 @@ describe("Cash Yield, Backup/Restore, Schedule History, Security & Privacy", () 
       delayUntilNextPaycheck: true,
     });
     expect(chkWait.afterRunwayMinChecking).toBeGreaterThan(0);
+    expect(chkWait.checkingTransferNeeded).toBe(0);
 
     // 2. HYSA keeps Checking untouched, deducts lost 4.5% annual interest ($99)
     const fromSavings = simulateWhatIfScenario({ ...baseInput, paymentMethod: "savings" });

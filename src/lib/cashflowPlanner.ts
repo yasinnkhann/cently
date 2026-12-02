@@ -412,6 +412,8 @@ export interface WhatIfRunwayComparisonPoint {
   label: string;
   beforeChecking: number;
   afterChecking: number;
+  beforeAllCash: number;
+  afterAllCash: number;
 }
 
 export interface WhatIfScenarioResult {
@@ -419,6 +421,7 @@ export interface WhatIfScenarioResult {
   verdict: "comfortable" | "tight" | "risky";
   verdictTitle: string;
   verdictReasons: string[];
+  checkingTransferNeeded: number; // >0 when Checking dips negative but Savings/All Cash covers it cleanly
   beforeSafeToSpend: number;
   afterSafeToSpend: number;
   beforeCheckingSafeToSpend: number;
@@ -426,6 +429,8 @@ export interface WhatIfScenarioResult {
   beforeRunwayMinChecking: number;
   afterRunwayMinChecking: number;
   afterRunwayMinDate: string;
+  beforeRunwayMinAllCash: number;
+  afterRunwayMinAllCash: number;
   beforeEmergencyMonths: number;
   afterEmergencyMonths: number;
   beforeEssentialsMonths: number;
@@ -437,11 +442,13 @@ export interface WhatIfScenarioResult {
   beforeWantsPct: number;
   afterWantsPct: number;
   monthlyCashFlowDelta: number;
+  avgMonthlyNetSurplus: number;
   effectiveMonthlyPaymentAdded: number;
   totalInterestCost: number;
   lostAnnualInterest: number;
   recoveryMonths: number | null;
   nextPaycheckDate: string | null;
+  nextPaycheckAmount: number | null;
   waitRunwayMinChecking: number | null;
   comparisonPoints: WhatIfRunwayComparisonPoint[];
 }
@@ -523,13 +530,14 @@ export function simulateWhatIfScenario(input: WhatIfScenarioInput): WhatIfScenar
     days: 30,
   });
 
-  // Next active paycheck date within the next 30 days (for "Buy Now vs Wait" preview)
+  // Next active paycheck date & amount within the next 30 days (for "Buy Now vs Wait" preview)
   const end30Iso = addDaysIso(input.todayIso, 30);
-  const nextPaycheckDate =
+  const nextPaycheckStream =
     input.recurringIncome
       .filter((s) => s.status === "active" && s.nextExpectedDate > input.todayIso && s.nextExpectedDate <= end30Iso)
-      .map((s) => s.nextExpectedDate)
-      .sort()[0] ?? null;
+      .sort((a, b) => a.nextExpectedDate.localeCompare(b.nextExpectedDate))[0] ?? null;
+  const nextPaycheckDate = nextPaycheckStream?.nextExpectedDate ?? null;
+  const nextPaycheckAmount = nextPaycheckStream ? Number(nextPaycheckStream.lastAmount.toFixed(2)) : null;
 
   const buildHypStreams = (includeOneTimeOnDateIso: string | null) => {
     const hypExpenses = [...input.recurringExpenses];
@@ -707,7 +715,7 @@ export function simulateWhatIfScenario(input: WhatIfScenarioInput): WhatIfScenar
     (beforeCheckingSafeToSpend - checkingSafeToSpendOneTimeDeduction).toFixed(2)
   );
 
-  // Recovery months from monthly net savings surplus
+  // Recovery months from net leftover cash surplus (Income - All Spending)
   const recentCompleted = input.monthlyHistory
     .filter((m) => m.month < input.todayIso.slice(0, 7) && (m.income > 0 || m.spending > 0))
     .slice(-3);
@@ -715,78 +723,104 @@ export function simulateWhatIfScenario(input: WhatIfScenarioInput): WhatIfScenar
     recentCompleted.length > 0
       ? recentCompleted.reduce((s, m) => s + m.net, 0) / recentCompleted.length
       : baseNw.cashSavedAmount;
+  const avgMonthlyNetSurplus = Number(avgHistNet.toFixed(2));
   const effectiveMonthlySurplus = avgHistNet + monthlyCashFlowDelta;
   const recoveryMonths =
     oneTime > 0 && paymentMethod !== "installments" && effectiveMonthlySurplus > 25
       ? Number(Math.min(120, oneTime / effectiveMonthlySurplus).toFixed(1))
       : null;
 
-  // Affordability verdict scoring
+  const checkingTransferNeeded =
+    afterRunway.minCheckingBalance < 0 && afterRunway.minAllCashBalance >= 0
+      ? Math.ceil(Math.abs(afterRunway.minCheckingBalance))
+      : 0;
+
+  // Judge OVERALL affordability using total cash reserves, runway, and net cash flow
+  // (Checking-only timing gaps trigger helpful transfer/wait guidance rather than alarming "Risky" verdicts!)
   const verdictReasons: string[] = [];
   let verdict: "comfortable" | "tight" | "risky" = "comfortable";
 
-  if (afterRunway.minCheckingBalance < 0) {
+  if (afterRunway.minAllCashBalance < 0) {
     verdict = "risky";
     verdictReasons.push(
-      `Checking dips to -$${Math.abs(Math.round(afterRunway.minCheckingBalance)).toLocaleString()} on ${afterRunway.minCheckingDate}`
+      `Exceeds even combined Checking + Savings (short -$${Math.abs(
+        Math.round(afterRunway.minAllCashBalance)
+      ).toLocaleString()} on ${afterRunway.minAllCashDate})`
     );
   }
-  if (afterCheckingSafeToSpend < 0 && beforeCheckingSafeToSpend >= 0 && paymentMethod !== "savings") {
+  if (afterSafeToSpend < 0 && beforeSafeToSpend >= 0) {
     verdict = "risky";
-    verdictReasons.push("Exceeds Safe to Spend Checking buffer after upcoming bills");
+    verdictReasons.push(
+      "Leaves total cash below upcoming bills and credit card balances"
+    );
   }
-  if (baseEmergency.liquidCash > 0 && baseEmergency.avgMonthlySpend > 0 && afterEmergencyMonths < 2.0 && oneTime > 0) {
+  if (
+    baseEmergency.liquidCash > 0 &&
+    baseEmergency.avgMonthlySpend > 0 &&
+    afterEmergencyMonths < 2.0 &&
+    oneTime > 0
+  ) {
     verdict = "risky";
-    verdictReasons.push(`Lowers Emergency Runway to ${afterEmergencyMonths.toFixed(1)} mo (< 2 mo floor)`);
+    verdictReasons.push(
+      `Drops total Emergency Runway to ${afterEmergencyMonths.toFixed(1)} mo (< 2 mo floor)`
+    );
   }
   if (effectiveMonthlySurplus < 0 && monthlyCashFlowDelta < 0) {
     verdict = "risky";
-    verdictReasons.push("Turns monthly cash flow negative");
+    verdictReasons.push("New monthly cost pushes ongoing spending above monthly income");
   }
 
   if (verdict !== "risky") {
-    if (
-      beforeCheckingSafeToSpend >= 250 &&
-      afterCheckingSafeToSpend < 250 &&
-      paymentMethod !== "savings"
-    ) {
+    if (beforeSafeToSpend >= 500 && afterSafeToSpend < 500) {
       verdict = "tight";
-      verdictReasons.push("Leaves under $250 in Safe to Spend cushion");
+      verdictReasons.push("Leaves under $500 of unallocated cash after bills & cards");
     }
     if (baseEmergency.monthsTotalRunway >= 3 && afterEmergencyMonths < 3) {
       verdict = "tight";
-      verdictReasons.push("Drops Emergency Fund Runway below 3.0 months");
+      verdictReasons.push("Drops total Emergency Fund Runway below 3.0 months");
     }
     if (baseNw.income > 0 && baseNw.savingsPct >= 20 && afterNw.savingsPct < 20) {
       verdict = "tight";
-      verdictReasons.push("Brings 50/30/20 savings rate under 20%");
+      verdictReasons.push("Brings 50/30/20 savings rate below 20%");
     }
     if (recoveryMonths !== null && recoveryMonths > 4) {
       verdict = "tight";
-      verdictReasons.push(`Takes ~${recoveryMonths} months of net savings to recover`);
+      verdictReasons.push(
+        `Your total cash rebuilds in ~${recoveryMonths} mo from leftover monthly savings (~$${Math.round(
+          effectiveMonthlySurplus
+        ).toLocaleString()}/mo net)`
+      );
     }
   }
 
   if (verdictReasons.length === 0) {
-    verdictReasons.push(
-      recoveryMonths !== null
-        ? `Cash buffers hold; earns back in ~${recoveryMonths} mo of savings`
-        : "Cash runway, Safe to Spend, and Emergency Fund buffers remain healthy"
-    );
+    if (afterEmergencyMonths >= 3) {
+      verdictReasons.push(
+        `Easily covered: ${afterEmergencyMonths.toFixed(1)} mo Emergency Runway and $${Math.round(
+          Math.max(0, afterSafeToSpend)
+        ).toLocaleString()} free cash remain`
+      );
+    } else {
+      verdictReasons.push("Total cash reserves and ongoing cash flow cover this cleanly");
+    }
   }
 
   const verdictTitle =
     verdict === "comfortable"
-      ? "Comfortable — Fits Your Buffers"
+      ? checkingTransferNeeded > 0
+        ? "Yes, You Can Afford This (Transfer from Savings or Wait for Paycheck)"
+        : "Yes, You Can Easily Afford This"
       : verdict === "tight"
-        ? "Tightens Cushion — Proceed Thoughtfully"
-        : "Risky — Strains Checking or Emergency Buffer";
+        ? "Affordable, Though It Tightens Your Cushion"
+        : "Risky — Strains Your Total Cash or Monthly Cash Flow";
 
   const comparisonPoints: WhatIfRunwayComparisonPoint[] = beforeRunway.points.map((bp, i) => ({
     date: bp.date,
     label: bp.label,
     beforeChecking: bp.checkingBalance,
     afterChecking: afterRunway.points[i]?.checkingBalance ?? bp.checkingBalance,
+    beforeAllCash: bp.allCashBalance,
+    afterAllCash: afterRunway.points[i]?.allCashBalance ?? bp.allCashBalance,
   }));
 
   return {
@@ -794,6 +828,7 @@ export function simulateWhatIfScenario(input: WhatIfScenarioInput): WhatIfScenar
     verdict,
     verdictTitle,
     verdictReasons,
+    checkingTransferNeeded,
     beforeSafeToSpend,
     afterSafeToSpend,
     beforeCheckingSafeToSpend,
@@ -801,6 +836,8 @@ export function simulateWhatIfScenario(input: WhatIfScenarioInput): WhatIfScenar
     beforeRunwayMinChecking: beforeRunway.minCheckingBalance,
     afterRunwayMinChecking: afterRunway.minCheckingBalance,
     afterRunwayMinDate: afterRunway.minCheckingDate,
+    beforeRunwayMinAllCash: beforeRunway.minAllCashBalance,
+    afterRunwayMinAllCash: afterRunway.minAllCashBalance,
     beforeEmergencyMonths: baseEmergency.monthsTotalRunway,
     afterEmergencyMonths,
     beforeEssentialsMonths: baseEmergency.monthsEssentialsRunway,
@@ -812,11 +849,13 @@ export function simulateWhatIfScenario(input: WhatIfScenarioInput): WhatIfScenar
     beforeWantsPct: baseNw.wantsPct,
     afterWantsPct: afterNw.wantsPct,
     monthlyCashFlowDelta,
+    avgMonthlyNetSurplus,
     effectiveMonthlyPaymentAdded: effectiveSpendDelta,
     totalInterestCost,
     lostAnnualInterest,
     recoveryMonths,
     nextPaycheckDate,
+    nextPaycheckAmount,
     waitRunwayMinChecking,
     comparisonPoints,
   };

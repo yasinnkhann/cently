@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
+  ArrowRightLeft,
   Calculator,
   CalendarClock,
   CheckCircle2,
@@ -88,9 +89,9 @@ const PAYMENT_OPTIONS: Array<{
   hint: string;
   icon: typeof Wallet;
 }> = [
-  { id: "checking", label: "Checking", hint: "Pays cash today", icon: Wallet },
-  { id: "savings", label: "HYSA / Cash", hint: "Preserves checking", icon: Landmark },
-  { id: "credit_card", label: "Credit Card", hint: "Next statement due", icon: CreditCard },
+  { id: "checking", label: "Checking", hint: "Pays from checking today", icon: Wallet },
+  { id: "savings", label: "Savings / HYSA", hint: "Uses savings reserve", icon: Landmark },
+  { id: "credit_card", label: "Credit Card", hint: "Paid on next due date", icon: CreditCard },
   { id: "installments", label: "Monthly Plan", hint: "Split over months", icon: Layers },
 ];
 
@@ -107,9 +108,20 @@ export default function WhatIfSimulator({
   onClose,
 }: WhatIfSimulatorProps) {
   const { formatMoney } = useMoney();
-  const [optA, setOptA] = useState<ScenarioDraft>(DEFAULT_OPTION_A);
+
+  // Default to Savings if user keeps most cash in Savings & Checking < $1500
+  const preferSavingsDefault =
+    safeToSpend.savingsCash >= 5000 && safeToSpend.checkingCash < 1500;
+
+  const [optA, setOptA] = useState<ScenarioDraft>(() => ({
+    ...DEFAULT_OPTION_A,
+    paymentMethod: preferSavingsDefault ? "savings" : "checking",
+  }));
   const [optB, setOptB] = useState<ScenarioDraft>(DEFAULT_OPTION_B);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [chartScope, setChartScope] = useState<"checking" | "all_cash">(() =>
+    preferSavingsDefault ? "all_cash" : "checking"
+  );
 
   const todayIso = useMemo(() => getLocalIsoDate(), []);
 
@@ -172,6 +184,8 @@ export default function WhatIfSimulator({
     ]
   );
 
+  const defaultCashMethod: WhatIfPaymentMethod = preferSavingsDefault ? "savings" : "checking";
+
   const presets: Array<{ label: string; patch: Partial<ScenarioDraft> }> = [
     {
       label: "$2,500 Trip",
@@ -180,7 +194,7 @@ export default function WhatIfSimulator({
         monthlySpendStr: "0",
         monthlyIncomeStr: "0",
         spendBucket: "wants",
-        paymentMethod: "checking",
+        paymentMethod: defaultCashMethod,
         delayUntilNextPaycheck: false,
       },
     },
@@ -191,7 +205,7 @@ export default function WhatIfSimulator({
         monthlySpendStr: "450",
         monthlyIncomeStr: "0",
         spendBucket: "needs",
-        paymentMethod: "checking",
+        paymentMethod: defaultCashMethod,
         delayUntilNextPaycheck: false,
       },
     },
@@ -224,21 +238,18 @@ export default function WhatIfSimulator({
   const verdictStyles =
     result.verdict === "comfortable"
       ? {
-          wrap: "bg-emerald-50/80 border-emerald-200 text-emerald-950",
-          badge: "bg-emerald-600 text-white",
+          wrap: "bg-emerald-50/85 border-emerald-200 text-emerald-950",
           icon: CheckCircle2,
           iconClass: "text-emerald-600",
         }
       : result.verdict === "tight"
         ? {
-            wrap: "bg-amber-50/80 border-amber-200 text-amber-950",
-            badge: "bg-amber-600 text-white",
+            wrap: "bg-amber-50/85 border-amber-200 text-amber-950",
             icon: AlertTriangle,
             iconClass: "text-amber-600",
           }
         : {
-            wrap: "bg-rose-50/80 border-rose-200 text-rose-950",
-            badge: "bg-rose-600 text-white",
+            wrap: "bg-rose-50/85 border-rose-200 text-rose-950",
             icon: ShieldAlert,
             iconClass: "text-rose-600",
           };
@@ -257,7 +268,7 @@ export default function WhatIfSimulator({
               &ldquo;Can I Afford This?&rdquo; Decision Co-Pilot
             </h3>
             <p className="text-[11px] text-slate-500">
-              Test cash vs. card vs. monthly financing &amp; paycheck timing against your live buffers
+              Checks your total cash ({formatMoney(safeToSpend.liquidCash, { decimals: 0 })} across Checking + Savings), upcoming bills &amp; Emergency Runway
             </p>
           </div>
         </div>
@@ -291,6 +302,7 @@ export default function WhatIfSimulator({
               setOptA({
                 ...DEFAULT_OPTION_A,
                 oneTimeStr: "0",
+                paymentMethod: defaultCashMethod,
               });
               setCompareOpen(false);
             }}
@@ -321,7 +333,10 @@ export default function WhatIfSimulator({
           <button
             key={p.label}
             type="button"
-            onClick={() => setOptA((prev) => ({ ...prev, ...p.patch }))}
+            onClick={() => {
+              setOptA((prev) => ({ ...prev, ...p.patch }));
+              if (p.patch.paymentMethod === "savings") setChartScope("all_cash");
+            }}
             className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-violet-50 hover:text-violet-700 text-slate-700 transition-colors cursor-pointer"
           >
             {p.label}
@@ -330,53 +345,90 @@ export default function WhatIfSimulator({
       </div>
 
       {/* Verdict Banner */}
-      <div className={`p-3.5 rounded-xl border flex flex-wrap items-start justify-between gap-3 ${verdictStyles.wrap}`}>
-        <div className="flex items-start gap-2.5 min-w-0">
-          <VerdictIcon className={`w-5 h-5 shrink-0 mt-0.5 ${verdictStyles.iconClass}`} />
-          <div className="space-y-0.5 text-xs">
-            <div className="font-bold flex items-center gap-2 flex-wrap">
-              <span>{result.verdictTitle}</span>
-              {result.recoveryMonths !== null ? (
-                <span className="px-2 py-0.5 rounded-full bg-white/80 border border-current/15 font-mono text-[10px] font-semibold">
-                  ~{result.recoveryMonths} mo to recover
-                </span>
-              ) : null}
+      <div className={`p-3.5 rounded-xl border space-y-2.5 ${verdictStyles.wrap}`}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <VerdictIcon className={`w-5 h-5 shrink-0 mt-0.5 ${verdictStyles.iconClass}`} />
+            <div className="space-y-1 text-xs">
+              <div className="font-bold flex items-center gap-2 flex-wrap">
+                <span>{result.verdictTitle}</span>
+                {result.recoveryMonths !== null && result.avgMonthlyNetSurplus > 25 ? (
+                  <span
+                    className="px-2 py-0.5 rounded-full bg-white/85 border border-current/15 font-mono text-[10px] font-semibold"
+                    title="Time for your unspent leftover monthly cash (Income minus all spending) to rebuild this amount"
+                  >
+                    Leftover savings rebuilds it in ~{result.recoveryMonths} mo ({formatMoney(result.avgMonthlyNetSurplus, { decimals: 0 })}/mo net)
+                  </span>
+                ) : null}
+              </div>
+              <ul className="text-[11px] opacity-90 space-y-0.5">
+                {result.verdictReasons.map((r) => (
+                  <li key={r}>• {r}</li>
+                ))}
+                {result.nextPaycheckDate && result.nextPaycheckAmount ? (
+                  <li>
+                    • Next paycheck: {formatShortDate(result.nextPaycheckDate)} (+
+                    {formatMoney(result.nextPaycheckAmount, { decimals: 0 })}) refills Checking
+                  </li>
+                ) : null}
+              </ul>
             </div>
-            <ul className="text-[11px] opacity-90 space-y-0.5">
-              {result.verdictReasons.map((r) => (
-                <li key={r}>• {r}</li>
-              ))}
-            </ul>
           </div>
         </div>
 
-        {/* Buy Today vs Wait Until Next Paycheck hint */}
-        {result.nextPaycheckDate &&
-        optA.paymentMethod === "checking" &&
-        Number(optA.oneTimeStr) > 0 &&
-        (result.waitRunwayMinChecking !== null || optA.delayUntilNextPaycheck) ? (
-          <button
-            type="button"
-            onClick={() =>
-              setOptA((prev) => ({
-                ...prev,
-                delayUntilNextPaycheck: !prev.delayUntilNextPaycheck,
-              }))
-            }
-            className={`px-3 py-1.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 border cursor-pointer shrink-0 transition-colors ${
-              optA.delayUntilNextPaycheck
-                ? "bg-indigo-600 border-indigo-600 text-white"
-                : "bg-white border-slate-300 text-slate-800 hover:bg-slate-50"
-            }`}
-          >
-            <CalendarClock className="w-3.5 h-3.5" />
-            {optA.delayUntilNextPaycheck
-              ? `Buying on ${formatShortDate(result.nextPaycheckDate)} paycheck ✓`
-              : `Wait til ${formatShortDate(result.nextPaycheckDate)} (Low: ${formatMoney(
-                  result.waitRunwayMinChecking ?? result.afterRunwayMinChecking,
-                  { decimals: 0 }
-                )})`}
-          </button>
+        {/* Helpful Action Strip when Checking alone needs a transfer or paycheck wait */}
+        {(result.checkingTransferNeeded > 0 || optA.delayUntilNextPaycheck) && result.verdict !== "risky" ? (
+          <div className="pt-2 border-t border-emerald-200/70 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="text-slate-700">
+              {optA.delayUntilNextPaycheck && result.nextPaycheckDate
+                ? `Timed for your ${formatShortDate(result.nextPaycheckDate)} paycheck — Checking stays positive.`
+                : `Your Checking alone is ~${formatMoney(result.checkingTransferNeeded, { decimals: 0 })} short before payday, so move cash from Savings or wait:`}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {result.checkingTransferNeeded > 0 && optA.paymentMethod === "checking" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOptA((prev) => ({
+                      ...prev,
+                      paymentMethod: "savings",
+                      delayUntilNextPaycheck: false,
+                    }));
+                    setChartScope("all_cash");
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <ArrowRightLeft className="w-3 h-3" />
+                  Use Savings Reserve
+                </button>
+              ) : null}
+
+              {result.nextPaycheckDate && optA.paymentMethod === "checking" ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOptA((prev) => ({
+                      ...prev,
+                      delayUntilNextPaycheck: !prev.delayUntilNextPaycheck,
+                    }))
+                  }
+                  className={`px-2.5 py-1 rounded-lg font-medium inline-flex items-center gap-1 border cursor-pointer transition-colors ${
+                    optA.delayUntilNextPaycheck
+                      ? "bg-indigo-600 border-indigo-600 text-white"
+                      : "bg-white border-slate-300 text-slate-800 hover:bg-slate-50"
+                  }`}
+                >
+                  <CalendarClock className="w-3 h-3" />
+                  {optA.delayUntilNextPaycheck
+                    ? `Paying on ${formatShortDate(result.nextPaycheckDate)} ✓`
+                    : `Wait til ${formatShortDate(result.nextPaycheckDate)} (Low: ${formatMoney(
+                        result.waitRunwayMinChecking ?? result.afterRunwayMinChecking,
+                        { decimals: 0 }
+                      )})`}
+                </button>
+              ) : null}
+            </div>
+          </div>
         ) : null}
       </div>
 
@@ -389,13 +441,15 @@ export default function WhatIfSimulator({
             <button
               key={pm.id}
               type="button"
-              onClick={() =>
+              onClick={() => {
                 setOptA((prev) => ({
                   ...prev,
                   paymentMethod: pm.id,
                   delayUntilNextPaycheck: pm.id === "checking" ? prev.delayUntilNextPaycheck : false,
-                }))
-              }
+                }));
+                if (pm.id === "savings") setChartScope("all_cash");
+                else if (pm.id === "checking") setChartScope("checking");
+              }}
               className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                 active
                   ? "bg-violet-50/90 border-violet-400 text-violet-950 shadow-2xs"
@@ -521,13 +575,40 @@ export default function WhatIfSimulator({
         </div>
       ) : null}
 
-      {/* 30-Day Checking Runway Comparison Chart */}
+      {/* 30-Day Cash Trajectory Chart (Checking vs All Cash toggle) */}
       {result.comparisonPoints.length > 1 ? (
         <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/90 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <span className="font-semibold text-slate-800">
-              30-Day Checking Trajectory (Before vs. After)
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-slate-800">
+                30-Day Cash Trajectory
+              </span>
+              <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => setChartScope("all_cash")}
+                  className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                    chartScope === "all_cash"
+                      ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                      : "text-slate-600"
+                  }`}
+                >
+                  All Cash
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartScope("checking")}
+                  className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                    chartScope === "checking"
+                      ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                      : "text-slate-600"
+                  }`}
+                >
+                  Checking Only
+                </button>
+              </div>
+            </div>
+
             <div className="flex items-center gap-3 text-[10px] text-slate-500">
               <span className="inline-flex items-center gap-1">
                 <span className="w-3 border-t-2 border-dashed border-slate-400" />
@@ -536,7 +617,11 @@ export default function WhatIfSimulator({
               <span className="inline-flex items-center gap-1">
                 <span
                   className={`w-3 border-t-2 ${
-                    result.afterRunwayMinChecking < 0 ? "border-rose-500" : "border-violet-600"
+                    (chartScope === "all_cash"
+                      ? result.afterRunwayMinAllCash
+                      : result.afterRunwayMinChecking) < 0
+                      ? "border-rose-500"
+                      : "border-violet-600"
                   }`}
                 />
                 After Decision
@@ -546,7 +631,11 @@ export default function WhatIfSimulator({
 
           {(() => {
             const pts = result.comparisonPoints;
-            const vals = pts.flatMap((p) => [p.beforeChecking, p.afterChecking]);
+            const vals = pts.flatMap((p) =>
+              chartScope === "all_cash"
+                ? [p.beforeAllCash, p.afterAllCash]
+                : [p.beforeChecking, p.afterChecking]
+            );
             const minV = Math.min(0, ...vals);
             const maxV = Math.max(100, ...vals);
             const span = Math.max(1, maxV - minV);
@@ -554,76 +643,91 @@ export default function WhatIfSimulator({
             const h = 74;
             const toX = (i: number) => (i / Math.max(1, pts.length - 1)) * w;
             const toY = (v: number) => h - 6 - ((v - minV) / span) * (h - 12);
-            const beforePath = pts.map((p, i) => `${toX(i).toFixed(1)},${toY(p.beforeChecking).toFixed(1)}`).join(" ");
-            const afterPath = pts.map((p, i) => `${toX(i).toFixed(1)},${toY(p.afterChecking).toFixed(1)}`).join(" ");
+            const beforePath = pts
+              .map(
+                (p, i) =>
+                  `${toX(i).toFixed(1)},${toY(
+                    chartScope === "all_cash" ? p.beforeAllCash : p.beforeChecking
+                  ).toFixed(1)}`
+              )
+              .join(" ");
+            const afterPath = pts
+              .map(
+                (p, i) =>
+                  `${toX(i).toFixed(1)},${toY(
+                    chartScope === "all_cash" ? p.afterAllCash : p.afterChecking
+                  ).toFixed(1)}`
+              )
+              .join(" ");
             const zeroY = toY(0);
+            const displayedMin =
+              chartScope === "all_cash"
+                ? result.afterRunwayMinAllCash
+                : result.afterRunwayMinChecking;
 
             return (
-              <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-20 overflow-visible">
-                {minV < 0 ? (
-                  <line
-                    x1="0"
-                    x2={w}
-                    y1={zeroY}
-                    y2={zeroY}
-                    stroke="#fda4af"
-                    strokeDasharray="3 3"
-                    strokeWidth="1"
+              <>
+                <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-20 overflow-visible">
+                  {minV < 0 ? (
+                    <line
+                      x1="0"
+                      x2={w}
+                      y1={zeroY}
+                      y2={zeroY}
+                      stroke="#fda4af"
+                      strokeDasharray="3 3"
+                      strokeWidth="1"
+                    />
+                  ) : null}
+                  <polyline
+                    fill="none"
+                    stroke="#94a3b8"
+                    strokeWidth="1.75"
+                    strokeDasharray="4 3"
+                    points={beforePath}
                   />
-                ) : null}
-                <polyline
-                  fill="none"
-                  stroke="#94a3b8"
-                  strokeWidth="1.75"
-                  strokeDasharray="4 3"
-                  points={beforePath}
-                />
-                <polyline
-                  fill="none"
-                  stroke={result.afterRunwayMinChecking < 0 ? "#e11d48" : "#7c3aed"}
-                  strokeWidth="2.25"
-                  points={afterPath}
-                />
-              </svg>
+                  <polyline
+                    fill="none"
+                    stroke={displayedMin < 0 ? "#e11d48" : "#7c3aed"}
+                    strokeWidth="2.25"
+                    points={afterPath}
+                  />
+                </svg>
+
+                <div className="flex items-center justify-between text-[10px] font-mono text-slate-500">
+                  <span>{pts[0]?.label}</span>
+                  <span>
+                    30d Low ({chartScope === "all_cash" ? "All Cash" : "Checking"}):{" "}
+                    <strong className={displayedMin < 0 ? "text-rose-600" : "text-slate-900"}>
+                      {formatMoney(displayedMin, { decimals: 0 })}
+                    </strong>
+                  </span>
+                  <span>{pts[pts.length - 1]?.label}</span>
+                </div>
+              </>
             );
           })()}
-
-          <div className="flex items-center justify-between text-[10px] font-mono text-slate-500">
-            <span>{result.comparisonPoints[0]?.label}</span>
-            <span>
-              Low:{" "}
-              <strong
-                className={
-                  result.afterRunwayMinChecking < 0 ? "text-rose-600" : "text-slate-900"
-                }
-              >
-                {formatMoney(result.afterRunwayMinChecking, { decimals: 0 })}
-              </strong>{" "}
-              ({formatShortDate(result.afterRunwayMinDate)})
-            </span>
-            <span>{result.comparisonPoints[result.comparisonPoints.length - 1]?.label}</span>
-          </div>
         </div>
       ) : null}
 
-      {/* Before vs After Impact Cards */}
+      {/* Before vs After Impact Cards (Total Cash Reserve first so Checking-only doesn't mislead!) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
         <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/90 space-y-1">
-          <div className="text-[10px] uppercase text-slate-500">Checking Safe to Spend</div>
+          <div className="text-[10px] uppercase text-slate-500">Total Free Cash (After Bills &amp; Cards)</div>
           <div className="flex items-baseline gap-2 font-mono">
             <span className="text-slate-500 line-through text-xs">
-              {formatMoney(result.beforeCheckingSafeToSpend, { decimals: 0 })}
+              {formatMoney(result.beforeSafeToSpend, { decimals: 0 })}
             </span>
             <span
               className={`text-base font-bold ${
-                result.afterCheckingSafeToSpend >= 0 ? "text-slate-900" : "text-rose-600"
+                result.afterSafeToSpend >= 0 ? "text-emerald-700" : "text-rose-600"
               }`}
             >
-              {formatMoney(result.afterCheckingSafeToSpend, { decimals: 0 })}
+              {formatMoney(result.afterSafeToSpend, { decimals: 0 })}
             </span>
           </div>
           <div className="text-[10px] text-slate-500">
-            All Cash: {formatMoney(result.afterSafeToSpend, { decimals: 0 })}
+            Checking + Savings cushion
           </div>
         </div>
 
@@ -635,16 +739,22 @@ export default function WhatIfSimulator({
             </span>
             <span
               className={`text-base font-bold ${
-                result.afterRunwayMinChecking >= 0 ? "text-emerald-700" : "text-rose-600"
+                result.afterRunwayMinChecking >= 0
+                  ? "text-emerald-700"
+                  : result.checkingTransferNeeded > 0
+                    ? "text-amber-700"
+                    : "text-rose-600"
               }`}
             >
               {formatMoney(result.afterRunwayMinChecking, { decimals: 0 })}
             </span>
           </div>
           <div className="text-[10px] text-slate-500">
-            {result.afterRunwayMinChecking < 0
-              ? `Shortfall on ${formatShortDate(result.afterRunwayMinDate)}`
-              : "Stays positive all month"}
+            {result.checkingTransferNeeded > 0
+              ? `Transfer ${formatMoney(result.checkingTransferNeeded, { decimals: 0 })} from Savings`
+              : result.afterRunwayMinChecking < 0
+                ? `Shortfall on ${formatShortDate(result.afterRunwayMinDate)}`
+                : "Checking stays positive"}
           </div>
         </div>
 
@@ -689,7 +799,7 @@ export default function WhatIfSimulator({
         </div>
       </div>
 
-      {/* Optional Side-by-Side Comparison (Option A vs Option B) */}
+      {/* Side-by-Side Comparison (Option A vs Option B) */}
       {compareOpen && resultB ? (
         <div className="p-4 rounded-xl bg-slate-50 border border-violet-200 space-y-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -760,9 +870,9 @@ export default function WhatIfSimulator({
                 </div>
                 <div className="grid grid-cols-3 gap-2 font-mono text-[11px]">
                   <div>
-                    <div className="text-[9px] font-sans text-slate-500">30d Low</div>
+                    <div className="text-[9px] font-sans text-slate-500">All Cash</div>
                     <div className="font-bold text-slate-900">
-                      {formatMoney(item.r.afterRunwayMinChecking, { decimals: 0 })}
+                      {formatMoney(item.r.afterSafeToSpend, { decimals: 0 })}
                     </div>
                   </div>
                   <div>
