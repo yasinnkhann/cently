@@ -44,6 +44,7 @@ interface WhatIfSimulatorProps {
   recurringIncome: RecurringStream[];
   liabilities?: AccountLiabilityRecord[];
   accounts: AccountRecord[];
+  initialAmount?: number | null;
   onClose?: () => void;
 }
 
@@ -105,6 +106,7 @@ export default function WhatIfSimulator({
   recurringIncome,
   liabilities,
   accounts,
+  initialAmount,
   onClose,
 }: WhatIfSimulatorProps) {
   const { formatMoney } = useMoney();
@@ -113,11 +115,20 @@ export default function WhatIfSimulator({
   const preferSavingsDefault =
     safeToSpend.savingsCash >= 5000 && safeToSpend.checkingCash < 1500;
 
+  const startingAmount =
+    initialAmount !== undefined && initialAmount !== null && initialAmount > 0
+      ? String(Math.round(initialAmount))
+      : DEFAULT_OPTION_A.oneTimeStr;
+
   const [optA, setOptA] = useState<ScenarioDraft>(() => ({
     ...DEFAULT_OPTION_A,
+    oneTimeStr: startingAmount,
     paymentMethod: preferSavingsDefault ? "savings" : "checking",
   }));
-  const [optB, setOptB] = useState<ScenarioDraft>(DEFAULT_OPTION_B);
+  const [optB, setOptB] = useState<ScenarioDraft>(() => ({
+    ...DEFAULT_OPTION_B,
+    oneTimeStr: startingAmount,
+  }));
   const [compareOpen, setCompareOpen] = useState(false);
   const [chartScope, setChartScope] = useState<"checking" | "all_cash">(() =>
     preferSavingsDefault ? "all_cash" : "checking"
@@ -256,9 +267,21 @@ export default function WhatIfSimulator({
   const VerdictIcon = verdictStyles.icon;
 
   return (
-    <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
+    <div className="relative p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
+      {onClose ? (
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close simulator"
+          title="Close (Esc)"
+          className="absolute top-3.5 right-3.5 p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      ) : null}
+
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className={`flex flex-wrap items-center justify-between gap-3 ${onClose ? "pr-9" : ""}`}>
         <div className="flex items-center gap-2.5">
           <div className="w-9 h-9 rounded-xl bg-violet-50 text-violet-700 flex items-center justify-center shrink-0">
             <Calculator className="w-5 h-5" />
@@ -311,15 +334,6 @@ export default function WhatIfSimulator({
             <RotateCcw className="w-3 h-3" />
             Reset
           </button>
-          {onClose ? (
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          ) : null}
         </div>
       </div>
 

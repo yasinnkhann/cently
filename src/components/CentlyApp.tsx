@@ -50,6 +50,7 @@ import {
   SpendingPaceChart,
 } from "@/components/Charts";
 import CommandPalette, { HeaderSearchBar } from "@/components/CommandPalette";
+import AskCentlyPanel from "@/components/AskCentlyPanel";
 import WhatIfSimulator from "@/components/WhatIfSimulator";
 import { useMoney, usePrivacy } from "@/components/PrivacyProvider";
 import PlaidLinkButton from "@/components/PlaidLinkButton";
@@ -82,6 +83,8 @@ export default function CentlyApp({
   const [txTagJump, setTxTagJump] = useState<string | "ALL">("ALL");
   const [txSearchJump, setTxSearchJump] = useState<string>("");
   const [txScopeJump, setTxScopeJump] = useState<"month" | "all" | undefined>(undefined);
+  const [txDateFromJump, setTxDateFromJump] = useState<string>("");
+  const [txDateToJump, setTxDateToJump] = useState<string>("");
   const [txEditIdJump, setTxEditIdJump] = useState<string | null>(null);
   const [txReviewJump, setTxReviewJump] = useState(false);
   const [budgetInspectJump, setBudgetInspectJump] = useState<CategoryName | null>(null);
@@ -92,6 +95,9 @@ export default function CentlyApp({
   const [stsMode, setStsMode] = useState<"all" | "checking">("checking");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [whatIfOpen, setWhatIfOpen] = useState(false);
+  const [whatIfInitialAmount, setWhatIfInitialAmount] = useState<number | null>(null);
+  const [askOpen, setAskOpen] = useState(false);
+  const [askInitialQuestion, setAskInitialQuestion] = useState<string | null>(null);
   const desktopSearchRef = useRef<HTMLInputElement | null>(null);
   const { privacyMode, togglePrivacyMode } = usePrivacy();
   const { formatMoney, redactText } = useMoney();
@@ -111,6 +117,18 @@ export default function CentlyApp({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (!whatIfOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setWhatIfOpen(false);
+        setWhatIfInitialAmount(null);
+      }
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [whatIfOpen]);
 
   useEffect(() => {
     try {
@@ -274,11 +292,23 @@ export default function CentlyApp({
     }
   };
 
+  const openWhatIf = useCallback((amount?: number | null) => {
+    setWhatIfInitialAmount(amount ?? null);
+    setWhatIfOpen(true);
+  }, []);
+
+  const openAsk = useCallback((initialQuestion?: string) => {
+    setAskInitialQuestion(initialQuestion?.trim() ? initialQuestion.trim() : null);
+    setAskOpen(true);
+  }, []);
+
   const jumpToTransactions = useCallback(
     (opts?: {
       category?: CategoryName | "ALL";
       tag?: string | "ALL";
       search?: string;
+      dateFrom?: string;
+      dateTo?: string;
       scope?: "month" | "all";
       openTxId?: string | null;
       openReview?: boolean;
@@ -286,6 +316,8 @@ export default function CentlyApp({
       setTxCategoryJump(opts?.category ?? "ALL");
       setTxTagJump(opts?.tag ?? "ALL");
       setTxSearchJump(opts?.search ?? "");
+      setTxDateFromJump(opts?.dateFrom ?? "");
+      setTxDateToJump(opts?.dateTo ?? "");
       setTxScopeJump(opts?.scope);
       setTxEditIdJump(opts?.openTxId ?? null);
       setTxReviewJump(Boolean(opts?.openReview));
@@ -300,6 +332,8 @@ export default function CentlyApp({
       if (txCategoryJump !== "ALL") setTxCategoryJump("ALL");
       if (txTagJump !== "ALL") setTxTagJump("ALL");
       if (txSearchJump !== "") setTxSearchJump("");
+      if (txDateFromJump !== "") setTxDateFromJump("");
+      if (txDateToJump !== "") setTxDateToJump("");
       if (txScopeJump !== undefined) setTxScopeJump(undefined);
       if (txEditIdJump !== null) setTxEditIdJump(null);
       if (txReviewJump) setTxReviewJump(false);
@@ -315,6 +349,8 @@ export default function CentlyApp({
     txCategoryJump,
     txTagJump,
     txSearchJump,
+    txDateFromJump,
+    txDateToJump,
     txScopeJump,
     txEditIdJump,
     txReviewJump,
@@ -443,7 +479,16 @@ export default function CentlyApp({
           <div className="flex items-center gap-1.5 lg:hidden">
             <button
               type="button"
-              onClick={() => setWhatIfOpen(true)}
+              onClick={() => openAsk()}
+              className="p-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 cursor-pointer"
+              title="Ask Cently"
+              aria-label="Open Ask Cently"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => openWhatIf()}
               className="p-2 rounded-lg bg-slate-100 hover:bg-violet-50 text-slate-700 hover:text-violet-700 cursor-pointer"
               title="Can I Afford This? What-If Simulator"
               aria-label="Open What-If Simulator"
@@ -664,7 +709,8 @@ export default function CentlyApp({
               liveItemsCount={liveItemsCount}
               onTogglePrivacy={togglePrivacyMode}
               onSyncAll={() => void handleSyncAll()}
-              onOpenWhatIf={() => setWhatIfOpen(true)}
+              onOpenWhatIf={() => openWhatIf()}
+              onOpenAsk={openAsk}
               onNavigateTab={(tab) => setActiveTab(tab)}
               onInspectBudget={(cat) => {
                 setBudgetInspectJump(cat);
@@ -682,7 +728,18 @@ export default function CentlyApp({
           <div className="hidden sm:flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setWhatIfOpen(true)}
+              onClick={() => openAsk()}
+              className="px-2.5 py-1.5 rounded-xl border bg-white shadow-2xs hover:bg-emerald-50 hover:border-emerald-300 border-slate-200 text-slate-700 hover:text-emerald-700 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              title="Ask Cently about your spending, bills & trends"
+              aria-label="Ask Cently"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Ask</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openWhatIf()}
               className="p-2 rounded-xl border bg-white shadow-2xs hover:bg-violet-50 hover:border-violet-300 border-slate-200 text-slate-600 hover:text-violet-700 inline-flex items-center justify-center cursor-pointer transition-colors"
               title="What-If Purchase & Income Simulator"
               aria-label="What-If Simulator"
@@ -1539,6 +1596,8 @@ export default function CentlyApp({
               initialCategoryFilter={txCategoryJump}
               initialTagFilter={txTagJump}
               initialSearchFilter={txSearchJump}
+              initialDateFrom={txDateFromJump}
+              initialDateTo={txDateToJump}
               initialScope={txScopeJump}
               initialEditTxId={txEditIdJump}
               initialReviewOpen={txReviewJump}
@@ -1667,7 +1726,10 @@ export default function CentlyApp({
       {whatIfOpen ? (
         <div
           className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setWhatIfOpen(false)}
+          onClick={() => {
+            setWhatIfOpen(false);
+            setWhatIfInitialAmount(null);
+          }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1683,11 +1745,26 @@ export default function CentlyApp({
               recurringIncome={data.recurringIncome}
               liabilities={data.liabilities}
               accounts={data.accounts}
-              onClose={() => setWhatIfOpen(false)}
+              initialAmount={whatIfInitialAmount}
+              onClose={() => {
+                setWhatIfOpen(false);
+                setWhatIfInitialAmount(null);
+              }}
             />
           </div>
         </div>
       ) : null}
+
+      {/* Ask Cently Slide-Out Assistant */}
+      <AskCentlyPanel
+        open={askOpen}
+        initialQuestion={askInitialQuestion}
+        onConsumeInitialQuestion={() => setAskInitialQuestion(null)}
+        data={data}
+        onClose={() => setAskOpen(false)}
+        onJumpTransactions={(opts) => jumpToTransactions(opts)}
+        onOpenWhatIf={(amount) => openWhatIf(amount)}
+      />
 
       {/* Command Palette (Cmd+K) */}
       <CommandPalette
@@ -1699,7 +1776,8 @@ export default function CentlyApp({
         liveItemsCount={liveItemsCount}
         onTogglePrivacy={togglePrivacyMode}
         onSyncAll={() => void handleSyncAll()}
-        onOpenWhatIf={() => setWhatIfOpen(true)}
+        onOpenWhatIf={() => openWhatIf()}
+        onOpenAsk={openAsk}
         onNavigateTab={(tab) => setActiveTab(tab)}
         onInspectBudget={(cat) => {
           setBudgetInspectJump(cat);

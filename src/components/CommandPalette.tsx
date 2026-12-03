@@ -37,7 +37,7 @@ interface CommandItem {
   subtitle?: string;
   badge?: string;
   keywords?: string;
-  icon: "nav" | "action" | "account" | "category" | "merchant" | "tx" | "goal" | "bill";
+  icon: "nav" | "action" | "ask" | "account" | "category" | "merchant" | "tx" | "goal" | "bill";
   run: () => void;
 }
 
@@ -49,11 +49,14 @@ export interface GlobalSearchProps {
   onTogglePrivacy: () => void;
   onSyncAll: () => void;
   onOpenWhatIf?: () => void;
+  onOpenAsk?: (initialQuestion?: string) => void;
   onNavigateTab: (tab: CommandTabId) => void;
   onInspectBudget: (category: CategoryName) => void;
   onJumpTransactions: (opts: {
     category?: CategoryName;
     search?: string;
+    dateFrom?: string;
+    dateTo?: string;
     scope?: "month" | "all";
     openTxId?: string;
     openReview?: boolean;
@@ -70,6 +73,7 @@ function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
     onTogglePrivacy,
     onSyncAll,
     onOpenWhatIf,
+    onOpenAsk,
     onNavigateTab,
     onInspectBudget,
     onJumpTransactions,
@@ -78,7 +82,22 @@ function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
   const { formatMoney } = useMoney();
 
   return useMemo<CommandItem[]>(() => {
-    const list: CommandItem[] = [
+    const list: CommandItem[] = [];
+
+    if (onOpenAsk) {
+      list.push({
+        id: "action-ask",
+        section: "Quick Actions",
+        title: "Ask Cently a Financial Question",
+        subtitle: "Instant answers on spending, bills, comparisons & more",
+        badge: "Ask",
+        keywords: "ask ai question chat spend why compare coach",
+        icon: "ask",
+        run: () => onOpenAsk(),
+      });
+    }
+
+    list.push(
       {
         id: "action-privacy",
         section: "Quick Actions",
@@ -100,8 +119,8 @@ function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
         run: () => {
           window.location.href = "/api/backup";
         },
-      },
-    ];
+      }
+    );
 
     if (onOpenWhatIf) {
       list.push({
@@ -251,6 +270,7 @@ function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
     onTogglePrivacy,
     onSyncAll,
     onOpenWhatIf,
+    onOpenAsk,
     onNavigateTab,
     onInspectBudget,
     onJumpTransactions,
@@ -258,20 +278,50 @@ function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
   ]);
 }
 
-function filterSearchItems(allItems: CommandItem[], query: string): CommandItem[] {
+function isQuestionLike(query: string): boolean {
   const q = query.trim().toLowerCase();
+  if (q.endsWith("?")) return true;
+  return /^(how|what|why|when|where|who|which|can i|could i|should i|am i|do i|did i|is my|are my|compare|biggest|largest|top \d|upcoming bills)\b/.test(
+    q
+  );
+}
+
+function filterSearchItems(
+  allItems: CommandItem[],
+  query: string,
+  onOpenAsk?: (initialQuestion?: string) => void
+): CommandItem[] {
+  const trimmed = query.trim();
+  const q = trimmed.toLowerCase();
   if (!q) {
     return allItems
       .filter((i) => i.section === "Quick Actions" || i.section === "Views")
       .slice(0, 10);
   }
   const tokens = q.split(/\s+/).filter(Boolean);
-  return allItems
+  const matches = allItems
     .filter((item) => {
       const hay = `${item.section} ${item.title} ${item.subtitle ?? ""} ${item.keywords ?? ""}`.toLowerCase();
       return tokens.every((tok) => hay.includes(tok));
     })
-    .slice(0, 12);
+    .slice(0, 11);
+
+  if (onOpenAsk && trimmed.length >= 2) {
+    const askItem: CommandItem = {
+      id: "ask-cently-query",
+      section: "Ask Cently",
+      title: `Ask Cently: "${trimmed}"`,
+      subtitle: "Get an instant answer from your transactions & balances",
+      badge: "Ask",
+      icon: "ask",
+      run: () => onOpenAsk(trimmed),
+    };
+    if (isQuestionLike(q) || matches.length === 0) {
+      return [askItem, ...matches];
+    }
+    return [...matches, askItem];
+  }
+  return matches;
 }
 
 function SearchItemIcon({ item, privacyMode }: { item: CommandItem; privacyMode: boolean }) {
@@ -286,6 +336,8 @@ function SearchItemIcon({ item, privacyMode }: { item: CommandItem; privacyMode:
   if (item.id === "action-backup") return <Download className="w-3.5 h-3.5 text-indigo-600" />;
   if (item.id === "action-review") return <Sparkles className="w-3.5 h-3.5 text-amber-600" />;
   switch (item.icon) {
+    case "ask":
+      return <Sparkles className="w-3.5 h-3.5 text-emerald-600" />;
     case "nav":
       return <LayoutDashboard className="w-3.5 h-3.5 text-emerald-600" />;
     case "account":
@@ -385,7 +437,10 @@ export function HeaderSearchBar({
   const activeRef = inputRef ?? localInputRef;
 
   const allItems = useSearchIndex(props);
-  const filtered = useMemo(() => filterSearchItems(allItems, query), [allItems, query]);
+  const filtered = useMemo(
+    () => filterSearchItems(allItems, query, props.onOpenAsk),
+    [allItems, query, props.onOpenAsk]
+  );
 
   useEffect(() => {
     setSelectedIdx(0);
@@ -445,7 +500,7 @@ export function HeaderSearchBar({
               activeRef.current?.blur();
             }
           }}
-          placeholder="Search transactions, merchants, budgets..."
+          placeholder="Search or ask a question (e.g. Uber since Aug)…"
           className="flex-1 min-w-0 bg-transparent text-xs text-slate-900 placeholder-slate-400 outline-none"
         />
         {query ? (
@@ -499,7 +554,10 @@ export default function CommandPalette({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const allItems = useSearchIndex(props);
-  const filtered = useMemo(() => filterSearchItems(allItems, query), [allItems, query]);
+  const filtered = useMemo(
+    () => filterSearchItems(allItems, query, props.onOpenAsk),
+    [allItems, query, props.onOpenAsk]
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -549,7 +607,7 @@ export default function CommandPalette({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search transactions, merchants, budgets..."
+            placeholder="Search or ask a question (e.g. Uber since Aug)…"
             className="flex-1 text-sm text-slate-900 placeholder-slate-400 outline-none bg-transparent"
           />
           <button

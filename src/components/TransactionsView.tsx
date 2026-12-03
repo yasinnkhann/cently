@@ -60,6 +60,8 @@ interface TransactionsViewProps {
   initialTagFilter?: string | "ALL";
   initialSearchFilter?: string;
   initialScope?: "month" | "all";
+  initialDateFrom?: string;
+  initialDateTo?: string;
   initialEditTxId?: string | null;
   initialReviewOpen?: boolean;
   onConsumeInitialEditTx?: () => void;
@@ -100,6 +102,8 @@ export default function TransactionsView({
   initialTagFilter = "ALL",
   initialSearchFilter = "",
   initialScope,
+  initialDateFrom = "",
+  initialDateTo = "",
   initialEditTxId = null,
   initialReviewOpen = false,
   onConsumeInitialEditTx,
@@ -118,11 +122,13 @@ export default function TransactionsView({
   const [categoryFilter, setCategoryFilter] = useState<CategoryName | "ALL">(initialCategoryFilter);
   const [accountFilter, setAccountFilter] = useState<string>("ALL");
   const [tagFilter, setTagFilter] = useState<string>(initialTagFilter);
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const [dateFrom, setDateFrom] = useState(initialDateFrom);
+  const [dateTo, setDateTo] = useState(initialDateTo);
   const [minAmount, setMinAmount] = useState("");
   const [maxAmount, setMaxAmount] = useState("");
-  const [rangeFiltersOpen, setRangeFiltersOpen] = useState(false);
+  const [rangeFiltersOpen, setRangeFiltersOpen] = useState(
+    Boolean(initialDateFrom || initialDateTo)
+  );
   const [page, setPage] = useState(1);
   const pageSize = 50;
 
