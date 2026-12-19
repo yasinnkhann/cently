@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Repeat,
   Search,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -65,6 +66,7 @@ function TabLoadingFallback() {
 }
 
 const AskCentlyPanel = dynamic(() => import("@/components/AskCentlyPanel"), { ssr: false });
+const SettingsDrawer = dynamic(() => import("@/components/SettingsDrawer"), { ssr: false });
 const WhatIfSimulator = dynamic(() => import("@/components/WhatIfSimulator"), { ssr: false });
 const TransactionsView = dynamic(() => import("@/components/TransactionsView"), {
   loading: TabLoadingFallback,
@@ -126,6 +128,7 @@ export default function CentlyApp({
   const [whatIfInitialAmount, setWhatIfInitialAmount] = useState<number | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   const [askInitialQuestion, setAskInitialQuestion] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const desktopSearchRef = useRef<HTMLInputElement | null>(null);
   const { privacyMode, togglePrivacyMode } = usePrivacy();
   const { formatMoney, redactText } = useMoney();
@@ -610,6 +613,15 @@ export default function CentlyApp({
                 <RefreshCw className={`w-3.5 h-3.5 ${syncingAll ? "animate-spin" : ""}`} />
               </button>
             ) : null}
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+              title="Settings, Alerts & Backups"
+              aria-label="Open Settings"
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
             <div className="sm:hidden">
               <PlaidLinkButton
                 configured={data.plaidStatus.configured}
@@ -620,8 +632,8 @@ export default function CentlyApp({
                 }}
                 onError={(msg) => notify(msg, "error")}
                 onNeedsSetup={() => {
-                  navigateTab("accounts");
-                  notify("Follow the 2-minute Plaid setup guide below to add your keys", "info");
+                  setSettingsOpen(true);
+                  notify("Follow the Plaid setup guide in Settings to add your keys", "info");
                 }}
               />
             </div>
@@ -702,13 +714,14 @@ export default function CentlyApp({
                 {data.plaidStatus.configured ? data.plaidStatus.env : "not set"}
               </strong>
             </span>
-            <span>
-              {data.systemStatus.storageMode === "cloud"
-                ? "Cloud DB"
-                : data.systemStatus.storageMode === "ephemeral"
-                  ? "Ephemeral /tmp"
-                  : "Local SQLite"}
-            </span>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900 font-medium cursor-pointer"
+            >
+              <Settings className="w-3 h-3" />
+              <span>Settings</span>
+            </button>
           </div>
 
           {userEmail ? (
@@ -882,8 +895,8 @@ export default function CentlyApp({
               }}
               onError={(msg) => notify(msg, "error")}
               onNeedsSetup={() => {
-                navigateTab("accounts");
-                notify("Paste your free Plaid keys into .env.local — instructions are right below!", "info");
+                setSettingsOpen(true);
+                notify("Follow the Plaid setup guide in Settings to add your keys", "info");
               }}
             />
           </div>
@@ -965,7 +978,7 @@ export default function CentlyApp({
               </div>
               <button
                 type="button"
-                onClick={() => navigateTab("accounts")}
+                onClick={() => setSettingsOpen(true)}
                 className="text-[11px] text-amber-700 hover:underline font-semibold cursor-pointer"
               >
                 Status →
@@ -1001,7 +1014,7 @@ export default function CentlyApp({
                     notify(`Connected ${s.institutionName} (+${s.added} transactions)`, "success");
                   }}
                   onError={(msg) => notify(msg, "error")}
-                  onNeedsSetup={() => navigateTab("accounts")}
+                  onNeedsSetup={() => setSettingsOpen(true)}
                 />
 
                 <button
@@ -1459,6 +1472,41 @@ export default function CentlyApp({
                 </div>
               ) : null}
 
+              {/* Compact 12-Month Outlook & Payoff Milestone Teaser */}
+              {data.futureForecast && data.futureForecast.points.length >= 12 ? (() => {
+                const pt12 = data.futureForecast.points[11];
+                const delta12 = pt12.endingCash - data.futureForecast.startingCash;
+                const nextMs = data.futureForecast.milestones[0] ?? null;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => navigateTab("reports")}
+                    className="w-full px-4 py-2.5 rounded-2xl bg-white hover:border-emerald-300 shadow-xs border border-slate-200/90 flex flex-wrap items-center justify-between gap-2 text-xs text-left cursor-pointer transition-colors"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <TrendingUp className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="font-semibold text-slate-900">12-mo Outlook ({pt12.label}):</span>
+                      <span
+                        className={`font-mono font-bold ${
+                          delta12 >= 0 ? "text-emerald-700" : "text-rose-600"
+                        }`}
+                      >
+                        {formatMoney(delta12, { signed: true, decimals: 0 })} cash
+                      </span>
+                      {nextMs ? (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-medium">
+                          Next payoff: {nextMs.debtName} · {nextMs.label} (+
+                          {formatMoney(nextMs.freedMonthly, { decimals: 0 })}/mo)
+                        </span>
+                      ) : null}
+                    </div>
+                    <span className="text-[11px] font-semibold text-emerald-700 shrink-0">
+                      Full forecast →
+                    </span>
+                  </button>
+                );
+              })() : null}
+
               {/* Bottom Row: Category Breakdown + Upcoming Bills + Goals + Recent Transactions */}
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
                 {/* Left Col: Category Donut + Goals Mini Card */}
@@ -1802,7 +1850,6 @@ export default function CentlyApp({
           {activeTab === "accounts" ? (
             <AccountsView
               plaidStatus={data.plaidStatus}
-              systemStatus={data.systemStatus}
               items={data.items}
               accounts={data.accounts}
               manualAssets={data.manualAssets}
@@ -1811,11 +1858,11 @@ export default function CentlyApp({
               rothSettings={data.rothSettings}
               investmentInsights={data.investmentInsights}
               liabilities={data.liabilities}
-              notificationSettings={data.notificationSettings}
               netWorth={data.netWorth}
               netWorthHistory={data.netWorthHistory}
               cashYield={data.cashYield}
               creditHealth={data.creditHealth}
+              onOpenSettings={() => setSettingsOpen(true)}
               onRefresh={() => refreshData()}
               onNotify={notify}
             />
@@ -1843,6 +1890,7 @@ export default function CentlyApp({
               safeToSpend={data.safeToSpend}
               emergencyRunway={data.emergencyRunway}
               needsWantsSavings={data.needsWantsSavings}
+              futureForecast={data.futureForecast}
               monthlyHistory={data.monthlyHistory}
               transactions={data.transactions}
               recurringExpenses={data.recurringExpenses}
@@ -1857,6 +1905,18 @@ export default function CentlyApp({
             />
           </div>
         </div>
+      ) : null}
+
+      {/* Settings, Alerts & Backup Drawer */}
+      {settingsOpen ? (
+        <SettingsDrawer
+          plaidStatus={data.plaidStatus}
+          systemStatus={data.systemStatus}
+          notificationSettings={data.notificationSettings}
+          onClose={() => setSettingsOpen(false)}
+          onRefresh={() => refreshData()}
+          onNotify={notify}
+        />
       ) : null}
 
       {/* Ask Cently Slide-Out Assistant */}

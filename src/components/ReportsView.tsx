@@ -921,6 +921,7 @@ export default function ReportsView({
           safeToSpend={safeToSpend}
           emergencyRunway={emergencyRunway}
           needsWantsSavings={monthNeedsWantsSavings ?? activeSplit ?? undefined}
+          futureForecast={futureForecast}
           monthlyHistory={monthlyHistory}
           transactions={transactions}
           recurringExpenses={recurringExpenses}

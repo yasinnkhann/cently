@@ -63,38 +63,54 @@ const ASSET_MIX_COLORS: Record<string, string> = {
   Other: "bg-slate-400",
 };
 
-function formatInvestmentTxLabel(tx: InvestmentTransactionRecord): string {
+export function formatInvestmentTxLabel(tx: Pick<InvestmentTransactionRecord, "name" | "ticker" | "subtype">): string {
   let raw = tx.name.trim();
-  // Strip noisy Fidelity suffixes and prospectus boilerplate
+  let actionPrefix: string | null = null;
+
+  // Strip noisy brokerage suffixes and prospectus boilerplate
   raw = raw
     .replace(/\s*\(Cash\)\s*$/i, "")
     .replace(/\s+PROSPECTUS\s+UNDER\s+SEPARATE\s+COVER\b/gi, "")
     .replace(/\s*\([A-Z]{1,6}\)\s*$/g, "")
     .trim();
 
+  // Strip leading ticker if it will already render in the ticker badge
+  if (tx.ticker) {
+    const escapedTicker = tx.ticker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    raw = raw.replace(new RegExp(`^${escapedTicker}\\s+`, "i"), "").trim();
+  }
+
   // Deduplicate repeated fund names like "FIDELITY 500 INDEX FUND - YOU BOUGHT FIDELITY 500 INDEX FUND"
   const dashIdx = raw.indexOf(" - ");
   if (dashIdx > 0) {
     const prefix = raw.slice(0, dashIdx).trim();
     const suffix = raw.slice(dashIdx + 3).trim();
+
+    if (/^DIVIDEND RECEIVED\b/i.test(suffix)) actionPrefix = "Dividend";
+    else if (/^REINVESTMENT\b/i.test(suffix)) actionPrefix = "Reinvest";
+    else if (/^YOU BOUGHT\b/i.test(suffix)) actionPrefix = "Bought";
+    else if (/^YOU SOLD\b/i.test(suffix)) actionPrefix = "Sold";
+
     const cleanedSuffix = suffix
       .replace(/^YOU BOUGHT\s*/i, "")
       .replace(/^YOU SOLD\s*/i, "")
       .replace(/^DIVIDEND RECEIVED\s*/i, "")
       .replace(/^REINVESTMENT\s*/i, "")
+      .replace(/\s*\([A-Z]{1,6}\)\s*$/g, "")
       .trim();
 
     if (
       cleanedSuffix.toLowerCase() === prefix.toLowerCase() ||
-      cleanedSuffix.toLowerCase().startsWith(prefix.toLowerCase())
+      cleanedSuffix.toLowerCase().startsWith(prefix.toLowerCase()) ||
+      prefix.toLowerCase().startsWith(cleanedSuffix.toLowerCase())
     ) {
       raw = prefix;
-    } else if (/^DIVIDEND RECEIVED/i.test(suffix)) {
-      raw = `${prefix} Dividend`;
-    } else if (/^REINVESTMENT/i.test(suffix)) {
-      raw = `${prefix} Reinvestment`;
+    } else if (actionPrefix) {
+      raw = prefix;
     }
   }
+
+  raw = raw.replace(/\s+/g, " ").trim();
 
   if (raw === raw.toUpperCase() && raw.length > 5) {
     raw = raw
@@ -102,10 +118,14 @@ function formatInvestmentTxLabel(tx: InvestmentTransactionRecord): string {
       .replace(/\b\w/g, (ch) => ch.toUpperCase())
       .replace(/\bIrs\b/g, "IRS")
       .replace(/\bIra\b/g, "IRA")
-      .replace(/\bEtf\b/g, "ETF");
+      .replace(/\bEtf\b/g, "ETF")
+      .replace(/\bAch\b/g, "ACH");
   }
 
-  return raw || tx.name;
+  const label = raw || tx.name;
+  return actionPrefix && !label.toLowerCase().startsWith(actionPrefix.toLowerCase())
+    ? `${actionPrefix} · ${label}`
+    : label;
 }
 
 export default function InvestmentRothSection({

@@ -27,6 +27,7 @@ import type {
   AccountLiabilityRecord,
   AccountRecord,
   EmergencyFundSummary,
+  FutureCashFlowForecast,
   MonthlySummary,
   NeedsWantsSavingsSummary,
   RecurringStream,
@@ -38,6 +39,7 @@ interface WhatIfSimulatorProps {
   safeToSpend: SafeToSpendSummary;
   emergencyRunway?: EmergencyFundSummary;
   needsWantsSavings?: NeedsWantsSavingsSummary;
+  futureForecast?: FutureCashFlowForecast;
   monthlyHistory: MonthlySummary[];
   transactions: TransactionRecord[];
   recurringExpenses: RecurringStream[];
@@ -100,6 +102,7 @@ export default function WhatIfSimulator({
   safeToSpend,
   emergencyRunway,
   needsWantsSavings,
+  futureForecast,
   monthlyHistory,
   transactions,
   recurringExpenses,
@@ -382,6 +385,39 @@ export default function WhatIfSimulator({
                     {formatMoney(result.nextPaycheckAmount, { decimals: 0 })}) refills Checking
                   </li>
                 ) : null}
+                {futureForecast && futureForecast.points.length >= 12 ? (() => {
+                  const pt12 = futureForecast.points[11];
+                  const oneTimeAmt =
+                    optA.paymentMethod === "installments"
+                      ? 0
+                      : Math.max(0, Number(optA.oneTimeStr) || 0);
+                  const monthsOfMonthlyImpact =
+                    optA.paymentMethod === "installments"
+                      ? Math.min(12, Math.max(2, Number(optA.installmentMonthsStr) || 12))
+                      : 12;
+                  const netMonthlyShift = Number(optA.monthlyIncomeStr) || 0;
+                  const recurringSpendShift = Math.max(0, Number(optA.monthlySpendStr) || 0);
+                  const installmentPart = Math.max(
+                    0,
+                    result.effectiveMonthlyPaymentAdded - recurringSpendShift
+                  );
+                  const impact12Mo =
+                    -oneTimeAmt +
+                    (netMonthlyShift - recurringSpendShift) * 12 -
+                    installmentPart * monthsOfMonthlyImpact;
+                  if (Math.abs(impact12Mo) < 1) return null;
+                  const after12MoCash = pt12.endingCash + impact12Mo;
+                  return (
+                    <li>
+                      • 12-mo cash outlook ({pt12.label}):{" "}
+                      <span className="font-mono font-semibold">
+                        {formatMoney(pt12.endingCash, { decimals: 0 })} →{" "}
+                        {formatMoney(after12MoCash, { decimals: 0 })}
+                      </span>{" "}
+                      ({formatMoney(impact12Mo, { signed: true, decimals: 0 })})
+                    </li>
+                  );
+                })() : null}
               </ul>
             </div>
           </div>

@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertCircle,
-  Bell,
   Briefcase,
   Building2,
   Car,
@@ -11,25 +10,19 @@ import {
   CheckCircle2,
   Coins,
   CreditCard,
-  Database,
-  Download,
   Eye,
   EyeOff,
   Home,
-  KeyRound,
   Landmark,
-  Lock,
   Pencil,
   Percent,
   Plus,
   RefreshCw,
   RotateCcw,
-  Send,
-  ShieldCheck,
+  Settings,
   Sparkles,
   Trash2,
   TrendingUp,
-  Upload,
   Wallet,
   X,
 } from "lucide-react";
@@ -46,11 +39,9 @@ import type {
   ManualAssetSubtype,
   NetWorthSnapshotRecord,
   NetWorthSummary,
-  NotificationSettingsRecord,
   PlaidItemRecord,
   PlaidStatusInfo,
   RothSettingsRecord,
-  SystemStatusInfo,
 } from "@/types/finance";
 import PlaidLinkButton from "@/components/PlaidLinkButton";
 import { fetchJson } from "@/lib/http";
@@ -64,7 +55,6 @@ import ModalOverlay from "@/components/ModalOverlay";
 
 interface AccountsViewProps {
   plaidStatus: PlaidStatusInfo;
-  systemStatus: SystemStatusInfo;
   items: PlaidItemRecord[];
   accounts: AccountRecord[];
   manualAssets: ManualAssetRecord[];
@@ -73,11 +63,11 @@ interface AccountsViewProps {
   rothSettings?: RothSettingsRecord;
   investmentInsights?: InvestmentInsightsSummary;
   liabilities: AccountLiabilityRecord[];
-  notificationSettings: NotificationSettingsRecord;
   netWorth: NetWorthSummary;
   netWorthHistory: NetWorthSnapshotRecord[];
   cashYield?: CashYieldSummary;
   creditHealth?: CreditHealthSummary;
+  onOpenSettings?: () => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
 }
@@ -112,7 +102,6 @@ const LIABILITY_SUBTYPES: ManualAssetSubtype[] = [
 
 export default function AccountsView({
   plaidStatus,
-  systemStatus,
   items,
   accounts,
   manualAssets,
@@ -121,15 +110,18 @@ export default function AccountsView({
   rothSettings,
   investmentInsights,
   liabilities,
-  notificationSettings,
   netWorth,
   netWorthHistory,
   cashYield,
   creditHealth,
+  onOpenSettings,
   onRefresh,
   onNotify,
 }: AccountsViewProps) {
   const { formatMoney: formatCurrency } = useMoney();
+  const [activeSection, setActiveSection] = useState<"balances" | "investments" | "credit_debt">(
+    "balances"
+  );
   const [syncingItemId, setSyncingItemId] = useState<string | null>(null);
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
   const [togglingAccId, setTogglingAccId] = useState<string | null>(null);
@@ -137,31 +129,6 @@ export default function AccountsView({
   const [accNicknameInput, setAccNicknameInput] = useState("");
   const [accApyInput, setAccApyInput] = useState("");
   const [savingAccName, setSavingAccName] = useState(false);
-  const [downloadingBackup, setDownloadingBackup] = useState(false);
-  const [restoringBackup, setRestoringBackup] = useState(false);
-  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
-
-  // Notification settings form state
-  const [webhookInput, setWebhookInput] = useState(notificationSettings.webhookUrl ?? "");
-  const [emailInput, setEmailInput] = useState(notificationSettings.emailTo ?? "");
-  const [notifyHikes, setNotifyHikes] = useState(notificationSettings.notifyPriceHikes);
-  const [notifyBills, setNotifyBills] = useState(notificationSettings.notifyBillsDue);
-  const [notifyBudgets, setNotifyBudgets] = useState(notificationSettings.notifyOverBudget);
-  const [notifyLarge, setNotifyLarge] = useState(notificationSettings.notifyLargeTx);
-  const [largeThreshold, setLargeThreshold] = useState(String(notificationSettings.largeTxThreshold));
-  const [savingNotif, setSavingNotif] = useState(false);
-  const [testingNotif, setTestingNotif] = useState(false);
-
-  // Keep notification settings form synced after refresh or JSON backup restore
-  useEffect(() => {
-    setWebhookInput(notificationSettings.webhookUrl ?? "");
-    setEmailInput(notificationSettings.emailTo ?? "");
-    setNotifyHikes(notificationSettings.notifyPriceHikes);
-    setNotifyBills(notificationSettings.notifyBillsDue);
-    setNotifyBudgets(notificationSettings.notifyOverBudget);
-    setNotifyLarge(notificationSettings.notifyLargeTx);
-    setLargeThreshold(String(notificationSettings.largeTxThreshold));
-  }, [notificationSettings]);
 
   const liabilityByAcc = new Map(liabilities.map((l) => [l.accountId, l]));
   const [holdingsBucketFilter, setHoldingsBucketFilter] = useState<
@@ -193,48 +160,6 @@ export default function AccountsView({
       }),
     [accounts, liabilities, manualAssets, payoffStrategy, extraMonthlyStr]
   );
-
-  const handleSaveNotifSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingNotif(true);
-    try {
-      await fetchJson("/api/notifications", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          webhookUrl: webhookInput.trim() || null,
-          emailTo: emailInput.trim() || null,
-          notifyPriceHikes: notifyHikes,
-          notifyBillsDue: notifyBills,
-          notifyOverBudget: notifyBudgets,
-          notifyLargeTx: notifyLarge,
-          largeTxThreshold: Number(largeThreshold || 500),
-        }),
-        fallbackError: "Failed to save notification settings",
-      });
-      await onRefresh();
-      onNotify("Saved proactive alert settings", "success");
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Save failed", "error");
-    } finally {
-      setSavingNotif(false);
-    }
-  };
-
-  const handleSendTestAlert = async () => {
-    setTestingNotif(true);
-    try {
-      await fetchJson("/api/notifications", {
-        method: "POST",
-        fallbackError: "Test alert failed",
-      });
-      onNotify("Sent test alert successfully!", "success");
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Test alert failed", "error");
-    } finally {
-      setTestingNotif(false);
-    }
-  };
 
   // Manual Asset / Liability modal state
   const [assetModalOpen, setAssetModalOpen] = useState(false);
@@ -389,79 +314,6 @@ export default function AccountsView({
     }
   };
 
-  const handleDownloadBackup = async () => {
-    setDownloadingBackup(true);
-    try {
-      const res = await fetch("/api/backup", { cache: "no-store" });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || "Failed to export backup");
-      }
-      const text = await res.text();
-      const disp = res.headers.get("Content-Disposition") ?? "";
-      const match = disp.match(/filename="([^"]+)"/);
-      const filename = match?.[1] || `cently-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      const blob = new Blob([text], { type: "application/json;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
-      onNotify("Downloaded full JSON backup", "success");
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Backup export failed", "error");
-    } finally {
-      setDownloadingBackup(false);
-    }
-  };
-
-  const handleRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-
-    try {
-      const rawText = await file.text();
-      const parsed = JSON.parse(rawText);
-      if (parsed?.version !== 1) {
-        throw new Error("Unrecognized backup file (expected Cently backup v1 JSON).");
-      }
-      if (
-        !window.confirm(
-          "Restore budgets, category rules, custom categories, account nicknames/APYs, tags, splits, goals & manual items from this backup?"
-        )
-      ) {
-        return;
-      }
-
-      setRestoringBackup(true);
-      const body = await fetchJson<{
-        restored?: {
-          budgets?: number;
-          categoryRules?: number;
-          accountsUpdated?: number;
-          transactionOverridesApplied?: number;
-        };
-      }>("/api/backup", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: rawText,
-        fallbackError: "Restore failed",
-      });
-      await onRefresh();
-      const r = body.restored || {};
-      onNotify(
-        `Restored backup (${r.budgets ?? 0} budgets, ${r.categoryRules ?? 0} rules, ${r.accountsUpdated ?? 0} accounts, ${r.transactionOverridesApplied ?? 0} tx overrides)`,
-        "success"
-      );
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Could not restore backup file", "error");
-    } finally {
-      setRestoringBackup(false);
-    }
-  };
-
   const handleSyncItem = async (itemId: string) => {
     setSyncingItemId(itemId);
     try {
@@ -559,26 +411,63 @@ export default function AccountsView({
         </div>
 
         <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
-          <div className="text-[11px] uppercase tracking-wider text-slate-500">Plaid Environment</div>
-          <div className="flex items-center gap-2 mt-1.5">
-            {plaidStatus.configured ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                {plaidStatus.env} Ready
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                <KeyRound className="w-3.5 h-3.5" />
-                Keys Needed
-              </span>
-            )}
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Investments</div>
+          <div className="text-2xl font-bold font-mono text-indigo-700 mt-1">
+            {formatCurrency(netWorth.investments)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1.5">
-            Tokens AES-256-GCM encrypted in {systemStatus.storageMode === "cloud" ? "Turso" : "SQLite"}
+          <div className="text-[11px] text-slate-500 mt-1">
+            {holdings.length > 0
+              ? `${holdings.length} synced position${holdings.length === 1 ? "" : "s"}`
+              : "Brokerage & retirement"}
           </div>
         </div>
       </div>
 
+      {/* Sub-Tabs for focused scanning */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          role="tablist"
+          aria-label="Accounts sections"
+          className="inline-flex rounded-xl bg-white border border-slate-200/90 p-1 shadow-2xs text-xs"
+        >
+          {(
+            [
+              { id: "balances", label: "Balances" },
+              { id: "investments", label: "Investments" },
+              { id: "credit_debt", label: "Credit & Debt" },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={activeSection === t.id}
+              onClick={() => setActiveSection(t.id)}
+              className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer transition-all ${
+                activeSection === t.id
+                  ? "bg-emerald-50 text-emerald-700 font-semibold shadow-2xs"
+                  : "text-slate-500 hover:text-slate-900"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {onOpenSettings ? (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 hover:text-slate-900 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+          >
+            <Settings className="w-3.5 h-3.5" />
+            <span>Settings &amp; Backups</span>
+          </button>
+        ) : null}
+      </div>
+
+      {activeSection === "balances" ? (
+      <>
       {/* Historical Net Worth Chart */}
       <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1005,6 +894,18 @@ export default function AccountsView({
       </div>
 
       {/* Roth IRA Planner, Tax-Free vs Taxable Allocation & Investment Activity */}
+      </>
+      ) : null}
+
+      {activeSection === "investments" ? (
+      <>
+      {holdings.length === 0 && investmentTransactions.length === 0 && !investmentInsights?.hasRothAccount && !accounts.some((a) => !a.hidden && a.type === "investment") ? (
+        <div className="p-8 rounded-2xl bg-white shadow-xs border border-slate-200/90 text-center space-y-1.5 text-xs text-slate-500">
+          <Briefcase className="w-6 h-6 text-slate-400 mx-auto" />
+          <p className="font-semibold text-slate-800">No Investment Accounts Linked Yet</p>
+          <p>Connect a brokerage or retirement account from Balances to track holdings, asset mix, and Roth IRA progress.</p>
+        </div>
+      ) : null}
       <InvestmentRothSection
         accounts={accounts}
         holdings={holdings}
@@ -1160,7 +1061,10 @@ export default function AccountsView({
       ) : null}
 
       {/* Cash Yield & APY Interest Tracker */}
-      {cashYield && cashYield.totalCash > 0 ? (
+      </>
+      ) : null}
+
+      {activeSection === "balances" && cashYield && cashYield.totalCash > 0 ? (
         <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
@@ -1209,6 +1113,15 @@ export default function AccountsView({
       ) : null}
 
       {/* Credit Utilization, Statement Coverage & Annual Fee Audit */}
+      {activeSection === "credit_debt" ? (
+      <>
+      {(!creditHealth || creditHealth.cards.length === 0) && !debtPlan ? (
+        <div className="p-8 rounded-2xl bg-white shadow-xs border border-slate-200/90 text-center space-y-1.5 text-xs text-slate-500">
+          <CreditCard className="w-6 h-6 text-slate-400 mx-auto" />
+          <p className="font-semibold text-slate-800">No Credit Cards or Loans Tracked Yet</p>
+          <p>Connect a card/loan account or add a manual liability under Balances to unlock utilization and payoff simulations.</p>
+        </div>
+      ) : null}
       {creditHealth && creditHealth.cards.length > 0 ? (
         <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1470,322 +1383,8 @@ export default function AccountsView({
           </div>
         </div>
       ) : null}
-
-      {/* Cloud Security, Persistence & Proactive Alerts Settings */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        <div className="xl:col-span-5 p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3 text-xs">
-          <div className="flex items-center gap-2">
-            <Lock className="w-4 h-4 text-emerald-600" />
-            <h3 className="text-sm font-semibold text-slate-900">Security, Sync &amp; Storage Status</h3>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-              <span className="text-slate-600 inline-flex items-center gap-2">
-                <Lock className="w-3.5 h-3.5 text-slate-500" /> Access Protection
-              </span>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                  systemStatus.authEnabled
-                    ? "bg-emerald-50 text-emerald-700"
-                    : systemStatus.isVercel
-                      ? "bg-amber-100 text-amber-700"
-                      : "bg-slate-100 text-slate-500"
-                }`}
-              >
-                {systemStatus.authMode === "google"
-                  ? "Google OAuth"
-                  : systemStatus.authMode === "both"
-                    ? "Google + Passcode"
-                    : systemStatus.authMode === "password"
-                      ? "Passcode"
-                      : systemStatus.isVercel
-                        ? "Configure Auth"
-                        : "Local (Optional)"}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-              <span className="text-slate-600 inline-flex items-center gap-2">
-                <Database className="w-3.5 h-3.5 text-slate-500" /> Database Persistence
-              </span>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                  systemStatus.storageMode === "ephemeral"
-                    ? "bg-amber-100 text-amber-700"
-                    : "bg-emerald-50 text-emerald-700"
-                }`}
-              >
-                {systemStatus.storageMode === "cloud"
-                  ? "Cloud libSQL / Turso"
-                  : systemStatus.storageMode === "local"
-                    ? "Local SQLite"
-                    : "Ephemeral /tmp — Add DATABASE_URL"}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-              <span className="text-slate-600 inline-flex items-center gap-2">
-                <RefreshCw className="w-3.5 h-3.5 text-slate-500" /> Auto Daily Sync Schedule
-              </span>
-              <span className="text-[10px] text-sky-700 font-mono">
-                {systemStatus.lastScheduledSyncAt
-                  ? `Ran ${formatRelativeTime(systemStatus.lastScheduledSyncAt)}`
-                  : "08:00 PT (Vercel Schedule)"}
-              </span>
-            </div>
-          </div>
-
-          {/* Recent Scheduled Sync History */}
-          {systemStatus.scheduleRuns && systemStatus.scheduleRuns.length > 0 ? (
-            <div className="pt-2 border-t border-slate-200/80 space-y-1.5">
-              <div className="text-[10px] uppercase tracking-wider font-semibold text-slate-500">
-                Recent Daily Sync Runs
-              </div>
-              <div className="space-y-1 max-h-36 overflow-y-auto">
-                {systemStatus.scheduleRuns.map((run) => {
-                  const errCount = run.summary?.errors?.length ?? 0;
-                  return (
-                    <div
-                      key={run.executionId}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200/70 text-[11px]"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase ${
-                            run.status === "ok" && errCount === 0
-                              ? "bg-emerald-50 text-emerald-700"
-                              : "bg-amber-100 text-amber-800"
-                          }`}
-                        >
-                          {run.status}
-                        </span>
-                        <span className="text-slate-600 truncate">
-                          {run.summary
-                            ? `${run.summary.syncedItems ?? 0} bank(s) • +${run.summary.totalAdded ?? 0} tx • ${run.summary.alertsDispatched ?? 0} alerts`
-                            : run.scheduleName}
-                        </span>
-                      </div>
-                      <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                        {formatRelativeTime(run.ranAt)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
-
-          {/* Full JSON Backup & Restore */}
-          <div className="pt-2 border-t border-slate-200/80 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-800">
-                Full Data Backup &amp; Restore (JSON)
-              </span>
-              <span className="text-[10px] text-slate-400">Excludes Plaid tokens</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={downloadingBackup}
-                onClick={() => void handleDownloadBackup()}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                <Download className="w-3.5 h-3.5 text-emerald-600" />
-                <span>{downloadingBackup ? "Exporting..." : "Download Backup"}</span>
-              </button>
-              <button
-                type="button"
-                disabled={restoringBackup}
-                onClick={() => backupFileInputRef.current?.click()}
-                className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                <Upload className="w-3.5 h-3.5 text-sky-600" />
-                <span>{restoringBackup ? "Restoring..." : "Restore Backup"}</span>
-              </button>
-              <input
-                ref={backupFileInputRef}
-                type="file"
-                accept=".json,application/json"
-                onChange={(e) => void handleRestoreFile(e)}
-                className="hidden"
-              />
-            </div>
-          </div>
-
-          <p className="text-[11px] text-slate-500 leading-relaxed">
-            Configure Google OAuth (<code className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">GOOGLE_CLIENT_ID</code>,{" "}
-            <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">GOOGLE_CLIENT_SECRET</code>,{" "}
-            <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">ALLOWED_GOOGLE_EMAILS</code>) or{" "}
-            <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">CENTLY_PASSWORD</code> plus Turso{" "}
-            <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">DATABASE_URL</code> for private, persistent cloud hosting.
-          </p>
-        </div>
-
-        <form
-          onSubmit={handleSaveNotifSettings}
-          className="xl:col-span-7 p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3 text-xs"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Bell className="w-4 h-4 text-amber-600" />
-              <div>
-                <h3 className="text-sm font-semibold text-slate-900">Proactive Alert Digests</h3>
-                <p className="text-[11px] text-slate-500">
-                  Delivered automatically during daily sync via Discord/Slack webhook or Resend email
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              disabled={testingNotif}
-              onClick={() => void handleSendTestAlert()}
-              className="px-2.5 py-1.5 rounded-lg bg-white shadow-2xs hover:bg-slate-50 border border-slate-200 text-slate-700 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              <Send className="w-3 h-3 text-sky-600" />
-              <span>{testingNotif ? "Sending..." : "Send Test"}</span>
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] text-slate-500 mb-1">
-                Discord / Slack Webhook URL
-              </label>
-              <input
-                type="url"
-                value={webhookInput}
-                onChange={(e) => setWebhookInput(e.target.value)}
-                placeholder="https://discord.com/api/webhooks/..."
-                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] text-slate-500 mb-1">
-                Email Address (requires RESEND_API_KEY)
-              </label>
-              <input
-                type="email"
-                value={emailInput}
-                onChange={(e) => setEmailInput(e.target.value)}
-                placeholder="you@example.com"
-                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-4 pt-1">
-            <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={notifyHikes}
-                onChange={(e) => setNotifyHikes(e.target.checked)}
-                className="accent-emerald-500"
-              />
-              Price hikes
-            </label>
-            <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={notifyBills}
-                onChange={(e) => setNotifyBills(e.target.checked)}
-                className="accent-emerald-500"
-              />
-              Bills due in 3d
-            </label>
-            <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={notifyBudgets}
-                onChange={(e) => setNotifyBudgets(e.target.checked)}
-                className="accent-emerald-500"
-              />
-              Over-budget
-            </label>
-            <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={notifyLarge}
-                onChange={(e) => setNotifyLarge(e.target.checked)}
-                className="accent-emerald-500"
-              />
-              Large charges ≥ $
-              <input
-                type="number"
-                min="50"
-                step="50"
-                value={largeThreshold}
-                onChange={(e) => setLargeThreshold(e.target.value)}
-                className="w-16 px-1.5 py-0.5 rounded bg-slate-50 border border-slate-300 font-mono text-slate-900 outline-none"
-              />
-            </label>
-
-            <button
-              type="submit"
-              disabled={savingNotif}
-              className="ml-auto px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 font-semibold cursor-pointer disabled:opacity-50"
-            >
-              {savingNotif ? "Saving..." : "Save Alert Rules"}
-            </button>
-          </div>
-        </form>
-      </div>
-
-      {/* Step-by-Step Free Plaid Setup Guide */}
-      <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4 text-xs">
-        <div className="flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-sky-600" />
-          <h3 className="text-sm font-semibold text-slate-900">
-            Free Personal Plaid Setup (2 Minutes)
-          </h3>
-        </div>
-
-        <ol className="space-y-2.5 text-slate-600 list-decimal list-inside leading-relaxed">
-          <li>
-            Create a free developer account at{" "}
-            <a
-              href="https://dashboard.plaid.com/signup"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-sky-600 hover:underline font-medium"
-            >
-              dashboard.plaid.com
-            </a>{" "}
-            and open <strong>Developers → Keys</strong>.
-          </li>
-          <li>
-            Paste your <code className="px-1.5 py-0.5 rounded bg-slate-100 text-emerald-700">client_id</code> and{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-100 text-emerald-700">secret</code> into{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-100 text-sky-700">.env.local</code> in your project root:
-            <pre className="mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200 font-mono text-[11px] text-slate-700 overflow-x-auto">
-{`PLAID_CLIENT_ID=your_client_id_here
-PLAID_SECRET=your_sandbox_or_production_secret_here
-PLAID_ENV=sandbox   # change to "production" for your real banks`}
-            </pre>
-          </li>
-          <li>
-            <strong>Sandbox test:</strong> Restart <code className="px-1.5 py-0.5 rounded bg-slate-100">npm run dev</code>, click{" "}
-            <strong>Connect Bank via Plaid</strong>, pick any bank, and sign in with{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-100 text-amber-700">user_good</code> /{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-100 text-amber-700">pass_good</code>.
-          </li>
-          <li>
-            <strong>Connect your real banks for free:</strong> In Plaid Dashboard, request <strong>Production</strong> access (Plaid&apos;s free Trial plan includes up to 10 live personal bank connections with zero monthly fees). For OAuth banks like Chase or Bank of America, add{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-100 text-sky-700">
-              {systemStatus.isVercel
-                ? `${typeof window !== "undefined" ? window.location.origin : "https://your-domain.vercel.app"}/oauth-return`
-                : "http://localhost:3001/oauth-return"}
-            </code> under{" "}
-            <strong>Developers → API → Allowed redirect URIs</strong> and set{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-100">
-              PLAID_REDIRECT_URI=
-              {systemStatus.isVercel
-                ? `${typeof window !== "undefined" ? window.location.origin : "https://your-domain.vercel.app"}/oauth-return`
-                : "http://localhost:3001/oauth-return"}
-            </code>.
-          </li>
-        </ol>
-      </div>
+      </>
+      ) : null}
 
       {/* Add / Edit Manual Asset Modal */}
       {assetModalOpen ? (
