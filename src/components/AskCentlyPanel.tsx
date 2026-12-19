@@ -75,12 +75,18 @@ export default function AskCentlyPanel({
       todayIso,
       transactions: data.transactions,
       recurringExpenses: data.recurringExpenses,
+      recurringIncome: data.recurringIncome,
       priceHikes: data.priceHikes,
       safeToSpend: data.safeToSpend,
       netWorth: data.netWorth,
       netWorthHistory: data.netWorthHistory,
       budgets: data.budgets,
       allCategories: data.allCategories,
+      accounts: data.accounts,
+      liabilities: data.liabilities,
+      manualAssets: data.manualAssets,
+      goals: data.goals,
+      monthlyHistory: data.monthlyHistory,
     }),
     [data, todayIso]
   );
@@ -404,7 +410,7 @@ export default function AskCentlyPanel({
                                   {typeof r.delta === "number" ? (
                                     <span
                                       className={`text-[10px] px-1.5 py-0.2 rounded ${
-                                        answer.intent === "budget_status"
+                                        answer.intent === "budget_status" || answer.intent === "cashflow_forecast"
                                           ? r.delta >= 0
                                             ? "bg-emerald-50 text-emerald-700"
                                             : "bg-rose-50 text-rose-600"

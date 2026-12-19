@@ -1783,6 +1783,7 @@ export default function CentlyApp({
               taxPrep={data.taxPrep}
               spendingAnomalies={data.spendingAnomalies}
               fireProgress={data.fireProgress}
+              futureForecast={data.futureForecast}
               safeToSpend={data.safeToSpend}
               liabilities={data.liabilities}
               recurringExpenses={data.recurringExpenses}

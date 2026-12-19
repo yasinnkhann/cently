@@ -2,6 +2,7 @@ import { getDb, getStorageMode } from "@/lib/db";
 import { getAuthMode, isAuthEnabled } from "@/lib/auth";
 import { getPlaidStatus, getPlaidWebhookUrl } from "@/lib/plaid";
 import { detectRecurringStreams } from "@/lib/recurring";
+import { projectFutureCashFlow } from "@/lib/futureForecast";
 import { getLocalIsoDate } from "@/lib/format";
 import {
   buildNetWorthHistory,
@@ -554,6 +555,19 @@ export async function loadDashboardPayload(
     goals,
   });
 
+  const futureForecast = projectFutureCashFlow({
+    todayIso,
+    horizonMonths: 24,
+    netWorth: analytics.netWorth,
+    monthlyHistory: analytics.monthlyHistory,
+    recurringExpenses: recurring.expenses,
+    recurringIncome: recurring.income,
+    accounts,
+    liabilities,
+    manualAssets,
+    goals,
+  });
+
   const cashYield = computeCashYieldSummary(accounts);
   const emergencyRunway = computeEmergencyRunway({
     liquidCash: analytics.netWorth.liquidCash,
@@ -670,6 +684,7 @@ export async function loadDashboardPayload(
     ...analytics,
     netWorthHistory,
     safeToSpend,
+    futureForecast,
     cashYield,
     emergencyRunway,
     needsWantsSavings,

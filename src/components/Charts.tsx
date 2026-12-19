@@ -6,6 +6,7 @@ import type {
   CategoryBreakdown,
   CategoryName,
   DailyPacePoint,
+  ForecastMonthPoint,
   MonthlySummary,
   NetWorthSnapshotRecord,
 } from "@/types/finance";
@@ -996,6 +997,227 @@ export function CashRunwayChart({ points, mode }: CashRunwayChartProps) {
           return (
             <rect
               key={`hit-${pt.date}`}
+              x={xStart}
+              y={padT}
+              width={Math.max(1, xEnd - xStart)}
+              height={plotH}
+              fill="transparent"
+              onMouseEnter={() => setHoverIdx(idx)}
+            />
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+// ==========================================
+// 6. Future Cash Flow & Loan Payoff Outlook Chart
+// ==========================================
+
+interface FutureCashFlowChartProps {
+  points: ForecastMonthPoint[];
+  startingCash: number;
+  startingNetWorth: number;
+}
+
+export function FutureCashFlowChart({
+  points,
+  startingCash,
+  startingNetWorth,
+}: FutureCashFlowChartProps) {
+  const gradId = useId().replace(/:/g, "");
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const { formatMoney: formatCurrency, formatCompactMoney: formatCompact } = useMoney();
+
+  if (points.length === 0) {
+    return (
+      <div className="h-44 flex items-center justify-center text-xs text-slate-500">
+        Add transactions or recurring items to generate a forecast.
+      </div>
+    );
+  }
+
+  const series = [
+    {
+      label: "Now",
+      endingCash: startingCash,
+      endingNetWorth: startingNetWorth,
+      endingDebt: null as number | null,
+      monthlyNet: null as number | null,
+      paidOffDebtNames: [] as string[],
+    },
+    ...points.map((p) => ({
+      label: p.label,
+      endingCash: p.endingCash,
+      endingNetWorth: p.endingNetWorth,
+      endingDebt: p.endingDebt,
+      monthlyNet: p.monthlyNet,
+      paidOffDebtNames: p.paidOffDebtNames,
+    })),
+  ];
+
+  const allVals = series.flatMap((s) => [s.endingCash, s.endingNetWorth]);
+  const rawMin = Math.min(...allVals);
+  const rawMax = Math.max(...allVals);
+  const padVal = Math.max(500, (rawMax - rawMin) * 0.12);
+  const minVal = rawMin - padVal * 0.6;
+  const maxVal = rawMax + padVal * 0.8;
+  const ySpan = Math.max(1, maxVal - minVal);
+
+  const width = 680;
+  const height = 210;
+  const padL = 58;
+  const padR = 16;
+  const padT = 16;
+  const padB = 26;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const xForIdx = (i: number) => padL + (i / Math.max(1, series.length - 1)) * plotW;
+  const yForVal = (v: number) => padT + ((maxVal - v) / ySpan) * plotH;
+
+  const cashPath = series
+    .map((pt, i) => `${i === 0 ? "M" : "L"}${xForIdx(i).toFixed(1)},${yForVal(pt.endingCash).toFixed(1)}`)
+    .join(" ");
+  const nwPath = series
+    .map((pt, i) => `${i === 0 ? "M" : "L"}${xForIdx(i).toFixed(1)},${yForVal(pt.endingNetWorth).toFixed(1)}`)
+    .join(" ");
+  const cashArea = `${cashPath} L${xForIdx(series.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)} L${padL},${(padT + plotH).toFixed(1)} Z`;
+
+  const activeIdx = hoverIdx ?? series.length - 1;
+  const active = series[activeIdx];
+  const milestoneCount = series.filter((s) => s.paidOffDebtNames.length > 0).length;
+  const tickStep = Math.max(1, Math.ceil((series.length - 1) / 6));
+
+  return (
+    <div className="space-y-2" onMouseLeave={() => setHoverIdx(null)}>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] px-1">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-semibold text-slate-900">{active.label}</span>
+          <span className="font-mono text-emerald-700 font-semibold">
+            Cash {formatCurrency(active.endingCash, { decimals: 0 })}
+          </span>
+          <span className="font-mono text-indigo-700 font-semibold">
+            Net Worth {formatCurrency(active.endingNetWorth, { decimals: 0 })}
+          </span>
+          {active.monthlyNet !== null ? (
+            <span className="font-mono text-slate-500">
+              {formatCurrency(active.monthlyNet, { signed: true, decimals: 0 })}/mo net
+            </span>
+          ) : null}
+          {active.paidOffDebtNames.length > 0 ? (
+            <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-medium text-[10px]">
+              Paid off: {active.paidOffDebtNames.join(", ")}
+            </span>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-3 text-[10px] text-slate-500">
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-0.5 bg-emerald-600 rounded" /> Cash
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-0.5 bg-indigo-500 border-t border-dashed border-indigo-500" /> Net Worth
+          </span>
+        </div>
+      </div>
+
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-52 overflow-visible"
+        role="img"
+        aria-label={`Projected cash and net worth over ${points.length} months with ${milestoneCount} loan payoff milestones`}
+      >
+        <defs>
+          <linearGradient id={`fc-${gradId}`} x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0%" stopColor="#10b981" stopOpacity="0.18" />
+            <stop offset="100%" stopColor="#10b981" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+
+        {[0, 0.33, 0.66, 1].map((r) => {
+          const v = minVal + ySpan * r;
+          const y = yForVal(v);
+          return (
+            <g key={r}>
+              <line x1={padL} x2={width - padR} y1={y} y2={y} stroke="#e2e8f0" strokeDasharray="3 3" />
+              <text x={padL - 8} y={y + 3} textAnchor="end" className="fill-slate-400 text-[9px] font-mono">
+                {formatCompact(v)}
+              </text>
+            </g>
+          );
+        })}
+
+        <path d={cashArea} fill={`url(#fc-${gradId})`} />
+        <path
+          d={nwPath}
+          fill="none"
+          stroke="#6366f1"
+          strokeWidth="2"
+          strokeDasharray="5 4"
+          strokeLinecap="round"
+        />
+        <path
+          d={cashPath}
+          fill="none"
+          stroke="#059669"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+
+        {/* Loan payoff milestone markers */}
+        {series.map((pt, idx) => {
+          if (pt.paidOffDebtNames.length === 0) return null;
+          const cx = xForIdx(idx);
+          const cy = yForVal(pt.endingCash);
+          return (
+            <g key={`ms-${pt.label}-${idx}`}>
+              <line
+                x1={cx}
+                x2={cx}
+                y1={padT}
+                y2={padT + plotH}
+                stroke="#10b981"
+                strokeWidth="1"
+                strokeDasharray="3 3"
+                opacity="0.7"
+              />
+              <circle cx={cx} cy={cy} r={4.5} className="fill-emerald-600 stroke-white" strokeWidth="2" />
+            </g>
+          );
+        })}
+
+        <circle
+          cx={xForIdx(activeIdx)}
+          cy={yForVal(active.endingCash)}
+          r={4}
+          className="fill-emerald-600 stroke-white"
+          strokeWidth="2"
+        />
+
+        {series.map((pt, idx) => {
+          if (idx !== 0 && idx !== series.length - 1 && idx % tickStep !== 0) return null;
+          return (
+            <text
+              key={`ftick-${idx}`}
+              x={xForIdx(idx)}
+              y={height - 6}
+              textAnchor="middle"
+              className="fill-slate-400 text-[9px] font-mono"
+            >
+              {pt.label}
+            </text>
+          );
+        })}
+
+        {series.map((pt, idx) => {
+          const colW = plotW / Math.max(1, series.length - 1);
+          const xStart = Math.max(padL, xForIdx(idx) - colW / 2);
+          const xEnd = Math.min(width - padR, xForIdx(idx) + colW / 2);
+          return (
+            <rect
+              key={`fhit-${idx}`}
               x={xStart}
               y={padT}
               width={Math.max(1, xEnd - xStart)}

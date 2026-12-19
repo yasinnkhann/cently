@@ -27,6 +27,7 @@ import {
   type CustomCategoryRecord,
   type EmergencyFundSummary,
   type FireProgressSummary,
+  type FutureCashFlowForecast,
   type InvestmentTransactionRecord,
   type MerchantInsightRecord,
   type MonthlySummary,
@@ -40,6 +41,7 @@ import {
 import { computeNeedsWantsSavings, computePeriodInvestmentFlows } from "@/lib/analyticsCore";
 import { escapeCsvCell, formatShortDate } from "@/lib/format";
 import { useMoney } from "@/components/PrivacyProvider";
+import { FutureCashFlowChart } from "@/components/Charts";
 import ModalOverlay from "@/components/ModalOverlay";
 import WhatIfSimulator from "@/components/WhatIfSimulator";
 
@@ -56,6 +58,7 @@ interface ReportsViewProps {
   taxPrep?: TaxPrepSummary[];
   spendingAnomalies?: SpendingAnomalyRecord[];
   fireProgress?: FireProgressSummary;
+  futureForecast?: FutureCashFlowForecast;
   safeToSpend?: SafeToSpendSummary;
   liabilities?: AccountLiabilityRecord[];
   recurringExpenses?: RecurringStream[];
@@ -78,6 +81,7 @@ export default function ReportsView({
   taxPrep = [],
   spendingAnomalies = [],
   fireProgress,
+  futureForecast,
   safeToSpend,
   liabilities = [],
   recurringExpenses = [],
@@ -91,6 +95,7 @@ export default function ReportsView({
     annualReports[0]?.year ?? String(new Date().getFullYear())
   );
   const [splitScope, setSplitScope] = useState<"month" | "annual">("annual");
+  const [forecastHorizon, setForecastHorizon] = useState<12 | 24>(24);
   const [merchantSearch, setMerchantSearch] = useState("");
   const [showAllMerchants, setShowAllMerchants] = useState(false);
   const [inspectedMerchantKey, setInspectedMerchantKey] = useState<string | null>(null);
@@ -764,6 +769,151 @@ export default function ReportsView({
           ) : null}
         </div>
       ) : null}
+
+      {/* Future Cash Flow & Loan Payoff Outlook */}
+      {futureForecast && futureForecast.points.length > 0 ? (() => {
+        const slicedPoints = futureForecast.points.slice(0, forecastHorizon);
+        const endPt = slicedPoints[slicedPoints.length - 1];
+        const slicedMilestones = futureForecast.milestones.filter(
+          (ms) => ms.monthIndex <= forecastHorizon
+        );
+        const horizonCashDelta = Number((endPt.endingCash - futureForecast.startingCash).toFixed(2));
+        const horizonDebtPaid = Number(
+          Math.max(0, futureForecast.startingDebt - endPt.endingDebt).toFixed(2)
+        );
+        return (
+          <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                  <TrendingUp className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Cash Flow &amp; Loan Payoff Outlook
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Projects future cash &amp; net worth using your last {futureForecast.monthsSampled || 0} full month(s), automatically freeing up paid-off loan payments
+                  </p>
+                </div>
+              </div>
+
+              <div className="inline-flex rounded-lg bg-slate-100 border border-slate-200 p-0.5 text-[11px]">
+                {([12, 24] as const).map((h) => (
+                  <button
+                    key={h}
+                    type="button"
+                    onClick={() => setForecastHorizon(h)}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer transition-all ${
+                      forecastHorizon === h
+                        ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                        : "text-slate-500 hover:text-slate-900"
+                    }`}
+                  >
+                    {h} mo
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90">
+                <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                  Monthly Net ({endPt.label})
+                </div>
+                <div
+                  className={`font-mono text-sm font-bold mt-0.5 ${
+                    endPt.monthlyNet >= 0 ? "text-emerald-700" : "text-rose-600"
+                  }`}
+                >
+                  {formatCurrency(endPt.monthlyNet, { signed: true, decimals: 0 })}/mo
+                </div>
+                {endPt.monthlyNet > futureForecast.baselineMonthlyNet + 1 ? (
+                  <div className="text-[10px] text-emerald-700 mt-0.5">
+                    Up from {formatCurrency(futureForecast.baselineMonthlyNet, { decimals: 0 })}/mo
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90">
+                <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                  Cash Gained ({forecastHorizon} mo)
+                </div>
+                <div
+                  className={`font-mono text-sm font-bold mt-0.5 ${
+                    horizonCashDelta >= 0 ? "text-emerald-700" : "text-rose-600"
+                  }`}
+                >
+                  {formatCurrency(horizonCashDelta, { signed: true, decimals: 0 })}
+                </div>
+                <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                  → {formatCurrency(endPt.endingCash, { decimals: 0 })} cash
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90">
+                <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                  Debt Paid Down
+                </div>
+                <div className="font-mono text-sm font-bold text-slate-900 mt-0.5">
+                  {formatCurrency(horizonDebtPaid, { decimals: 0 })}
+                </div>
+                <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                  {futureForecast.startingDebt > 0
+                    ? `${formatCurrency(endPt.endingDebt, { decimals: 0 })} left`
+                    : "No modeled loans"}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200">
+                <div className="text-[10px] uppercase tracking-wider text-indigo-700">
+                  Ending Net Worth
+                </div>
+                <div className="font-mono text-sm font-bold text-indigo-800 mt-0.5">
+                  {formatCurrency(endPt.endingNetWorth, { decimals: 0 })}
+                </div>
+                <div className="text-[10px] text-indigo-600 mt-0.5">
+                  Investments held flat
+                </div>
+              </div>
+            </div>
+
+            <FutureCashFlowChart
+              points={slicedPoints}
+              startingCash={futureForecast.startingCash}
+              startingNetWorth={futureForecast.startingNetWorth}
+            />
+
+            {slicedMilestones.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100 text-[11px]">
+                <span className="text-slate-500 font-medium">Payoff milestones:</span>
+                {slicedMilestones.map((ms) => (
+                  <span
+                    key={`${ms.debtId}-${ms.month}`}
+                    className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-medium inline-flex items-center gap-1"
+                  >
+                    <span>{ms.label}:</span>
+                    <span className="font-semibold">{ms.debtName}</span>
+                    <span className="font-mono text-emerald-700">
+                      (+{formatCurrency(ms.freedMonthly, { decimals: 0 })}/mo)
+                    </span>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+
+            {futureForecast.unmodeledDebts.length > 0 ? (
+              <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-[11px] text-amber-900">
+                <strong>Not yet modeled:</strong>{" "}
+                {futureForecast.unmodeledDebts
+                  .map((u) => `${u.name} (${formatCurrency(u.balance, { decimals: 0 })})`)
+                  .join(", ")}
+                . Add a matching recurring bill or Debt Payoff Goal so Cently can forecast its payoff date and freed monthly cash.
+              </div>
+            ) : null}
+          </div>
+        );
+      })() : null}
 
       {/* What-If Purchase & Income Simulator */}
       {safeToSpend ? (

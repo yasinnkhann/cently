@@ -9,14 +9,20 @@
  *     function as a tool, so numbers always come from code, never from the model.
  */
 import type {
+  AccountLiabilityRecord,
+  AccountRecord,
   BudgetRecord,
   CategoryName,
+  FinancialGoalRecord,
+  ManualAssetRecord,
+  MonthlySummary,
   NetWorthSnapshotRecord,
   NetWorthSummary,
   RecurringStream,
   SafeToSpendSummary,
   TransactionRecord,
 } from "@/types/finance";
+import { projectFutureCashFlow } from "@/lib/futureForecast";
 import { formatCurrency } from "@/lib/format";
 
 export const ASK_INTENTS = [
@@ -33,6 +39,7 @@ export const ASK_INTENTS = [
   "net_worth",
   "budget_status",
   "afford",
+  "cashflow_forecast",
 ] as const;
 
 export type AskIntent = (typeof ASK_INTENTS)[number];
@@ -48,6 +55,10 @@ export interface AskQuery {
   /** YYYY-MM months for compare_months (A = focus month, B = baseline). */
   monthA?: string | null;
   monthB?: string | null;
+  /** Target future month YYYY-MM for cashflow_forecast. */
+  targetMonth?: string | null;
+  /** Optional months ahead for cashflow_forecast. */
+  monthsAhead?: number | null;
   limit?: number | null;
 }
 
@@ -55,6 +66,7 @@ export interface AskContext {
   todayIso: string;
   transactions: TransactionRecord[];
   recurringExpenses: RecurringStream[];
+  recurringIncome?: RecurringStream[];
   priceHikes: RecurringStream[];
   safeToSpend: SafeToSpendSummary;
   netWorth: NetWorthSummary;
@@ -62,6 +74,11 @@ export interface AskContext {
   budgets: BudgetRecord[];
   allCategories: CategoryName[];
   categoryBreakdown?: Array<{ category: CategoryName; effectiveBudgetLimit: number | null }>;
+  accounts?: AccountRecord[];
+  liabilities?: AccountLiabilityRecord[];
+  manualAssets?: ManualAssetRecord[];
+  goals?: FinancialGoalRecord[];
+  monthlyHistory?: MonthlySummary[];
 }
 
 export interface AskStat {
@@ -173,6 +190,61 @@ function lastDayOfMonth(ym: string): string {
 function prevMonthKey(ym: string): string {
   const [y, m] = ym.split("-").map(Number);
   return m === 1 ? `${y - 1}-12` : `${y}-${pad(m - 1)}`;
+}
+
+function shiftMonthKey(ym: string, delta: number): string {
+  const [y, m] = ym.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1 + delta, 1));
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}`;
+}
+
+function parseFutureTarget(
+  q: string,
+  todayIso: string
+): { targetMonth: string; label: string } | null {
+  const ty = Number(todayIso.slice(0, 4));
+  const curYm = todayIso.slice(0, 7);
+
+  if (/\b(?:end of|by the end of|by)\s+next year\b|\bnext year\b/.test(q)) {
+    const ym = `${ty + 1}-12`;
+    return { targetMonth: ym, label: `Through Dec ${ty + 1}` };
+  }
+  if (/\b(?:end of this year|by the end of this year|by year[- ]end|year[- ]end)\b/.test(q)) {
+    const ym = `${ty}-12`;
+    return { targetMonth: ym, label: `Through Dec ${ty}` };
+  }
+  const inMonths = /\b(?:in|over the next|next|for the next)\s+(\d{1,2})\s+months?\b|\b(\d{1,2})\s+months?\s+from\s+now\b/.exec(q);
+  if (inMonths) {
+    const n = Math.max(1, Math.min(60, Number(inMonths[1] ?? inMonths[2])));
+    const ym = shiftMonthKey(curYm, n);
+    return { targetMonth: ym, label: `Next ${n} month${n === 1 ? "" : "s"} (to ${monthLabel(ym, true).slice(0, 3)} ${ym.slice(0, 4)})` };
+  }
+  const inYears = /\b(?:in|over the next|next)\s+(\d{1})\s+years?\b|\b(\d{1})\s+years?\s+from\s+now\b/.exec(q);
+  if (inYears) {
+    const n = Math.max(1, Math.min(5, Number(inYears[1] ?? inYears[2])));
+    const ym = shiftMonthKey(curYm, n * 12);
+    return { targetMonth: ym, label: `Next ${n} year${n === 1 ? "" : "s"} (to ${monthLabel(ym, true).slice(0, 3)} ${ym.slice(0, 4)})` };
+  }
+  const byMonthYear = new RegExp(`\\b(?:by|end of|through|until|in)\\s+${MONTH_RE}\\s+(20\\d{2})\\b`).exec(q);
+  if (byMonthYear) {
+    const mNum = MONTHS[byMonthYear[1]];
+    const yr = Number(byMonthYear[2]);
+    if (mNum) {
+      const ym = `${yr}-${pad(mNum)}`;
+      if (ym > curYm) {
+        return { targetMonth: ym, label: `Through ${monthLabel(ym, true).slice(0, 3)} ${yr}` };
+      }
+    }
+  }
+  const byFutureYear = /\b(?:end of|by|through|until|in)\s+(20\d{2})\b/.exec(q);
+  if (byFutureYear) {
+    const yr = Number(byFutureYear[1]);
+    if (yr > ty) {
+      const ym = `${yr}-12`;
+      return { targetMonth: ym, label: `Through Dec ${yr}` };
+    }
+  }
+  return null;
 }
 
 function monthLabel(ym: string, includeYear = false): string {
@@ -511,6 +583,28 @@ export function parseAskQuestion(
   // 1. Affordability → hand off to the simulator with the amount.
   if (has(/\bafford\b|\bshould i (buy|get|spend)\b|\bcan i (buy|spend|get)\b/) && amount && amount > 0) {
     return base("afford", { amount });
+  }
+
+  // 1b. Future cash flow & loan payoff outlook ("by end of next year", "when will my loan be paid off")
+  const futureTarget = parseFutureTarget(q, todayIso);
+  const asksForecastWord = has(
+    /\b(make|making|save|saved|saving|savings|have|left|keep|keeping|net|net worth|cash|forecast|project|projected|outlook|finish|finished|pay ?off|paid off|payoff|debt[- ]free|free up|freed|expect)\b/
+  );
+  const asksLoanPayoffDirect = has(
+    /\b(when (?:will|is|am)|how long until)\b.*\b(loans?|debts?|paid off|pay ?off|debt[- ]free|finished)\b/
+  );
+  if (
+    (futureTarget && asksForecastWord && !has(/\b(upcoming|due|bills?)\b/)) ||
+    asksLoanPayoffDirect
+  ) {
+    const targetMonth = futureTarget?.targetMonth ?? shiftMonthKey(curYm, 24);
+    const label = futureTarget?.label ?? "Next 24 months";
+    return {
+      query: { intent: "cashflow_forecast", targetMonth },
+      periodLabel: label,
+      periodIsDefault: !futureTarget,
+      term: null,
+    };
   }
 
   // 2. Comparisons / "why was X higher"
@@ -1375,6 +1469,104 @@ export function runAskQuery(query: AskQuery, ctx: AskContext, periodLabelOverrid
         followUps: ["How much is safe to spend?", "Upcoming bills"],
       });
     }
+
+    case "cashflow_forecast": {
+      const requestedYm = query.targetMonth || shiftMonthKey(curYm, query.monthsAhead ?? 12);
+      if (requestedYm <= curYm) {
+        const monthlyBase =
+          (ctx.monthlyHistory ?? [])
+            .filter((m) => m.month < curYm && (m.income > 0 || m.spending > 0))
+            .slice(-6);
+        const avgNet =
+          monthlyBase.length > 0
+            ? round2(monthlyBase.reduce((s, m) => s + m.net, 0) / monthlyBase.length)
+            : 0;
+        return emptyAnswer({
+          intent: "cashflow_forecast",
+          title: `Cash flow outlook (${monthLabel(curYm, true)})`,
+          summary: `This year ends this month, so there are no future months left to project in ${curYm.slice(0, 4)}. Your recent average net cash flow is ${money(avgNet)}/mo — ask about the end of next year to see upcoming loan payoffs and freed cash.`,
+          periodLabel: monthLabel(curYm, true),
+          stats: [
+            { label: "Avg net / mo", value: avgNet, kind: "money", tone: avgNet >= 0 ? "good" : "bad" },
+            { label: "Cash now", value: round2(ctx.netWorth.liquidCash), kind: "money" },
+          ],
+          followUps: ["How much will I save by the end of next year?", "When will my loans be paid off?"],
+        });
+      }
+
+      const forecast = projectFutureCashFlow({
+        todayIso,
+        targetMonth: requestedYm,
+        netWorth: ctx.netWorth,
+        monthlyHistory: ctx.monthlyHistory ?? [],
+        recurringExpenses: ctx.recurringExpenses,
+        recurringIncome: ctx.recurringIncome,
+        accounts: ctx.accounts,
+        liabilities: ctx.liabilities,
+        manualAssets: ctx.manualAssets,
+        goals: ctx.goals,
+      });
+      const endLabel = `${monthLabel(forecast.targetMonth).slice(0, 3)} ${forecast.targetMonth.slice(0, 4)}`;
+      const payoffSentence =
+        forecast.milestones.length > 0
+          ? ` Payoff milestones: ${forecast.milestones
+              .slice(0, 3)
+              .map((ms) => `${ms.debtName} in ${ms.label} (+${money(ms.freedMonthly)}/mo freed)`)
+              .join(", ")}.`
+          : forecast.debts.length > 0
+            ? ` None of your tracked loans finish before ${endLabel}.`
+            : "";
+      const unmodeledSentence =
+        forecast.unmodeledDebts.length > 0
+          ? ` Add a monthly payment for ${forecast.unmodeledDebts.map((u) => u.name).join(", ")} (via Debt Payoff goal or recurring bill) to include its payoff date.`
+          : "";
+      const netShiftSentence =
+        forecast.totalFreedMonthlyAfterPayoffs > 0
+          ? `your monthly net cash flow rises from ${money(forecast.baselineMonthlyNet)}/mo to ${money(forecast.projectedEndingMonthlyNet)}/mo`
+          : `your projected monthly net cash flow stays near ${money(forecast.projectedEndingMonthlyNet)}/mo`;
+
+      const milestoneRows: AskRow[] = forecast.milestones.map((ms) => ({
+        label: `${ms.debtName} paid off`,
+        sublabel: ms.label,
+        amount: ms.freedMonthly,
+        delta: ms.freedMonthly,
+      }));
+      const checkpointIndices = [
+        Math.floor(forecast.points.length / 4),
+        Math.floor(forecast.points.length / 2),
+        Math.floor((forecast.points.length * 3) / 4),
+        forecast.points.length - 1,
+      ].filter((idx, i, arr) => idx >= 0 && idx < forecast.points.length && arr.indexOf(idx) === i);
+      const rows =
+        milestoneRows.length > 0
+          ? milestoneRows
+          : checkpointIndices.map((idx) => {
+              const p = forecast.points[idx];
+              return {
+                label: p.label,
+                sublabel: `Net ${money(p.monthlyNet)}/mo`,
+                amount: p.endingCash,
+              };
+            });
+
+      return emptyAnswer({
+        intent: "cashflow_forecast",
+        title: `Cash flow outlook through ${endLabel}`,
+        summary: `Based on your last ${forecast.monthsSampled || 0} full month(s), ${netShiftSentence} (note: paying off loans increases leftover cash, not gross pay). By ${endLabel}, projected cash changes by ${forecast.cashDelta >= 0 ? "+" : "−"}${money(Math.abs(forecast.cashDelta))} to ${money(forecast.endingCash)}.${payoffSentence}${unmodeledSentence}`,
+        periodLabel: `Through ${endLabel}`,
+        stats: [
+          { label: "Net / mo then", value: forecast.projectedEndingMonthlyNet, kind: "money", tone: forecast.projectedEndingMonthlyNet >= 0 ? "good" : "bad" },
+          { label: "Cash delta", value: forecast.cashDelta, kind: "money", tone: forecast.cashDelta >= 0 ? "good" : "bad" },
+          ...(forecast.startingDebt > 0
+            ? [{ label: "Debt paid down", value: forecast.debtPaidDown, kind: "money" as const, tone: "good" as const }]
+            : [{ label: "Ending NW", value: forecast.endingNetWorth, kind: "money" as const }]),
+          { label: "Ending cash", value: forecast.endingCash, kind: "money" },
+        ],
+        rows,
+        rowsTitle: milestoneRows.length > 0 ? "Loan payoff milestones (+freed/mo)" : "Projected cash checkpoints",
+        followUps: ["Net worth", "How much is safe to spend?", "Upcoming bills"],
+      });
+    }
   }
 }
 
@@ -1393,9 +1585,9 @@ export function askCently(question: string, ctx: AskContext): AskAnswer {
 
 export const ASK_SUGGESTIONS = [
   "What changed this month?",
+  "How much will I save by the end of next year?",
   "Where does my money go?",
   "How much on dining last month?",
   "Upcoming bills",
-  "Which subscriptions went up?",
   "Can I afford $1,500?",
 ];

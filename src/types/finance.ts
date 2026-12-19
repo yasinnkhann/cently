@@ -818,6 +818,72 @@ export interface SharedIouRecord {
   suggestedMatches: SharedIouMatchCandidate[];
 }
 
+export interface ForecastDebtItem {
+  id: string;
+  name: string;
+  source: "goal" | "loan_account" | "manual_liability" | "custom";
+  balance: number;
+  apr: number;
+  monthlyPayment: number;
+  includedInBaseline: boolean;
+  payoffMonthIndex: number | null;
+  payoffMonth: string | null;
+  payoffLabel: string | null;
+  totalInterestPaid: number;
+  neverPaidOff?: boolean;
+}
+
+export interface ForecastMilestone {
+  monthIndex: number;
+  month: string; // YYYY-MM
+  label: string; // e.g. "Oct 2027"
+  debtId: string;
+  debtName: string;
+  freedMonthly: number;
+  totalInterestPaid: number;
+}
+
+export interface ForecastMonthPoint {
+  monthIndex: number;
+  month: string; // YYYY-MM
+  label: string; // e.g. "Jan '27"
+  projectedIncome: number;
+  projectedSpending: number;
+  loanPaymentsPaid: number;
+  freedFromPaidOffLoans: number;
+  monthlyNet: number;
+  endingCash: number;
+  endingDebt: number;
+  endingNetWorth: number;
+  paidOffDebtNames: string[];
+}
+
+export interface FutureCashFlowForecast {
+  startDateIso: string;
+  targetMonth: string; // YYYY-MM
+  horizonMonths: number;
+  monthsSampled: number;
+  baselineMonthlyIncome: number;
+  baselineMonthlySpending: number;
+  baselineMonthlyNet: number;
+  projectedEndingMonthlyNet: number;
+  startingCash: number;
+  endingCash: number;
+  cashDelta: number;
+  startingDebt: number;
+  endingDebt: number;
+  debtPaidDown: number;
+  startingNetWorth: number;
+  endingNetWorth: number;
+  netWorthDelta: number;
+  totalFreedMonthlyAfterPayoffs: number;
+  debts: ForecastDebtItem[];
+  milestones: ForecastMilestone[];
+  points: ForecastMonthPoint[];
+  unmodeledDebts: Array<{ name: string; balance: number; reason: string }>;
+  notes: string[];
+}
+
 export interface DashboardPayload {
   plaidStatus: PlaidStatusInfo;
   systemStatus: SystemStatusInfo;
@@ -832,6 +898,7 @@ export interface DashboardPayload {
   netWorth: NetWorthSummary;
   netWorthHistory: NetWorthSnapshotRecord[];
   safeToSpend: SafeToSpendSummary;
+  futureForecast?: FutureCashFlowForecast;
   cashYield?: CashYieldSummary;
   emergencyRunway?: EmergencyFundSummary;
   needsWantsSavings?: NeedsWantsSavingsSummary;

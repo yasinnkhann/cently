@@ -12,6 +12,7 @@ import {
 } from "@/lib/askCently";
 import { getEffectiveExpenseAmount } from "@/lib/analyticsCore";
 import { simulateWhatIfScenario } from "@/lib/cashflowPlanner";
+import { projectFutureCashFlow } from "@/lib/futureForecast";
 import { formatCurrency } from "@/lib/format";
 import type { CategoryName, DashboardPayload, TransactionRecord } from "@/types/finance";
 
@@ -56,12 +57,18 @@ export function buildAskContext(payload: DashboardPayload, todayIso: string): As
     todayIso,
     transactions: payload.transactions,
     recurringExpenses: payload.recurringExpenses,
+    recurringIncome: payload.recurringIncome,
     priceHikes: payload.priceHikes,
     safeToSpend: payload.safeToSpend,
     netWorth: payload.netWorth,
     netWorthHistory: payload.netWorthHistory,
     budgets: payload.budgets,
     allCategories: payload.allCategories,
+    accounts: payload.accounts,
+    liabilities: payload.liabilities,
+    manualAssets: payload.manualAssets,
+    goals: payload.goals,
+    monthlyHistory: payload.monthlyHistory,
   };
 }
 
@@ -256,7 +263,7 @@ export function buildGatewayAskTools(
       monthsHistory: z.number().int().min(1).max(12).optional().default(6),
     }),
     execute: async ({ monthsHistory }) => {
-      const creditMap = new Map(payload.accounts.map((a) => [a.id, a.name]));
+      const creditMap = new Map(payload.accounts.map((a) => [a.id, a]));
       return {
         todayIso,
         selectedMonth: payload.selectedMonth,
@@ -305,13 +312,25 @@ export function buildGatewayAskTools(
               })),
             }
           : null,
-        debtsAndLoans: payload.liabilities.slice(0, 6).map((l) => ({
-          name: creditMap.get(l.accountId) || "Debt account",
-          kind: l.kind,
-          apr: l.apr,
-          minimumPayment: l.minimumPayment,
-          nextDueDate: l.nextDueDate,
-        })),
+        debtsAndLoans: payload.liabilities.slice(0, 8).map((l) => {
+          const acc = creditMap.get(l.accountId);
+          return {
+            name: acc?.name || "Debt account",
+            kind: l.kind,
+            balance: acc ? round2(Math.abs(acc.currentBalance)) : null,
+            apr: l.apr,
+            minimumPayment: l.minimumPayment,
+            nextDueDate: l.nextDueDate,
+          };
+        }),
+        manualDebts: (payload.manualAssets ?? [])
+          .filter((a) => a.kind === "liability" && a.balance > 0)
+          .slice(0, 8)
+          .map((a) => ({
+            name: a.name,
+            subtype: a.subtype,
+            balance: round2(a.balance),
+          })),
         spendingAnomalies: (payload.spendingAnomalies ?? []).slice(0, 5),
         goals: payload.goals.slice(0, 8).map((g) => ({
           name: g.name,
@@ -433,11 +452,103 @@ export function buildGatewayAskTools(
     },
   });
 
+  const projectCashFlowForecast = tool({
+    description:
+      "Project future monthly cash flow, savings, ending cash, debt balances, and net worth through a future month (e.g. end of next year). Automatically models loan payoff dates and rolls freed-up monthly payments back into leftover cash without double-counting.",
+    inputSchema: z.object({
+      targetMonth: z.string().regex(/^\d{4}-\d{2}$/).nullable().optional().describe("Target future month YYYY-MM"),
+      monthsAhead: z.number().int().min(1).max(60).nullable().optional().default(12),
+      extraMonthlyIncome: z.number().optional().default(0),
+      extraMonthlySpending: z.number().optional().default(0),
+      additionalDebts: z
+        .array(
+          z.object({
+            name: z.string().min(1).max(80),
+            balance: z.number().positive(),
+            monthlyPayment: z.number().positive(),
+            apr: z.number().min(0).max(50).optional().default(0),
+            includedInBaseline: z.boolean().optional().default(true),
+          })
+        )
+        .max(5)
+        .optional(),
+    }),
+    execute: async (input) => {
+      const forecast = projectFutureCashFlow({
+        todayIso,
+        targetMonth: input.targetMonth ?? null,
+        horizonMonths: input.monthsAhead ?? 12,
+        netWorth: payload.netWorth,
+        monthlyHistory: payload.monthlyHistory,
+        recurringExpenses: payload.recurringExpenses,
+        recurringIncome: payload.recurringIncome,
+        accounts: payload.accounts,
+        liabilities: payload.liabilities,
+        manualAssets: payload.manualAssets,
+        goals: payload.goals,
+        extraMonthlyIncome: input.extraMonthlyIncome ?? 0,
+        extraMonthlySpending: input.extraMonthlySpending ?? 0,
+        additionalDebts: input.additionalDebts,
+      });
+
+      collector.structuredCard = {
+        handled: true,
+        intent: "cashflow_forecast",
+        title: `Cash flow outlook through ${forecast.targetMonth}`,
+        summary: `Projected monthly net moves from ${formatCurrency(forecast.baselineMonthlyNet, { decimals: 0 })}/mo to ${formatCurrency(forecast.projectedEndingMonthlyNet, { decimals: 0 })}/mo.`,
+        periodLabel: `${forecast.horizonMonths} mo forecast`,
+        stats: [
+          { label: "Net / mo then", value: forecast.projectedEndingMonthlyNet, kind: "money", tone: forecast.projectedEndingMonthlyNet >= 0 ? "good" : "bad" },
+          { label: "Cash delta", value: forecast.cashDelta, kind: "money", tone: forecast.cashDelta >= 0 ? "good" : "bad" },
+          ...(forecast.startingDebt > 0
+            ? [{ label: "Debt paid down", value: forecast.debtPaidDown, kind: "money" as const, tone: "good" as const }]
+            : [{ label: "Ending NW", value: forecast.endingNetWorth, kind: "money" as const }]),
+          { label: "Ending cash", value: forecast.endingCash, kind: "money" },
+        ],
+        rows: forecast.milestones.map((ms) => ({
+          label: `${ms.debtName} paid off`,
+          sublabel: ms.label,
+          amount: ms.freedMonthly,
+          delta: ms.freedMonthly,
+        })),
+        rowsTitle: forecast.milestones.length > 0 ? "Loan payoff milestones (+freed/mo)" : undefined,
+        transactions: [],
+        jump: null,
+        openWhatIfAmount: null,
+        followUps: ["Net worth", "How much is safe to spend?"],
+      };
+
+      return {
+        targetMonth: forecast.targetMonth,
+        horizonMonths: forecast.horizonMonths,
+        monthsSampled: forecast.monthsSampled,
+        baselineMonthlyIncome: forecast.baselineMonthlyIncome,
+        baselineMonthlySpending: forecast.baselineMonthlySpending,
+        baselineMonthlyNet: forecast.baselineMonthlyNet,
+        projectedEndingMonthlyNet: forecast.projectedEndingMonthlyNet,
+        startingCash: forecast.startingCash,
+        endingCash: forecast.endingCash,
+        cashDelta: forecast.cashDelta,
+        startingDebt: forecast.startingDebt,
+        endingDebt: forecast.endingDebt,
+        debtPaidDown: forecast.debtPaidDown,
+        startingNetWorth: forecast.startingNetWorth,
+        endingNetWorth: forecast.endingNetWorth,
+        totalFreedMonthlyAfterPayoffs: forecast.totalFreedMonthlyAfterPayoffs,
+        debts: forecast.debts,
+        milestones: forecast.milestones,
+        unmodeledDebts: forecast.unmodeledDebts,
+        notes: forecast.notes,
+      };
+    },
+  });
+
   return {
     runAnalyticsQuery,
     searchTransactions,
     getFinancialSnapshot,
     simulateAffordability,
+    projectCashFlowForecast,
   };
 }
 
@@ -488,6 +599,7 @@ export async function answerWithGatewayAi(input: {
     `You are Ask Cently, a helpful personal finance assistant answering questions about the user's real Cently ledger.`,
     `Today's date is ${input.todayIso}.`,
     `Always call read-only tools first to look up real numbers. Never invent or estimate dollar amounts, counts, or dates.`,
+    `For future savings, year-end cash flow, or loan payoff questions (including hypothetical loans), always call projectCashFlowForecast and clarify that paying off loans increases monthly net cash flow rather than gross income.`,
     `If a merchant word might map to multiple store names (e.g. "coffee" -> Starbucks/Peet's/Blue Bottle), check top_merchants or search multiple relevant terms.`,
     `Write a concise, consumer-friendly answer in 2 to 4 plain sentences (under 90 words). Skip markdown headings or giant tables since the UI renders data cards beneath your text.`,
     `If the user has zero data or no matching records for something, say so plainly and suggest a helpful next check.`,
