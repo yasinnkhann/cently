@@ -214,6 +214,9 @@ export default function AskCentlyPanel({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Ask Cently assistant"
       className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-xs flex justify-end"
       onClick={onClose}
     >

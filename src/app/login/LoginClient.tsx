@@ -110,7 +110,7 @@ export default function LoginClient({
         </div>
 
         {displayError ? (
-          <div className="px-3 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 leading-relaxed">
+          <div role="alert" className="px-3 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 leading-relaxed">
             {displayError}
           </div>
         ) : null}
@@ -143,12 +143,13 @@ export default function LoginClient({
         {passwordEnabled ? (
           <form onSubmit={handlePasswordSubmit} className="space-y-4">
             <div className="space-y-1.5">
-              <label className="block text-[11px] uppercase tracking-wider text-slate-500 font-medium">
+              <label htmlFor="cently-passcode" className="block text-[11px] uppercase tracking-wider text-slate-500 font-medium">
                 Passcode
               </label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
+                  id="cently-passcode"
                   type="password"
                   required
                   autoFocus={!googleEnabled}

@@ -16,6 +16,7 @@ import {
 import type { AccountRecord, FinancialGoalRecord, GoalType } from "@/types/finance";
 import { formatShortDate } from "@/lib/format";
 import { useMoney } from "@/components/PrivacyProvider";
+import ModalOverlay from "@/components/ModalOverlay";
 
 interface GoalsViewProps {
   goals: FinancialGoalRecord[];
@@ -390,10 +391,7 @@ export default function GoalsView({
 
       {/* Create / Edit Goal Modal */}
       {modalOpen ? (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setModalOpen(false)}
-        >
+        <ModalOverlay onClose={() => setModalOpen(false)} ariaLabel="Add or edit financial goal">
           <form
             onSubmit={handleSave}
             onClick={(e) => e.stopPropagation()}
@@ -577,7 +575,7 @@ export default function GoalsView({
               </button>
             </div>
           </form>
-        </div>
+        </ModalOverlay>
       ) : null}
     </div>
   );

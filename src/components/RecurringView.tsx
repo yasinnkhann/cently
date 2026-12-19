@@ -35,6 +35,7 @@ import { projectRecurringEventsForMonth } from "@/lib/recurring";
 import { buildLiabilityDueStreams, computeCashRunway } from "@/lib/cashflowPlanner";
 import { CashRunwayChart } from "@/components/Charts";
 import { useMoney } from "@/components/PrivacyProvider";
+import ModalOverlay from "@/components/ModalOverlay";
 
 interface RecurringViewProps {
   expenses: RecurringStream[];
@@ -646,7 +647,22 @@ export default function RecurringView({
                   ) : null}
                 </div>
 
-                <div className="space-y-0.5 mt-1 overflow-hidden">
+                {/* Mobile compact dot markers */}
+                {dayEvents.length > 0 ? (
+                  <div className="flex sm:hidden items-center gap-1 mt-1.5 flex-wrap">
+                    {dayEvents.slice(0, 4).map((ev) => (
+                      <span
+                        key={`dot-${ev.stream.direction}-${ev.stream.merchantKey}`}
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          ev.stream.direction === "income" ? "bg-emerald-500" : "bg-rose-500"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                ) : null}
+
+                {/* Desktop event pills */}
+                <div className="hidden sm:block space-y-0.5 mt-1 overflow-hidden">
                   {dayEvents.slice(0, 2).map((ev) => {
                     const isInc = ev.stream.direction === "income";
                     return (
@@ -1019,10 +1035,7 @@ export default function RecurringView({
 
       {/* Add Manual Recurring Modal */}
       {addOpen ? (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setAddOpen(false)}
-        >
+        <ModalOverlay onClose={() => setAddOpen(false)} ariaLabel="Add manual recurring bill or income">
           <form
             onSubmit={handleAddManual}
             onClick={(e) => e.stopPropagation()}
@@ -1178,15 +1191,12 @@ export default function RecurringView({
               </button>
             </div>
           </form>
-        </div>
+        </ModalOverlay>
       ) : null}
 
       {/* Edit Recurring Stream Modal (Auto-detected overrides OR Manual edit) */}
       {editingStream ? (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setEditingStream(null)}
-        >
+        <ModalOverlay onClose={() => setEditingStream(null)} ariaLabel="Edit recurring stream">
           <form
             onSubmit={handleSaveEditRecurring}
             onClick={(e) => e.stopPropagation()}
@@ -1347,7 +1357,7 @@ export default function RecurringView({
               </button>
             </div>
           </form>
-        </div>
+        </ModalOverlay>
       ) : null}
     </div>
   );

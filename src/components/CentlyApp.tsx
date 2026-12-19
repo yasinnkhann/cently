@@ -1632,7 +1632,15 @@ export default function CentlyApp({
                         return (
                           <div
                             key={tx.id}
+                            role="button"
+                            tabIndex={0}
                             onClick={() => jumpToTransactions({ openTxId: tx.id })}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                jumpToTransactions({ openTxId: tx.id });
+                              }
+                            }}
                             className="py-2 flex items-center justify-between gap-2 text-xs hover:bg-slate-100 rounded-lg px-1.5 -mx-1.5 cursor-pointer transition-colors"
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
@@ -1817,6 +1825,9 @@ export default function CentlyApp({
       {/* What-If Purchase & Income Simulator Modal */}
       {whatIfOpen ? (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Can I Afford This simulator"
           className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => {
             setWhatIfOpen(false);
@@ -1900,7 +1911,7 @@ export default function CentlyApp({
               <span className="truncate max-w-full px-0.5">{item.mobileLabel}</span>
               {item.badge ? (
                 <span
-                  className={`absolute top-0.5 right-1.5 min-w-[14px] h-3.5 px-1 rounded-full text-[9px] font-mono font-bold flex items-center justify-center ${
+                  className={`absolute top-0.5 right-0.5 min-w-[13px] h-3.5 px-0.5 rounded-full text-[8px] font-mono font-bold flex items-center justify-center leading-none ${
                     item.badgeTone === "rose"
                       ? "bg-rose-500 text-white"
                       : item.badgeTone === "amber"
@@ -1918,7 +1929,11 @@ export default function CentlyApp({
 
       {/* Toast Notification */}
       {toast ? (
-        <div className="fixed bottom-20 lg:bottom-5 right-4 lg:right-5 z-50 max-w-sm">
+        <div
+          role={toast.type === "error" ? "alert" : "status"}
+          aria-live={toast.type === "error" ? "assertive" : "polite"}
+          className="fixed bottom-20 lg:bottom-5 right-4 lg:right-5 z-50 max-w-sm"
+        >
           <div
             className={`px-4 py-3 rounded-xl border shadow-2xl text-xs font-medium flex items-center gap-2 backdrop-blur-md ${
               toast.type === "success"
@@ -1931,7 +1946,15 @@ export default function CentlyApp({
             {toast.type === "error" ? (
               <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
             ) : null}
-            <span>{redactText(toast.text)}</span>
+            <span className="flex-1">{redactText(toast.text)}</span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              aria-label="Dismiss notification"
+              className="ml-1 opacity-60 hover:opacity-100 cursor-pointer shrink-0 text-sm leading-none"
+            >
+              ×
+            </button>
           </div>
         </div>
       ) : null}

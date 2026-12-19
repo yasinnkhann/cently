@@ -79,7 +79,8 @@ export function CashFlowBarChart({
       </div>
 
       {/* Bar Chart */}
-      <div className="relative h-56 pt-2">
+      <div className="overflow-x-auto">
+      <div className="relative h-56 pt-2 min-w-[420px]">
         {/* Horizontal gridlines */}
         <div className="absolute inset-0 bottom-7 flex flex-col justify-between pointer-events-none">
           {[1, 0.75, 0.5, 0.25, 0].map((ratio) => (
@@ -160,6 +161,8 @@ export function CashFlowBarChart({
             );
           })}
         </div>
+      </div>
+
       </div>
 
       {/* Legend */}
@@ -291,6 +294,8 @@ export function SpendingPaceChart({
 
       {/* SVG Graph */}
       <svg
+        role="img"
+        aria-label="Daily spending pace compared to prior month"
         viewBox={`0 0 ${width} ${height}`}
         className="w-full h-44 select-none overflow-visible"
         onMouseLeave={() => setHoverDay(null)}
@@ -653,6 +658,8 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
 
       {/* SVG Area Chart */}
       <svg
+        role="img"
+        aria-label="Net worth history chart"
         viewBox={`0 0 ${width} ${height}`}
         className="w-full h-48 select-none overflow-visible"
         onMouseLeave={() => setHoverIdx(null)}
@@ -886,6 +893,8 @@ export function CashRunwayChart({ points, mode }: CashRunwayChartProps) {
       </div>
 
       <svg
+        role="img"
+        aria-label="30-day cash runway projection chart"
         viewBox={`0 0 ${width} ${height}`}
         className="w-full h-44 select-none overflow-visible"
         onMouseLeave={() => setHoverIdx(null)}

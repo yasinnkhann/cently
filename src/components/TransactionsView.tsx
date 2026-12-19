@@ -40,6 +40,7 @@ import {
 import { escapeCsvCell, formatShortDate, getLocalIsoDate } from "@/lib/format";
 import { filterTransactions, getDatePresetRange } from "@/lib/transactionFilters";
 import { useMoney } from "@/components/PrivacyProvider";
+import ModalOverlay from "@/components/ModalOverlay";
 import { getEffectiveExpenseAmount } from "@/lib/analyticsCore";
 import {
   findMatchingTransactionsForMerchantKey,
@@ -1645,7 +1646,15 @@ export default function TransactionsView({
                 return (
                   <div
                     key={`m-${tx.id}`}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => openEditor(tx)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        openEditor(tx);
+                      }
+                    }}
                     className={`p-3.5 flex items-start gap-2.5 text-xs cursor-pointer ${
                       dimmed ? "opacity-60" : ""
                     } ${isChecked ? "bg-indigo-50/70" : "hover:bg-slate-50"}`}
@@ -1653,11 +1662,8 @@ export default function TransactionsView({
                     <input
                       type="checkbox"
                       checked={isChecked}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleSelectRow(tx.id);
-                      }}
-                      onChange={() => {}}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => toggleSelectRow(tx.id)}
                       aria-label={`Select ${tx.merchantName || tx.name}`}
                       className="accent-emerald-500 mt-1 cursor-pointer shrink-0"
                     />
@@ -1673,7 +1679,7 @@ export default function TransactionsView({
                           </div>
                         </div>
                         <span
-                          className={`font-mono font-semibold shrink-0 ${
+                          className={`font-mono font-semibold shrink-0 text-right ${
                             dimmed
                               ? "text-slate-500 line-through"
                               : isIncome
@@ -1684,9 +1690,24 @@ export default function TransactionsView({
                           {isIncome
                             ? `+${formatCurrency(Math.abs(tx.amount))}`
                             : `-${formatCurrency(tx.amount)}`}
+                          {tx.iou && tx.amount > 0 ? (
+                            <div className="text-[10px] font-normal text-teal-700">
+                              Net {formatCurrency(getEffectiveExpenseAmount(tx))}
+                            </div>
+                          ) : null}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 flex-wrap">
+                        {tx.isExcluded ? (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[9px] font-medium">
+                            Excluded
+                          </span>
+                        ) : null}
+                        {tx.iou ? (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-700 text-[9px] font-medium">
+                            IOU {tx.iou.status === "settled" ? "settled" : "open"}
+                          </span>
+                        ) : null}
                         {tx.offsetCategory && isIncome ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-teal-50 border border-teal-200 text-teal-700">
                             Nets {tx.offsetCategory}
@@ -1716,6 +1737,9 @@ export default function TransactionsView({
                           </span>
                         ))}
                       </div>
+                      {tx.notes ? (
+                        <div className="text-[10px] text-slate-500 truncate">{tx.notes}</div>
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -1753,22 +1777,26 @@ export default function TransactionsView({
                   return (
                     <tr
                       key={tx.id}
+                      tabIndex={0}
                       onClick={() => openEditor(tx)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openEditor(tx);
+                        }
+                      }}
                       className={`hover:bg-slate-100 transition-colors cursor-pointer ${
                         dimmed ? "opacity-55" : ""
                       } ${isChecked ? "bg-indigo-50/70" : ""}`}
                     >
                       <td
                         className="py-3 pl-4 pr-1"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleSelectRow(tx.id);
-                        }}
+                        onClick={(e) => e.stopPropagation()}
                       >
                         <input
                           type="checkbox"
                           checked={isChecked}
-                          onChange={() => {}}
+                          onChange={() => toggleSelectRow(tx.id)}
                           aria-label={`Select ${tx.merchantName || tx.name}`}
                           className="accent-emerald-500 cursor-pointer"
                         />
@@ -1946,10 +1974,7 @@ export default function TransactionsView({
 
       {/* Edit Transaction Modal (with Split Transaction + Track as Recurring) */}
       {editingTx ? (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setEditingTx(null)}
-        >
+        <ModalOverlay onClose={() => setEditingTx(null)} ariaLabel="Edit transaction">
           <div
             className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white shadow-xs border border-slate-300 shadow-2xl p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
@@ -2373,15 +2398,12 @@ export default function TransactionsView({
               </div>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       ) : null}
 
       {/* Custom Categories Manager Modal */}
       {catManagerOpen ? (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setCatManagerOpen(false)}
-        >
+        <ModalOverlay onClose={() => setCatManagerOpen(false)} ariaLabel="Manage custom categories">
           <div
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md rounded-2xl bg-white shadow-xs border border-slate-300 shadow-2xl p-5 space-y-4 text-xs"
@@ -2476,15 +2498,12 @@ export default function TransactionsView({
               </div>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       ) : null}
 
       {/* Auto-Categorization Rules Manager Modal */}
       {rulesManagerOpen ? (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setRulesManagerOpen(false)}
-        >
+        <ModalOverlay onClose={() => setRulesManagerOpen(false)} ariaLabel="Manage auto-categorization rules">
           <div
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-lg rounded-2xl bg-white shadow-xs border border-slate-300 shadow-2xl p-5 space-y-4 text-xs"
@@ -2622,15 +2641,12 @@ export default function TransactionsView({
               )}
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       ) : null}
 
       {/* Add Manual Transaction Modal */}
       {addOpen ? (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setAddOpen(false)}
-        >
+        <ModalOverlay onClose={() => setAddOpen(false)} ariaLabel="Add manual transaction">
           <form
             onSubmit={handleAddManual}
             onClick={(e) => e.stopPropagation()}
@@ -2780,15 +2796,12 @@ export default function TransactionsView({
               </button>
             </div>
           </form>
-        </div>
+        </ModalOverlay>
       ) : null}
 
       {/* CSV Import Modal */}
       {csvOpen ? (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setCsvOpen(false)}
-        >
+        <ModalOverlay onClose={() => setCsvOpen(false)} ariaLabel="Import bank CSV statement">
           <form
             onSubmit={handleImportCsv}
             onClick={(e) => e.stopPropagation()}
@@ -2886,7 +2899,7 @@ export default function TransactionsView({
               </button>
             </div>
           </form>
-        </div>
+        </ModalOverlay>
       ) : null}
     </div>
   );

@@ -389,7 +389,11 @@ function SearchResultsList({
 }) {
   return (
     <>
-      <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+      <div
+        role="listbox"
+        aria-label="Search results"
+        className="max-h-96 overflow-y-auto divide-y divide-slate-100"
+      >
         {items.length === 0 ? (
           <div className="py-8 text-center text-xs text-slate-500">
             No matches for &ldquo;{query}&rdquo;.
@@ -401,6 +405,11 @@ function SearchResultsList({
               <button
                 key={item.id}
                 type="button"
+                role="option"
+                aria-selected={selected}
+                ref={(el) => {
+                  if (selected && el) el.scrollIntoView({ block: "nearest" });
+                }}
                 onMouseDown={(e) => e.preventDefault()}
                 onMouseEnter={() => onHover(idx)}
                 onClick={() => onSelect(item)}
@@ -592,6 +601,9 @@ export default function CommandPalette({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Command palette"
       className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-start justify-center pt-16 px-4"
       onClick={onClose}
     >

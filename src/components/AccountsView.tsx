@@ -59,6 +59,7 @@ import { classifyTaxBucket } from "@/lib/analyticsCore";
 import { computeDebtPayoffPlan } from "@/lib/cashflowPlanner";
 import { formatRelativeTime, formatShortDate } from "@/lib/format";
 import { useMoney } from "@/components/PrivacyProvider";
+import ModalOverlay from "@/components/ModalOverlay";
 
 interface AccountsViewProps {
   plaidStatus: PlaidStatusInfo;
@@ -796,7 +797,7 @@ export default function AccountsView({
                             acc.hidden ? "opacity-50" : ""
                           }`}
                         >
-                          <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
                             <div
                               className={`w-8 h-8 rounded-lg flex items-center justify-center ${
                                 isCredit
@@ -1060,7 +1061,39 @@ export default function AccountsView({
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Holdings Cards */}
+          <div className="md:hidden divide-y divide-slate-200/70 text-xs">
+            {filteredHoldings.map((h) => {
+              const gainPct =
+                h.gainLoss !== null && h.costBasis && h.costBasis > 0
+                  ? Number(((h.gainLoss / h.costBasis) * 100).toFixed(1))
+                  : null;
+              return (
+                <div key={`mh-${h.id}`} className="py-2.5 flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-900 truncate">
+                      {h.ticker ? <span className="font-mono text-sky-700 mr-1.5">{h.ticker}</span> : null}
+                      {h.name}
+                    </div>
+                    <div className="text-[10px] text-slate-500">
+                      {h.accountName} • {h.quantity.toLocaleString("en-US", { maximumFractionDigits: 4 })} sh @ {formatCurrency(h.price)}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono shrink-0">
+                    <div className="font-semibold text-slate-900">{formatCurrency(h.value)}</div>
+                    {h.gainLoss !== null ? (
+                      <div className={`text-[10px] ${h.gainLoss >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
+                        {formatCurrency(h.gainLoss, { signed: true, decimals: 0 })}
+                        {gainPct !== null ? ` (${gainPct >= 0 ? "+" : ""}${gainPct}%)` : ""}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-500">
@@ -1749,10 +1782,7 @@ PLAID_ENV=sandbox   # change to "production" for your real banks`}
 
       {/* Add / Edit Manual Asset Modal */}
       {assetModalOpen ? (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setAssetModalOpen(false)}
-        >
+        <ModalOverlay onClose={() => setAssetModalOpen(false)} ariaLabel="Add or edit manual asset or liability">
           <form
             onSubmit={handleSaveManualAsset}
             onClick={(e) => e.stopPropagation()}
@@ -1876,7 +1906,7 @@ PLAID_ENV=sandbox   # change to "production" for your real banks`}
               </button>
             </div>
           </form>
-        </div>
+        </ModalOverlay>
       ) : null}
     </div>
   );

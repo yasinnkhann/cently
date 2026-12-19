@@ -40,6 +40,7 @@ import {
 import { computeNeedsWantsSavings, computePeriodInvestmentFlows } from "@/lib/analyticsCore";
 import { escapeCsvCell, formatShortDate } from "@/lib/format";
 import { useMoney } from "@/components/PrivacyProvider";
+import ModalOverlay from "@/components/ModalOverlay";
 import WhatIfSimulator from "@/components/WhatIfSimulator";
 
 interface ReportsViewProps {
@@ -938,10 +939,7 @@ export default function ReportsView({
 
       {/* Merchant Deep-Dive Modal */}
       {inspectedMerchant ? (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setInspectedMerchantKey(null)}
-        >
+        <ModalOverlay onClose={() => setInspectedMerchantKey(null)} ariaLabel="Merchant details">
           <div
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl bg-white shadow-xs border border-slate-300 shadow-2xl p-5 space-y-4 text-xs"
@@ -1041,7 +1039,7 @@ export default function ReportsView({
               </div>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       ) : null}
     </div>
   );

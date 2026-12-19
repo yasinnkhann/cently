@@ -32,6 +32,7 @@ import { getBudgetCategoryContributors } from "@/lib/categoryContributors";
 import { findMatchingTransactionsForMerchantKey } from "@/lib/rulePreview";
 import { formatShortDate } from "@/lib/format";
 import { useMoney } from "@/components/PrivacyProvider";
+import ModalOverlay from "@/components/ModalOverlay";
 
 interface BudgetsViewProps {
   selectedMonth: string;
@@ -608,10 +609,7 @@ export default function BudgetsView({
 
       {/* Category Spend Breakdown Modal with Inline Recategorize */}
       {inspectCat ? (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={closeInspect}
-        >
+        <ModalOverlay onClose={closeInspect} ariaLabel={`Inspect ${inspectCat} budget`}>
           <div
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-xl max-h-[88vh] overflow-y-auto rounded-2xl bg-white border border-slate-300 shadow-2xl p-5 space-y-4 text-xs"
@@ -912,7 +910,7 @@ export default function BudgetsView({
               </button>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       ) : null}
     </div>
   );
