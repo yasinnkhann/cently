@@ -53,6 +53,31 @@ function advanceDateByCadence(isoDate: string, cadence: RecurringCadence, steps 
   return formatDateUtc(parseDateUtc(isoDate) + delta * steps * MS_PER_DAY);
 }
 
+/**
+ * Resolves the effective last payment date (YYYY-MM-DD) from either an explicit `endDate`
+ * or a `paymentsRemaining` countdown starting at `nextDueDate`.
+ */
+export function computeStreamEndDate(
+  nextDueDate: string,
+  cadence: RecurringCadence,
+  endDate?: string | null,
+  paymentsRemaining?: number | null
+): string | null {
+  if (endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+    return endDate;
+  }
+  if (
+    paymentsRemaining !== undefined &&
+    paymentsRemaining !== null &&
+    Number.isFinite(paymentsRemaining) &&
+    paymentsRemaining >= 1
+  ) {
+    const count = Math.max(1, Math.min(600, Math.round(paymentsRemaining)));
+    return advanceDateByCadence(nextDueDate, cadence, count - 1);
+  }
+  return null;
+}
+
 function median(values: number[]): number {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
@@ -347,7 +372,15 @@ export function detectRecurringStreams(
           hasCustomAmount ||
           override.customCadence ||
           override.customNextDueDate ||
-          override.customCategory)
+          override.customCategory ||
+          override.endDate ||
+          (override.paymentsRemaining !== undefined && override.paymentsRemaining !== null))
+    );
+    const effectiveEndDate = computeStreamEndDate(
+      effectiveNextDate,
+      effectiveCadence,
+      override?.endDate ?? null,
+      override?.paymentsRemaining ?? null
     );
 
     const stream: RecurringStream = {
@@ -363,6 +396,9 @@ export function detectRecurringStreams(
       annualEquivalent: Number(annualEquivalent.toFixed(2)),
       lastDate: latestTx.date,
       nextExpectedDate: effectiveNextDate,
+      endDate: override?.endDate ?? null,
+      paymentsRemaining: override?.paymentsRemaining ?? null,
+      effectiveEndDate,
       daysUntilNext,
       occurrences: deduped.length,
       priceChangeAmount,
@@ -402,6 +438,13 @@ export function detectRecurringStreams(
         ? getCancellationLink(m.name, m.merchantKey, m.cancelUrl)
         : null;
 
+    const effectiveEndDate = computeStreamEndDate(
+      nextDate,
+      m.cadence,
+      m.endDate ?? null,
+      m.paymentsRemaining ?? null
+    );
+
     const stream: RecurringStream = {
       merchantKey: m.merchantKey,
       merchantName: m.name,
@@ -415,6 +458,9 @@ export function detectRecurringStreams(
       annualEquivalent: Number(annualEquivalent.toFixed(2)),
       lastDate: m.nextDueDate,
       nextExpectedDate: nextDate,
+      endDate: m.endDate ?? null,
+      paymentsRemaining: m.paymentsRemaining ?? null,
+      effectiveEndDate,
       daysUntilNext,
       occurrences: 1,
       priceChangeAmount: 0,
@@ -490,7 +536,9 @@ export function projectRecurringEventsForMonth(
       if (monthDiff % step === 0) {
         const day = Math.min(ad, daysInMonth);
         const date = `${targetY}-${String(targetM).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-        events.push({ date, day, stream });
+        if (!stream.effectiveEndDate || date <= stream.effectiveEndDate) {
+          events.push({ date, day, stream });
+        }
       }
       continue;
     }
@@ -514,11 +562,14 @@ export function projectRecurringEventsForMonth(
     while (curMs <= monthEndMs && guard < 10) {
       if (curMs >= monthStartMs) {
         const dt = new Date(curMs);
-        events.push({
-          date: formatDateUtc(curMs),
-          day: dt.getUTCDate(),
-          stream,
-        });
+        const iso = formatDateUtc(curMs);
+        if (!stream.effectiveEndDate || iso <= stream.effectiveEndDate) {
+          events.push({
+            date: iso,
+            day: dt.getUTCDate(),
+            stream,
+          });
+        }
       }
       curMs += intervalMs;
       guard += 1;

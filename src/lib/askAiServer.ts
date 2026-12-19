@@ -69,6 +69,7 @@ export function buildAskContext(payload: DashboardPayload, todayIso: string): As
     manualAssets: payload.manualAssets,
     goals: payload.goals,
     monthlyHistory: payload.monthlyHistory,
+    plannedEvents: payload.plannedEvents,
   };
 }
 
@@ -460,6 +461,7 @@ export function buildGatewayAskTools(
       monthsAhead: z.number().int().min(1).max(60).nullable().optional().default(12),
       extraMonthlyIncome: z.number().optional().default(0),
       extraMonthlySpending: z.number().optional().default(0),
+      extraMonthlyDebtPayment: z.number().nonnegative().optional().default(0),
       additionalDebts: z
         .array(
           z.object({
@@ -488,6 +490,8 @@ export function buildGatewayAskTools(
         goals: payload.goals,
         extraMonthlyIncome: input.extraMonthlyIncome ?? 0,
         extraMonthlySpending: input.extraMonthlySpending ?? 0,
+        extraMonthlyDebtPayment: input.extraMonthlyDebtPayment ?? 0,
+        plannedEvents: payload.plannedEvents,
         additionalDebts: input.additionalDebts,
       });
 

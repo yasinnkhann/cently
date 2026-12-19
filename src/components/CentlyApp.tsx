@@ -45,7 +45,7 @@ import {
   computeSpendingAnomalies,
   getCurrentMonthKey,
 } from "@/lib/analyticsCore";
-import { formatShortDate } from "@/lib/format";
+import { cleanTransactionDisplay, formatShortDate } from "@/lib/format";
 import {
   CashFlowBarChart,
   CategoryDonutChart,
@@ -129,6 +129,7 @@ export default function CentlyApp({
   const [askOpen, setAskOpen] = useState(false);
   const [askInitialQuestion, setAskInitialQuestion] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [showAllAlerts, setShowAllAlerts] = useState(false);
   const desktopSearchRef = useRef<HTMLInputElement | null>(null);
   const { privacyMode, togglePrivacyMode } = usePrivacy();
   const { formatMoney, redactText } = useMoney();
@@ -1227,8 +1228,9 @@ export default function CentlyApp({
                     ) : null}
                   </div>
                   {data.alerts.length > 0 ? (
+                    <>
                     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
-                      {data.alerts.map((al) => (
+                      {(showAllAlerts ? data.alerts : data.alerts.slice(0, 3)).map((al) => (
                         <button
                           key={al.id}
                           type="button"
@@ -1274,6 +1276,16 @@ export default function CentlyApp({
                         </button>
                       ))}
                     </div>
+                    {data.alerts.length > 3 ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllAlerts((v) => !v)}
+                        className="text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        {showAllAlerts ? "Show fewer alerts" : `Show all ${data.alerts.length} alerts`}
+                      </button>
+                    ) : null}
+                    </>
                   ) : null}
                 </div>
               ) : null}
@@ -1697,8 +1709,8 @@ export default function CentlyApp({
                                 style={{ backgroundColor: catColor }}
                               />
                               <div className="min-w-0">
-                                <div className="font-medium text-slate-900 truncate">
-                                  {tx.merchantName || tx.name}
+                                <div className="font-medium text-slate-900 truncate" title={tx.name}>
+                                  {cleanTransactionDisplay(tx.name, tx.merchantName)}
                                 </div>
                                 <div className="text-[10px] text-slate-500">
                                   {formatShortDate(tx.date)} •{" "}
@@ -1832,11 +1844,17 @@ export default function CentlyApp({
               spendingAnomalies={data.spendingAnomalies}
               fireProgress={data.fireProgress}
               futureForecast={data.futureForecast}
+              plannedEvents={data.plannedEvents}
+              netWorth={data.netWorth}
+              goals={data.goals}
+              manualAssets={data.manualAssets}
               safeToSpend={data.safeToSpend}
               liabilities={data.liabilities}
               recurringExpenses={data.recurringExpenses}
               recurringIncome={data.recurringIncome}
               monthlyHistory={data.monthlyHistory}
+              onRefresh={() => refreshData()}
+              onNotify={notify}
               onJumpToTag={(tag) => {
                 jumpToTransactions({ tag, scope: "all" });
               }}

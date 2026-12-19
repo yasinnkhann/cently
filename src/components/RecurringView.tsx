@@ -104,6 +104,8 @@ export default function RecurringView({
   const [addNextDue, setAddNextDue] = useState(() => getLocalIsoDate());
   const [addCategory, setAddCategory] = useState<CategoryName>("Subscriptions");
   const [addCancelUrl, setAddCancelUrl] = useState("");
+  const [addEndDate, setAddEndDate] = useState("");
+  const [addPaymentsLeft, setAddPaymentsLeft] = useState("");
   const [savingAdd, setSavingAdd] = useState(false);
 
   // Unified Edit Recurring (auto-detected override OR manual stream) state
@@ -114,6 +116,8 @@ export default function RecurringView({
   const [editRecNextDue, setEditRecNextDue] = useState("");
   const [editRecCategory, setEditRecCategory] = useState<CategoryName>("Subscriptions");
   const [editRecCancelUrl, setEditRecCancelUrl] = useState("");
+  const [editRecEndDate, setEditRecEndDate] = useState("");
+  const [editRecPaymentsLeft, setEditRecPaymentsLeft] = useState("");
   const [savingEditRec, setSavingEditRec] = useState(false);
 
   const activeExpenses = expenses.filter((e) => e.status === "active");
@@ -185,7 +189,11 @@ export default function RecurringView({
         : await fetch("/api/recurring", {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ merchantKey: item.merchantKey, status }),
+            body: JSON.stringify({
+              merchantKey: item.merchantKey,
+              direction: item.direction,
+              status,
+            }),
           });
       if (!res.ok) throw new Error("Failed to update recurring status");
       await onRefresh();
@@ -212,6 +220,7 @@ export default function RecurringView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           merchantKey: item.merchantKey,
+          direction: item.direction,
           status: item.status,
           acknowledgedHikeAmount: item.lastAmount,
         }),
@@ -258,6 +267,8 @@ export default function RecurringView({
           direction: addDirection,
           cadence: addCadence,
           nextDueDate: addNextDue,
+          endDate: addEndDate.trim() || null,
+          paymentsRemaining: addPaymentsLeft.trim() ? Math.round(Number(addPaymentsLeft)) : null,
           category: addDirection === "income" ? "Income" : addCategory,
           cancelUrl: addCancelUrl.trim() || null,
         }),
@@ -267,6 +278,8 @@ export default function RecurringView({
       setAddName("");
       setAddAmount("");
       setAddCancelUrl("");
+      setAddEndDate("");
+      setAddPaymentsLeft("");
       await onRefresh();
       onNotify(`Added recurring ${addDirection === "income" ? "paycheck" : "bill"} "${addName.trim()}"`, "success");
     } catch (err) {
@@ -284,6 +297,12 @@ export default function RecurringView({
     setEditRecNextDue(item.nextExpectedDate);
     setEditRecCategory(item.category);
     setEditRecCancelUrl(item.cancelUrlIsDirect && item.cancelUrl ? item.cancelUrl : "");
+    setEditRecEndDate(item.endDate ?? "");
+    setEditRecPaymentsLeft(
+      item.paymentsRemaining !== undefined && item.paymentsRemaining !== null
+        ? String(item.paymentsRemaining)
+        : ""
+    );
   };
 
   const handleSaveEditRecurring = async (e: React.FormEvent) => {
@@ -311,6 +330,10 @@ export default function RecurringView({
             amount: amt,
             cadence: editRecCadence,
             nextDueDate: editRecNextDue,
+            endDate: editRecEndDate.trim() || null,
+            paymentsRemaining: editRecPaymentsLeft.trim()
+              ? Math.round(Number(editRecPaymentsLeft))
+              : null,
             category: editingStream.direction === "income" ? "Income" : editRecCategory,
             cancelUrl: editRecCancelUrl.trim() || null,
           }),
@@ -322,11 +345,16 @@ export default function RecurringView({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             merchantKey: editingStream.merchantKey,
+            direction: editingStream.direction,
             status: editingStream.status,
             customName: editRecName.trim(),
             customAmount: amt,
             customCadence: editRecCadence,
             customNextDueDate: editRecNextDue,
+            endDate: editRecEndDate.trim() || null,
+            paymentsRemaining: editRecPaymentsLeft.trim()
+              ? Math.round(Number(editRecPaymentsLeft))
+              : null,
             customCategory: editingStream.direction === "income" ? "Income" : editRecCategory,
           }),
           fallbackError: "Failed to update recurring stream",
@@ -352,6 +380,7 @@ export default function RecurringView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           merchantKey: editingStream.merchantKey,
+          direction: editingStream.direction,
           status: editingStream.status,
           resetOverrides: true,
         }),
@@ -859,6 +888,12 @@ export default function RecurringView({
                             +{formatCurrency(item.priceChangeAmount)} hike
                           </span>
                         ) : null}
+                        {item.effectiveEndDate ? (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-medium">
+                            Ends {formatShortDate(item.effectiveEndDate)} {item.effectiveEndDate.slice(0, 4)}
+                            {item.paymentsRemaining ? ` (${item.paymentsRemaining} left)` : ""}
+                          </span>
+                        ) : null}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
                         {item.category} • {item.accountName} • Next {formatShortDate(item.nextExpectedDate)}
@@ -1137,7 +1172,36 @@ export default function RecurringView({
                   className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
                 />
               </div>
-              {addDirection === "expense" ? (
+              <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">
+                  Payments Remaining (optional)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="600"
+                  step="1"
+                  value={addPaymentsLeft}
+                  onChange={(e) => setAddPaymentsLeft(e.target.value)}
+                  placeholder="e.g. 10"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 font-mono outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">
+                  Or Final Payment Date
+                </label>
+                <input
+                  type="date"
+                  value={addEndDate}
+                  onChange={(e) => setAddEndDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
+                />
+              </div>
+            </div>
+
+            {addDirection === "expense" ? (
                 <div>
                   <label className="block text-[11px] text-slate-500 mb-1">Category</label>
                   <select
@@ -1164,6 +1228,35 @@ export default function RecurringView({
                   />
                 </div>
               )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">
+                  Payments Remaining (optional)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="600"
+                  step="1"
+                  value={addPaymentsLeft}
+                  onChange={(e) => setAddPaymentsLeft(e.target.value)}
+                  placeholder="e.g. 10"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 font-mono outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">
+                  Or Final Payment Date
+                </label>
+                <input
+                  type="date"
+                  value={addEndDate}
+                  onChange={(e) => setAddEndDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
+                />
+              </div>
             </div>
 
             {addDirection === "expense" ? (
@@ -1330,6 +1423,35 @@ export default function RecurringView({
                   />
                 </div>
               )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">
+                  Payments Remaining (optional)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="600"
+                  step="1"
+                  value={editRecPaymentsLeft}
+                  onChange={(e) => setEditRecPaymentsLeft(e.target.value)}
+                  placeholder="e.g. 10 (auto-ends)"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 font-mono outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">
+                  Or Final Payment Date
+                </label>
+                <input
+                  type="date"
+                  value={editRecEndDate}
+                  onChange={(e) => setEditRecEndDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none focus:border-emerald-500"
+                />
+              </div>
             </div>
 
             {editingStream.isManual && editingStream.direction === "expense" ? (

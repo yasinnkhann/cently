@@ -26,12 +26,14 @@ export async function PATCH(
       status?: "active" | "canceled" | "dismissed";
       amount?: number;
       nextDueDate?: string;
+      endDate?: string | null;
+      paymentsRemaining?: number | null;
       cancelUrl?: string | null;
     };
 
     const db = await getDb();
     const existing = await db.execute({
-      sql: "SELECT id, name, category, cadence, status, amount, next_due_date, cancel_url FROM manual_recurring WHERE id = ?",
+      sql: "SELECT id, name, category, cadence, status, amount, next_due_date, end_date, payments_remaining, cancel_url FROM manual_recurring WHERE id = ?",
       args: [id],
     });
     if (existing.rows.length === 0) {
@@ -63,6 +65,26 @@ export async function PATCH(
       body.nextDueDate && isValidIsoDate(body.nextDueDate)
         ? body.nextDueDate
         : String(row.next_due_date);
+    const nextEndDate =
+      body.endDate !== undefined
+        ? body.endDate && body.endDate.trim() !== "" && isValidIsoDate(body.endDate.trim())
+          ? body.endDate.trim()
+          : null
+        : row.end_date
+          ? String(row.end_date)
+          : null;
+    const nextPaymentsRemaining =
+      body.paymentsRemaining !== undefined
+        ? body.paymentsRemaining === null
+          ? null
+          : Number.isFinite(Number(body.paymentsRemaining)) &&
+              Math.round(Number(body.paymentsRemaining)) >= 1 &&
+              Math.round(Number(body.paymentsRemaining)) <= 600
+            ? Math.round(Number(body.paymentsRemaining))
+            : null
+        : row.payments_remaining !== null && row.payments_remaining !== undefined
+          ? Number(row.payments_remaining)
+          : null;
     const nextUrl =
       body.cancelUrl !== undefined
         ? body.cancelUrl?.trim() || null
@@ -73,10 +95,22 @@ export async function PATCH(
     await db.execute({
       sql: `
         UPDATE manual_recurring
-        SET name = ?, category = ?, cadence = ?, status = ?, amount = ?, next_due_date = ?, cancel_url = ?, updated_at = ?
+        SET name = ?, category = ?, cadence = ?, status = ?, amount = ?, next_due_date = ?, end_date = ?, payments_remaining = ?, cancel_url = ?, updated_at = ?
         WHERE id = ?
       `,
-      args: [nextName, nextCategory, nextCadence, nextStatus, nextAmount, nextDue, nextUrl, Date.now(), id],
+      args: [
+        nextName,
+        nextCategory,
+        nextCadence,
+        nextStatus,
+        nextAmount,
+        nextDue,
+        nextEndDate,
+        nextPaymentsRemaining,
+        nextUrl,
+        Date.now(),
+        id,
+      ],
     });
 
     return NextResponse.json({ ok: true });

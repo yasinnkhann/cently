@@ -10,11 +10,13 @@ import {
   Flame,
   Hash,
   ListFilter,
+  Plus,
   ReceiptText,
   Scale,
   Search,
   ShieldCheck,
   Store,
+  Trash2,
   TrendingDown,
   TrendingUp,
   X,
@@ -26,12 +28,16 @@ import {
   type AnnualReportSummary,
   type CustomCategoryRecord,
   type EmergencyFundSummary,
+  type FinancialGoalRecord,
   type FireProgressSummary,
   type FutureCashFlowForecast,
   type InvestmentTransactionRecord,
+  type ManualAssetRecord,
   type MerchantInsightRecord,
   type MonthlySummary,
   type NeedsWantsSavingsSummary,
+  type NetWorthSummary,
+  type PlannedEventRecord,
   type RecurringStream,
   type SafeToSpendSummary,
   type SpendingAnomalyRecord,
@@ -39,7 +45,9 @@ import {
   type TransactionRecord,
 } from "@/types/finance";
 import { computeNeedsWantsSavings, computePeriodInvestmentFlows } from "@/lib/analyticsCore";
-import { escapeCsvCell, formatShortDate } from "@/lib/format";
+import { projectFutureCashFlow } from "@/lib/futureForecast";
+import { escapeCsvCell, formatShortDate, getLocalIsoDate } from "@/lib/format";
+import { fetchJson } from "@/lib/http";
 import { useMoney } from "@/components/PrivacyProvider";
 import { FutureCashFlowChart } from "@/components/Charts";
 import ModalOverlay from "@/components/ModalOverlay";
@@ -59,11 +67,17 @@ interface ReportsViewProps {
   spendingAnomalies?: SpendingAnomalyRecord[];
   fireProgress?: FireProgressSummary;
   futureForecast?: FutureCashFlowForecast;
+  plannedEvents?: PlannedEventRecord[];
+  netWorth?: NetWorthSummary;
+  goals?: FinancialGoalRecord[];
+  manualAssets?: ManualAssetRecord[];
   safeToSpend?: SafeToSpendSummary;
   liabilities?: AccountLiabilityRecord[];
   recurringExpenses?: RecurringStream[];
   recurringIncome?: RecurringStream[];
   monthlyHistory?: MonthlySummary[];
+  onRefresh?: () => Promise<void>;
+  onNotify?: (msg: string, type?: "success" | "error" | "info") => void;
   onJumpToTag: (tag: string) => void;
   onInspectMerchant: (merchantName: string) => void;
 }
@@ -82,11 +96,17 @@ export default function ReportsView({
   spendingAnomalies = [],
   fireProgress,
   futureForecast,
+  plannedEvents = [],
+  netWorth,
+  goals = [],
+  manualAssets = [],
   safeToSpend,
   liabilities = [],
   recurringExpenses = [],
   recurringIncome = [],
   monthlyHistory = [],
+  onRefresh,
+  onNotify,
   onJumpToTag,
   onInspectMerchant,
 }: ReportsViewProps) {
@@ -96,6 +116,89 @@ export default function ReportsView({
   );
   const [splitScope, setSplitScope] = useState<"month" | "annual">("annual");
   const [forecastHorizon, setForecastHorizon] = useState<12 | 24>(24);
+  const [extraDebtStr, setExtraDebtStr] = useState("0");
+  const [showAddEvent, setShowAddEvent] = useState(false);
+  const [evtName, setEvtName] = useState("");
+  const [evtKind, setEvtKind] = useState<"income" | "expense">("income");
+  const [evtCadence, setEvtCadence] = useState<"one_time" | "monthly">("one_time");
+  const [evtAmount, setEvtAmount] = useState("");
+  const [evtDate, setEvtDate] = useState(() => getLocalIsoDate());
+  const [evtEndDate, setEvtEndDate] = useState("");
+  const [savingEvt, setSavingEvt] = useState(false);
+
+  const extraMonthlyDebtPayment = Math.max(0, Number(extraDebtStr) || 0);
+  const activeForecast = useMemo(() => {
+    if (!futureForecast) return undefined;
+    if (extraMonthlyDebtPayment <= 0 || !netWorth) return futureForecast;
+    return projectFutureCashFlow({
+      todayIso: futureForecast.startDateIso,
+      horizonMonths: 24,
+      netWorth,
+      monthlyHistory,
+      recurringExpenses,
+      recurringIncome,
+      accounts,
+      liabilities,
+      manualAssets,
+      goals,
+      plannedEvents,
+      extraMonthlyDebtPayment,
+    });
+  }, [
+    futureForecast,
+    extraMonthlyDebtPayment,
+    netWorth,
+    monthlyHistory,
+    recurringExpenses,
+    recurringIncome,
+    accounts,
+    liabilities,
+    manualAssets,
+    goals,
+    plannedEvents,
+  ]);
+
+  const handleAddPlannedEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingEvt(true);
+    try {
+      await fetchJson("/api/planned-events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: evtName.trim(),
+          kind: evtKind,
+          cadence: evtCadence,
+          amount: Number(evtAmount),
+          effectiveDate: evtDate,
+          endDate: evtCadence === "monthly" ? evtEndDate.trim() || null : null,
+        }),
+        fallbackError: "Failed to save planned event",
+      });
+      setShowAddEvent(false);
+      setEvtName("");
+      setEvtAmount("");
+      setEvtEndDate("");
+      if (onRefresh) await onRefresh();
+      onNotify?.("Added future event to forecast", "success");
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : "Failed to save event", "error");
+    } finally {
+      setSavingEvt(false);
+    }
+  };
+
+  const handleDeletePlannedEvent = async (ev: PlannedEventRecord) => {
+    if (!window.confirm(`Remove "${ev.name}" from your future forecast?`)) return;
+    try {
+      const res = await fetch(`/api/planned-events/${ev.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Delete failed");
+      if (onRefresh) await onRefresh();
+      onNotify?.(`Removed "${ev.name}"`, "info");
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : "Failed to delete event", "error");
+    }
+  };
   const [merchantSearch, setMerchantSearch] = useState("");
   const [showAllMerchants, setShowAllMerchants] = useState(false);
   const [inspectedMerchantKey, setInspectedMerchantKey] = useState<string | null>(null);
@@ -771,16 +874,21 @@ export default function ReportsView({
       ) : null}
 
       {/* Future Cash Flow & Loan Payoff Outlook */}
-      {futureForecast && futureForecast.points.length > 0 ? (() => {
-        const slicedPoints = futureForecast.points.slice(0, forecastHorizon);
+      {activeForecast && activeForecast.points.length > 0 ? (() => {
+        const slicedPoints = activeForecast.points.slice(0, forecastHorizon);
         const endPt = slicedPoints[slicedPoints.length - 1];
-        const slicedMilestones = futureForecast.milestones.filter(
+        const slicedMilestones = activeForecast.milestones.filter(
           (ms) => ms.monthIndex <= forecastHorizon
         );
-        const horizonCashDelta = Number((endPt.endingCash - futureForecast.startingCash).toFixed(2));
+        const horizonCashDelta = Number((endPt.endingCash - activeForecast.startingCash).toFixed(2));
         const horizonDebtPaid = Number(
-          Math.max(0, futureForecast.startingDebt - endPt.endingDebt).toFixed(2)
+          Math.max(0, activeForecast.startingDebt - endPt.endingDebt).toFixed(2)
         );
+        const baseInterest = futureForecast
+          ? futureForecast.debts.reduce((s, d) => s + d.totalInterestPaid, 0)
+          : 0;
+        const activeInterest = activeForecast.debts.reduce((s, d) => s + d.totalInterestPaid, 0);
+        const interestSaved = Math.max(0, Math.round(baseInterest - activeInterest));
         return (
           <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -793,28 +901,140 @@ export default function ReportsView({
                     Cash Flow &amp; Loan Payoff Outlook
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    Projects future cash &amp; net worth using your last {futureForecast.monthsSampled || 0} full month(s), automatically freeing up paid-off loan payments
+                    Uses your last {activeForecast.monthsSampled || 0} full month(s), automatically freeing paid-off loans &amp; recurring end dates
                   </p>
                 </div>
               </div>
 
-              <div className="inline-flex rounded-lg bg-slate-100 border border-slate-200 p-0.5 text-[11px]">
-                {([12, 24] as const).map((h) => (
+              <div className="flex flex-wrap items-center gap-2">
+                {activeForecast.startingDebt > 0 ? (
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
+                    <span>Extra debt/mo: +$</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="50"
+                      value={extraDebtStr}
+                      onChange={(e) => setExtraDebtStr(e.target.value)}
+                      className="w-16 bg-transparent font-mono font-semibold text-slate-900 outline-none"
+                    />
+                  </label>
+                ) : null}
+
+                {onRefresh ? (
                   <button
-                    key={h}
                     type="button"
-                    onClick={() => setForecastHorizon(h)}
-                    className={`px-2.5 py-1 rounded-md cursor-pointer transition-all ${
-                      forecastHorizon === h
-                        ? "bg-white text-slate-900 font-semibold shadow-2xs"
-                        : "text-slate-500 hover:text-slate-900"
-                    }`}
+                    onClick={() => setShowAddEvent((v) => !v)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                   >
-                    {h} mo
+                    <Plus className="w-3 h-3" />
+                    <span>Add Event</span>
                   </button>
-                ))}
+                ) : null}
+
+                <div className="inline-flex rounded-lg bg-slate-100 border border-slate-200 p-0.5 text-[11px]">
+                  {([12, 24] as const).map((h) => (
+                    <button
+                      key={h}
+                      type="button"
+                      onClick={() => setForecastHorizon(h)}
+                      className={`px-2.5 py-1 rounded-md cursor-pointer transition-all ${
+                        forecastHorizon === h
+                          ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                          : "text-slate-500 hover:text-slate-900"
+                      }`}
+                    >
+                      {h} mo
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
+
+            {showAddEvent ? (
+              <form
+                onSubmit={handleAddPlannedEvent}
+                className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                  <input
+                    type="text"
+                    required
+                    maxLength={80}
+                    value={evtName}
+                    onChange={(e) => setEvtName(e.target.value)}
+                    placeholder="Event (e.g. Annual Bonus)"
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-900 outline-none"
+                  />
+                  <select
+                    value={evtKind}
+                    onChange={(e) => setEvtKind(e.target.value as "income" | "expense")}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-900 outline-none"
+                  >
+                    <option value="income">Income (+)</option>
+                    <option value="expense">Expense (−)</option>
+                  </select>
+                  <select
+                    value={evtCadence}
+                    onChange={(e) => setEvtCadence(e.target.value as "one_time" | "monthly")}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-900 outline-none"
+                  >
+                    <option value="one_time">One-time</option>
+                    <option value="monthly">Monthly ongoing</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    required
+                    value={evtAmount}
+                    onChange={(e) => setEvtAmount(e.target.value)}
+                    placeholder="Amount $"
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 font-mono text-slate-900 outline-none"
+                  />
+                  <input
+                    type="date"
+                    required
+                    value={evtDate}
+                    onChange={(e) => setEvtDate(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-900 outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {evtCadence === "monthly" ? (
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
+                      <span>Optional end date:</span>
+                      <input
+                        type="date"
+                        value={evtEndDate}
+                        onChange={(e) => setEvtEndDate(e.target.value)}
+                        className="px-2 py-1 rounded bg-white border border-slate-300 text-slate-900 outline-none"
+                      />
+                    </label>
+                  ) : (
+                    <span className="text-[11px] text-slate-500">
+                      Applied once during that month in your 12/24-mo forecast
+                    </span>
+                  )}
+                  <div className="flex items-center gap-2 ml-auto">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddEvent(false)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-200 text-slate-700 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingEvt}
+                      className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {savingEvt ? "Saving..." : "Save Event"}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            ) : null}
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90">
@@ -828,9 +1048,9 @@ export default function ReportsView({
                 >
                   {formatCurrency(endPt.monthlyNet, { signed: true, decimals: 0 })}/mo
                 </div>
-                {endPt.monthlyNet > futureForecast.baselineMonthlyNet + 1 ? (
+                {endPt.monthlyNet > activeForecast.baselineMonthlyNet + 1 ? (
                   <div className="text-[10px] text-emerald-700 mt-0.5">
-                    Up from {formatCurrency(futureForecast.baselineMonthlyNet, { decimals: 0 })}/mo
+                    Up from {formatCurrency(activeForecast.baselineMonthlyNet, { decimals: 0 })}/mo
                   </div>
                 ) : null}
               </div>
@@ -859,8 +1079,10 @@ export default function ReportsView({
                   {formatCurrency(horizonDebtPaid, { decimals: 0 })}
                 </div>
                 <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                  {futureForecast.startingDebt > 0
-                    ? `${formatCurrency(endPt.endingDebt, { decimals: 0 })} left`
+                  {activeForecast.startingDebt > 0
+                    ? interestSaved > 0
+                      ? `Saves ~${formatCurrency(interestSaved, { decimals: 0 })} interest`
+                      : `${formatCurrency(endPt.endingDebt, { decimals: 0 })} left`
                     : "No modeled loans"}
                 </div>
               </div>
@@ -880,35 +1102,77 @@ export default function ReportsView({
 
             <FutureCashFlowChart
               points={slicedPoints}
-              startingCash={futureForecast.startingCash}
-              startingNetWorth={futureForecast.startingNetWorth}
+              startingCash={activeForecast.startingCash}
+              startingNetWorth={activeForecast.startingNetWorth}
             />
+
+            {plannedEvents.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100 text-[11px]">
+                <span className="text-slate-500 font-medium">Planned events:</span>
+                {plannedEvents.map((ev) => (
+                  <span
+                    key={ev.id}
+                    className={`px-2 py-0.5 rounded-full border inline-flex items-center gap-1.5 ${
+                      ev.kind === "income"
+                        ? "bg-sky-50 border-sky-200 text-sky-800"
+                        : "bg-amber-50 border-amber-200 text-amber-800"
+                    }`}
+                  >
+                    <span className="font-medium">{ev.name}</span>
+                    <span className="font-mono font-semibold">
+                      {ev.kind === "income" ? "+" : "−"}
+                      {formatCurrency(ev.amount, { decimals: 0 })}
+                      {ev.cadence === "monthly" ? "/mo" : ""}
+                    </span>
+                    <span className="text-[10px] opacity-75">
+                      {ev.effectiveDate.slice(0, 7)}
+                      {ev.endDate ? `–${ev.endDate.slice(0, 7)}` : ""}
+                    </span>
+                    {onRefresh ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeletePlannedEvent(ev)}
+                        aria-label={`Delete ${ev.name}`}
+                        className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    ) : null}
+                  </span>
+                ))}
+              </div>
+            ) : null}
 
             {slicedMilestones.length > 0 ? (
               <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100 text-[11px]">
-                <span className="text-slate-500 font-medium">Payoff milestones:</span>
+                <span className="text-slate-500 font-medium">Milestones:</span>
                 {slicedMilestones.map((ms) => (
                   <span
                     key={`${ms.debtId}-${ms.month}`}
-                    className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-medium inline-flex items-center gap-1"
+                    className={`px-2.5 py-1 rounded-full border font-medium inline-flex items-center gap-1 ${
+                      ms.freedMonthly >= 0
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                        : "bg-rose-50 border-rose-200 text-rose-800"
+                    }`}
                   >
                     <span>{ms.label}:</span>
                     <span className="font-semibold">{ms.debtName}</span>
-                    <span className="font-mono text-emerald-700">
-                      (+{formatCurrency(ms.freedMonthly, { decimals: 0 })}/mo)
+                    <span className="font-mono">
+                      ({ms.freedMonthly >= 0 ? "+" : "−"}
+                      {formatCurrency(Math.abs(ms.freedMonthly), { decimals: 0 })}/mo)
                     </span>
                   </span>
                 ))}
               </div>
             ) : null}
 
-            {futureForecast.unmodeledDebts.length > 0 ? (
+            {activeForecast.unmodeledDebts.length > 0 ? (
               <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-[11px] text-amber-900">
                 <strong>Not yet modeled:</strong>{" "}
-                {futureForecast.unmodeledDebts
+                {activeForecast.unmodeledDebts
                   .map((u) => `${u.name} (${formatCurrency(u.balance, { decimals: 0 })})`)
                   .join(", ")}
-                . Add a matching recurring bill or Debt Payoff Goal so Cently can forecast its payoff date and freed monthly cash.
+                . Add a matching recurring bill (or enter its remaining payments) or create a Debt Payoff Goal so Cently can forecast its payoff date.
               </div>
             ) : null}
           </div>
@@ -921,7 +1185,7 @@ export default function ReportsView({
           safeToSpend={safeToSpend}
           emergencyRunway={emergencyRunway}
           needsWantsSavings={monthNeedsWantsSavings ?? activeSplit ?? undefined}
-          futureForecast={futureForecast}
+          futureForecast={activeForecast}
           monthlyHistory={monthlyHistory}
           transactions={transactions}
           recurringExpenses={recurringExpenses}

@@ -18,6 +18,7 @@ import type {
   MonthlySummary,
   NetWorthSnapshotRecord,
   NetWorthSummary,
+  PlannedEventRecord,
   RecurringStream,
   SafeToSpendSummary,
   TransactionRecord,
@@ -79,6 +80,7 @@ export interface AskContext {
   manualAssets?: ManualAssetRecord[];
   goals?: FinancialGoalRecord[];
   monthlyHistory?: MonthlySummary[];
+  plannedEvents?: PlannedEventRecord[];
 }
 
 export interface AskStat {
@@ -1505,13 +1507,18 @@ export function runAskQuery(query: AskQuery, ctx: AskContext, periodLabelOverrid
         liabilities: ctx.liabilities,
         manualAssets: ctx.manualAssets,
         goals: ctx.goals,
+        plannedEvents: ctx.plannedEvents,
       });
       const endLabel = `${monthLabel(forecast.targetMonth).slice(0, 3)} ${forecast.targetMonth.slice(0, 4)}`;
       const payoffSentence =
         forecast.milestones.length > 0
-          ? ` Payoff milestones: ${forecast.milestones
+          ? ` Payoff/end milestones: ${forecast.milestones
               .slice(0, 3)
-              .map((ms) => `${ms.debtName} in ${ms.label} (+${money(ms.freedMonthly)}/mo freed)`)
+              .map((ms) =>
+                ms.freedMonthly >= 0
+                  ? `${ms.debtName} in ${ms.label} (+${money(ms.freedMonthly)}/mo freed)`
+                  : `${ms.debtName} ends in ${ms.label} (−${money(Math.abs(ms.freedMonthly))}/mo)`
+              )
               .join(", ")}.`
           : forecast.debts.length > 0
             ? ` None of your tracked loans finish before ${endLabel}.`
@@ -1523,12 +1530,12 @@ export function runAskQuery(query: AskQuery, ctx: AskContext, periodLabelOverrid
       const netShiftSentence =
         forecast.totalFreedMonthlyAfterPayoffs > 0
           ? `your monthly net cash flow rises from ${money(forecast.baselineMonthlyNet)}/mo to ${money(forecast.projectedEndingMonthlyNet)}/mo`
-          : `your projected monthly net cash flow stays near ${money(forecast.projectedEndingMonthlyNet)}/mo`;
+          : `your projected monthly net cash flow moves toward ${money(forecast.projectedEndingMonthlyNet)}/mo`;
 
       const milestoneRows: AskRow[] = forecast.milestones.map((ms) => ({
-        label: `${ms.debtName} paid off`,
+        label: ms.freedMonthly >= 0 ? `${ms.debtName} paid off / ends` : `${ms.debtName} ends`,
         sublabel: ms.label,
-        amount: ms.freedMonthly,
+        amount: Math.abs(ms.freedMonthly),
         delta: ms.freedMonthly,
       }));
       const checkpointIndices = [

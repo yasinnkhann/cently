@@ -71,3 +71,28 @@ export function formatRelativeTime(timestampMs: number | null): string {
   const diffDay = Math.floor(diffHr / 24);
   return `${diffDay}d ago`;
 }
+
+/**
+ * Cleans verbose bank/card descriptor prefixes and trailing reference noise for display
+ * without mutating the stored raw description or merchant matching key.
+ */
+export function cleanTransactionDisplay(rawName: string, merchantName?: string | null): string {
+  const base = (merchantName && merchantName.trim()) || rawName.trim();
+  let s = base
+    .replace(/^(PURCHASE\s+AUTHORIZED\s+ON\s+\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\s+)/i, "")
+    .replace(/^(POS\s+(?:DEBIT|PURCHASE)\s+|DEBIT\s+CARD\s+PURCHASE\s+|CHECKCARD\s+\d*\s*|RECURRING\s+PAYMENT\s+|ACH\s+(?:DEBIT|CREDIT)\s+)/i, "")
+    .replace(/^(SQ\s*\*|TST\s*\*|SP\s*\*|PY\s*\*|PAYPAL\s*\*|APLPAY\s+)/i, "")
+    .replace(/\s+(?:CARD\s+\d{4}|POS\s+\d+|REF\s*#?\w+|S\d{6,})\s*$/i, "")
+    .replace(/\s+#\d{3,}\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!s) return base;
+  if (s === s.toUpperCase() && s.length > 4) {
+    s = s
+      .toLowerCase()
+      .replace(/(^|[\s\-/(&])[a-z]/g, (m) => m.toUpperCase())
+      .replace(/\b(Llc|Inc|Corp|Usa)\b/g, (m) => m.toUpperCase());
+  }
+  return s;
+}

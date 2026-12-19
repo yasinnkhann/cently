@@ -18,6 +18,7 @@ export async function PATCH(request: Request) {
   try {
     const body = (await request.json()) as {
       merchantKey?: string;
+      direction?: "expense" | "income";
       status?: "active" | "canceled" | "dismissed";
       customName?: string | null;
       customAmount?: number | null;
@@ -25,13 +26,24 @@ export async function PATCH(request: Request) {
       customNextDueDate?: string | null;
       customCategory?: string | null;
       acknowledgedHikeAmount?: number | null;
+      endDate?: string | null;
+      paymentsRemaining?: number | null;
       resetOverrides?: boolean;
     };
 
-    const merchantKey = body.merchantKey?.trim();
-    if (!merchantKey) {
+    const rawMerchantKey = body.merchantKey?.trim();
+    if (!rawMerchantKey) {
       return NextResponse.json({ error: "Missing merchantKey" }, { status: 400 });
     }
+    const directionPrefix =
+      body.direction === "income" || body.direction === "expense"
+        ? `${body.direction}:`
+        : "";
+    // Store direction-scoped keys when caller specifies direction so income & expense never collide.
+    const merchantKey =
+      directionPrefix && !rawMerchantKey.startsWith("expense:") && !rawMerchantKey.startsWith("income:")
+        ? `${directionPrefix}${rawMerchantKey}`
+        : rawMerchantKey;
 
     if (body.status !== undefined && !VALID_STATUSES.has(body.status)) {
       return NextResponse.json({ error: "Invalid recurring status update" }, { status: 400 });
@@ -62,15 +74,47 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: "Invalid due date format (YYYY-MM-DD)." }, { status: 400 });
     }
 
+    if (
+      body.endDate !== undefined &&
+      body.endDate !== null &&
+      body.endDate.trim() !== "" &&
+      !isValidIsoDate(body.endDate.trim())
+    ) {
+      return NextResponse.json({ error: "Invalid end date format (YYYY-MM-DD)." }, { status: 400 });
+    }
+
+    if (
+      body.paymentsRemaining !== undefined &&
+      body.paymentsRemaining !== null &&
+      (!Number.isFinite(Number(body.paymentsRemaining)) ||
+        Math.round(Number(body.paymentsRemaining)) < 1 ||
+        Math.round(Number(body.paymentsRemaining)) > 600)
+    ) {
+      return NextResponse.json(
+        { error: "Remaining payments must be between 1 and 600." },
+        { status: 400 }
+      );
+    }
+
     const db = await getDb();
-    const existingRes = await db.execute({
+    let existingRes = await db.execute({
       sql: `
-        SELECT status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount
+        SELECT status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, end_date, payments_remaining
         FROM recurring_overrides
         WHERE merchant_key = ?
       `,
       args: [merchantKey],
     });
+    if (existingRes.rows.length === 0 && merchantKey !== rawMerchantKey && body.direction === "expense") {
+      existingRes = await db.execute({
+        sql: `
+          SELECT status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, end_date, payments_remaining
+          FROM recurring_overrides
+          WHERE merchant_key = ?
+        `,
+        args: [rawMerchantKey],
+      });
+    }
     const existing = existingRes.rows[0];
 
     const nextStatus =
@@ -86,9 +130,9 @@ export async function PATCH(request: Request) {
         await db.execute({
           sql: `
             INSERT INTO recurring_overrides (
-              merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, updated_at
+              merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, end_date, payments_remaining, updated_at
             )
-            VALUES (?, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?)
+            VALUES (?, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?)
             ON CONFLICT(merchant_key) DO UPDATE SET
               status = excluded.status,
               custom_name = NULL,
@@ -97,6 +141,8 @@ export async function PATCH(request: Request) {
               custom_next_due_date = NULL,
               custom_category = NULL,
               acknowledged_hike_amount = NULL,
+              end_date = NULL,
+              payments_remaining = NULL,
               updated_at = excluded.updated_at
           `,
           args: [merchantKey, nextStatus, Date.now()],
@@ -152,12 +198,29 @@ export async function PATCH(request: Request) {
           ? Number(existing.acknowledged_hike_amount)
           : null;
 
+    const nextEndDate =
+      body.endDate !== undefined
+        ? body.endDate?.trim() || null
+        : existing?.end_date
+          ? String(existing.end_date)
+          : null;
+
+    const nextPaymentsRemaining =
+      body.paymentsRemaining !== undefined
+        ? body.paymentsRemaining === null
+          ? null
+          : Math.round(Number(body.paymentsRemaining))
+        : existing?.payments_remaining !== null &&
+            existing?.payments_remaining !== undefined
+          ? Number(existing.payments_remaining)
+          : null;
+
     await db.execute({
       sql: `
         INSERT INTO recurring_overrides (
-          merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, updated_at
+          merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, end_date, payments_remaining, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(merchant_key) DO UPDATE SET
           status = excluded.status,
           custom_name = excluded.custom_name,
@@ -166,6 +229,8 @@ export async function PATCH(request: Request) {
           custom_next_due_date = excluded.custom_next_due_date,
           custom_category = excluded.custom_category,
           acknowledged_hike_amount = excluded.acknowledged_hike_amount,
+          end_date = excluded.end_date,
+          payments_remaining = excluded.payments_remaining,
           updated_at = excluded.updated_at
       `,
       args: [
@@ -177,6 +242,8 @@ export async function PATCH(request: Request) {
         nextCustomDue,
         nextCustomCategory,
         nextAckHike,
+        nextEndDate,
+        nextPaymentsRemaining,
         Date.now(),
       ],
     });

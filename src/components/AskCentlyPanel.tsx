@@ -87,6 +87,7 @@ export default function AskCentlyPanel({
       manualAssets: data.manualAssets,
       goals: data.goals,
       monthlyHistory: data.monthlyHistory,
+      plannedEvents: data.plannedEvents,
     }),
     [data, todayIso]
   );

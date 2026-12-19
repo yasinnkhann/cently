@@ -24,6 +24,8 @@ export async function POST(request: Request) {
       amount?: number;
       cadence?: RecurringCadence;
       nextDueDate?: string;
+      endDate?: string | null;
+      paymentsRemaining?: number | null;
       accountName?: string;
       cancelUrl?: string | null;
       notes?: string | null;
@@ -46,6 +48,19 @@ export async function POST(request: Request) {
     if (!nextDueDate || !isValidIsoDate(nextDueDate)) {
       return NextResponse.json({ error: "Provide a valid due date (YYYY-MM-DD)." }, { status: 400 });
     }
+    const endDate =
+      body.endDate && body.endDate.trim() !== "" ? body.endDate.trim() : null;
+    if (endDate && !isValidIsoDate(endDate)) {
+      return NextResponse.json({ error: "Provide a valid end date (YYYY-MM-DD)." }, { status: 400 });
+    }
+    let paymentsRemaining: number | null = null;
+    if (body.paymentsRemaining !== undefined && body.paymentsRemaining !== null) {
+      const pr = Math.round(Number(body.paymentsRemaining));
+      if (!Number.isFinite(pr) || pr < 1 || pr > 600) {
+        return NextResponse.json({ error: "Remaining payments must be between 1 and 600." }, { status: 400 });
+      }
+      paymentsRemaining = pr;
+    }
 
     const norm = normalizeMerchant(name);
     const id = `mrec_${crypto.randomUUID().slice(0, 12)}`;
@@ -56,9 +71,9 @@ export async function POST(request: Request) {
       sql: `
         INSERT INTO manual_recurring (
           id, merchant_key, name, category, direction, amount, cadence,
-          next_due_date, account_name, cancel_url, status, notes, created_at, updated_at
+          next_due_date, end_date, payments_remaining, account_name, cancel_url, status, notes, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
       `,
       args: [
         id,
@@ -69,6 +84,8 @@ export async function POST(request: Request) {
         Number(amount.toFixed(2)),
         cadence,
         nextDueDate,
+        endDate,
+        paymentsRemaining,
         body.accountName?.trim() || "Manual",
         body.cancelUrl?.trim() || null,
         body.notes?.trim() || null,

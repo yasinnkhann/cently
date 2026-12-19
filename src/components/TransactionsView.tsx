@@ -37,7 +37,7 @@ import {
   type TagSummaryRecord,
   type TransactionRecord,
 } from "@/types/finance";
-import { escapeCsvCell, formatShortDate, getLocalIsoDate } from "@/lib/format";
+import { escapeCsvCell, cleanTransactionDisplay, formatShortDate, getLocalIsoDate } from "@/lib/format";
 import { fetchJson } from "@/lib/http";
 import { filterTransactions, getDatePresetRange } from "@/lib/transactionFilters";
 import { useMoney } from "@/components/PrivacyProvider";
@@ -1684,8 +1684,8 @@ export default function TransactionsView({
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="font-semibold text-slate-900 truncate">
-                            {tx.merchantName || tx.name}
+                          <div className="font-semibold text-slate-900 truncate" title={tx.name}>
+                            {cleanTransactionDisplay(tx.name, tx.merchantName)}
                           </div>
                           <div className="text-[10px] text-slate-500">
                             {formatShortDate(tx.date)} • {tx.accountName}
@@ -1843,12 +1843,21 @@ export default function TransactionsView({
                             )}
                           </span>
                           <div className="min-w-0">
-                            <div className="font-medium text-slate-900 truncate max-w-[260px] sm:max-w-md">
-                              {tx.merchantName || tx.name}
+                            <div
+                              className="font-medium text-slate-900 truncate max-w-[260px] sm:max-w-md"
+                              title={tx.name}
+                            >
+                              {cleanTransactionDisplay(tx.name, tx.merchantName)}
                             </div>
-                            {tx.merchantName && tx.merchantName !== tx.name ? (
-                              <div className="text-[10px] text-slate-500 truncate max-w-[260px] sm:max-w-md">
-                                {tx.name}
+                            {tx.merchantName &&
+                            tx.merchantName.trim().toLowerCase() !== tx.name.trim().toLowerCase() &&
+                            cleanTransactionDisplay(tx.name, null).toLowerCase() !==
+                              cleanTransactionDisplay(tx.name, tx.merchantName).toLowerCase() ? (
+                              <div
+                                className="text-[10px] text-slate-500 truncate max-w-[260px] sm:max-w-md"
+                                title={tx.name}
+                              >
+                                {cleanTransactionDisplay(tx.name, null)}
                               </div>
                             ) : null}
                             <div className="flex items-center gap-1.5 flex-wrap mt-0.5">

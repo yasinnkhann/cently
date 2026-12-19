@@ -174,6 +174,8 @@ export interface ManualRecurringRecord {
   amount: number;
   cadence: RecurringCadence;
   nextDueDate: string; // YYYY-MM-DD
+  endDate?: string | null; // Optional YYYY-MM-DD last payment date
+  paymentsRemaining?: number | null; // Optional countdown of remaining payments
   accountName: string;
   cancelUrl: string | null;
   status: "active" | "canceled" | "dismissed";
@@ -191,6 +193,8 @@ export interface RecurringOverride {
   customNextDueDate?: string | null;
   customCategory?: CategoryName | null;
   acknowledgedHikeAmount?: number | null;
+  endDate?: string | null;
+  paymentsRemaining?: number | null;
 }
 
 export interface RecurringStream {
@@ -206,6 +210,9 @@ export interface RecurringStream {
   annualEquivalent: number;
   lastDate: string;
   nextExpectedDate: string;
+  endDate?: string | null;
+  paymentsRemaining?: number | null;
+  effectiveEndDate?: string | null; // Computed final payment date YYYY-MM-DD when endDate or paymentsRemaining is set
   daysUntilNext: number;
   occurrences: number;
   priceChangeAmount: number; // > 0 means price hike
@@ -833,6 +840,19 @@ export interface ForecastDebtItem {
   neverPaidOff?: boolean;
 }
 
+export interface PlannedEventRecord {
+  id: string;
+  name: string;
+  kind: "income" | "expense";
+  cadence: "one_time" | "monthly";
+  amount: number;
+  effectiveDate: string; // YYYY-MM-DD
+  endDate: string | null; // Optional YYYY-MM-DD for monthly changes
+  notes: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface ForecastMilestone {
   monthIndex: number;
   month: string; // YYYY-MM
@@ -841,6 +861,7 @@ export interface ForecastMilestone {
   debtName: string;
   freedMonthly: number;
   totalInterestPaid: number;
+  kind?: "debt_payoff" | "recurring_end" | "income_end";
 }
 
 export interface ForecastMonthPoint {
@@ -899,6 +920,7 @@ export interface DashboardPayload {
   netWorthHistory: NetWorthSnapshotRecord[];
   safeToSpend: SafeToSpendSummary;
   futureForecast?: FutureCashFlowForecast;
+  plannedEvents?: PlannedEventRecord[];
   cashYield?: CashYieldSummary;
   emergencyRunway?: EmergencyFundSummary;
   needsWantsSavings?: NeedsWantsSavingsSummary;

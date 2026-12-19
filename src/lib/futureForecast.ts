@@ -9,6 +9,7 @@ import type {
   ManualAssetRecord,
   MonthlySummary,
   NetWorthSummary,
+  PlannedEventRecord,
   RecurringStream,
 } from "@/types/finance";
 
@@ -258,6 +259,8 @@ export interface ProjectFutureCashFlowInput {
   goals?: FinancialGoalRecord[];
   extraMonthlyIncome?: number;
   extraMonthlySpending?: number;
+  extraMonthlyDebtPayment?: number;
+  plannedEvents?: PlannedEventRecord[];
   additionalDebts?: CustomForecastDebtInput[];
 }
 
@@ -306,6 +309,8 @@ export function projectFutureCashFlow(input: ProjectFutureCashFlowInput): Future
 
   const extraIncome = input.extraMonthlyIncome ?? 0;
   const extraSpend = input.extraMonthlySpending ?? 0;
+  const extraDebtBudget = Math.max(0, input.extraMonthlyDebtPayment ?? 0);
+  const plannedEvents = input.plannedEvents ?? [];
 
   const { debts: rawDebts, unmodeledDebts } = buildForecastDebts({
     goals: input.goals,
@@ -316,15 +321,31 @@ export function projectFutureCashFlow(input: ProjectFutureCashFlowInput): Future
     additionalDebts: input.additionalDebts,
   });
 
-  const simState = rawDebts.map((d) => ({
-    ...d,
-    remaining: d.balance,
-    interestPaid: 0,
-    payoffMonthIndex: null as number | null,
-    payoffMonth: null as string | null,
-    payoffLabel: null as string | null,
-    neverPaidOff: false,
-  }));
+  // Also track active recurring expenses/income that have an explicit end date / payments countdown
+  // and aren't already represented by a modeled debt (so zero double-counting).
+  const endingRecurring = [
+    ...(input.recurringExpenses ?? []),
+    ...(input.recurringIncome ?? []),
+  ].filter(
+    (s) =>
+      s.status === "active" &&
+      Boolean(s.effectiveEndDate) &&
+      !rawDebts.some((d) => namesLikelyMatch(d.name, s.merchantName))
+  );
+  const endedRecurringKeys = new Set<string>();
+
+  const simState = rawDebts
+    .map((d) => ({
+      ...d,
+      remaining: d.balance,
+      interestPaid: 0,
+      payoffMonthIndex: null as number | null,
+      payoffMonth: null as string | null,
+      payoffLabel: null as string | null,
+      neverPaidOff: false,
+    }))
+    // Avalanche ordering for extra debt payments (highest APR first, then smallest balance)
+    .sort((a, b) => b.apr - a.apr || a.balance - b.balance);
 
   const startingCash = round2(input.netWorth.liquidCash);
   const startingDebt = round2(rawDebts.reduce((s, d) => s + d.balance, 0));
@@ -341,51 +362,114 @@ export function projectFutureCashFlow(input: ProjectFutureCashFlowInput): Future
     const ym = shiftYearMonth(curYm, m);
     let loanPaymentsPaid = 0;
     let freedFromPaidOffLoans = 0;
+    let incomeAdjustment = extraIncome;
     let spendAdjustment = extraSpend;
     const paidOffDebtNames: string[] = [];
+    const paymentById = new Map<string, number>();
 
+    // 1. Accrue interest and pay scheduled minimum/regular payments first
     for (const d of simState) {
-      let paymentThisMonth = 0;
-      if (d.remaining > 0.005) {
-        const monthlyRate = d.apr > 0 ? d.apr / 100 / 12 : 0;
-        const interest = d.remaining * monthlyRate;
-        if (monthlyRate > 0 && d.monthlyPayment <= interest + 0.005) {
-          d.neverPaidOff = true;
-        }
-        const due = d.remaining + interest;
-        paymentThisMonth = Math.min(due, d.monthlyPayment);
-        d.interestPaid += interest;
-        d.remaining = due - paymentThisMonth;
-        loanPaymentsPaid += paymentThisMonth;
+      if (d.remaining <= 0.005) {
+        paymentById.set(d.id, 0);
+        continue;
+      }
+      const monthlyRate = d.apr > 0 ? d.apr / 100 / 12 : 0;
+      const interest = d.remaining * monthlyRate;
+      const due = d.remaining + interest;
+      const minPay = Math.min(due, d.monthlyPayment);
+      d.interestPaid += interest;
+      d.remaining = due - minPay;
+      paymentById.set(d.id, minPay);
 
-        if (d.remaining <= 0.005) {
-          d.remaining = 0;
-          d.payoffMonthIndex = m;
-          d.payoffMonth = ym;
-          d.payoffLabel = formatMonthLong(ym);
-          paidOffDebtNames.push(d.name);
-          milestones.push({
-            monthIndex: m,
-            month: ym,
-            label: formatMonthLong(ym),
-            debtId: d.id,
-            debtName: d.name,
-            freedMonthly: round2(d.monthlyPayment),
-            totalInterestPaid: round2(d.interestPaid),
-          });
-        }
+      if (monthlyRate > 0 && d.monthlyPayment + extraDebtBudget <= interest + 0.005) {
+        d.neverPaidOff = true;
+      }
+    }
+
+    // 2. Apply any extra monthly debt budget in avalanche priority order
+    let extraPool = extraDebtBudget;
+    for (const d of simState) {
+      if (extraPool <= 0.005) break;
+      if (d.remaining <= 0.005) continue;
+      const extraPay = Math.min(d.remaining, extraPool);
+      d.remaining -= extraPay;
+      extraPool -= extraPay;
+      paymentById.set(d.id, (paymentById.get(d.id) ?? 0) + extraPay);
+    }
+
+    // 3. Finalize debt balances, milestones, and cash-flow adjustments
+    for (const d of simState) {
+      const paymentThisMonth = paymentById.get(d.id) ?? 0;
+      loanPaymentsPaid += paymentThisMonth;
+
+      if (d.payoffMonthIndex === null && d.remaining <= 0.005) {
+        d.remaining = 0;
+        d.payoffMonthIndex = m;
+        d.payoffMonth = ym;
+        d.payoffLabel = formatMonthLong(ym);
+        paidOffDebtNames.push(d.name);
+        milestones.push({
+          monthIndex: m,
+          month: ym,
+          label: formatMonthLong(ym),
+          debtId: d.id,
+          debtName: d.name,
+          freedMonthly: round2(d.monthlyPayment),
+          totalInterestPaid: round2(d.interestPaid),
+          kind: "debt_payoff",
+        });
       }
 
       if (d.includedInBaseline) {
-        const freed = Math.max(0, d.monthlyPayment - paymentThisMonth);
-        freedFromPaidOffLoans += freed;
-        spendAdjustment -= freed;
+        const delta = paymentThisMonth - d.monthlyPayment;
+        spendAdjustment += delta;
+        if (delta < 0) freedFromPaidOffLoans += Math.abs(delta);
       } else {
         spendAdjustment += paymentThisMonth;
       }
     }
 
-    const projectedIncome = round2(Math.max(0, baselineMonthlyIncome + extraIncome));
+    // 4. Recurring bills/income with explicit end dates or payment countdowns
+    for (const s of endingRecurring) {
+      const endYm = s.effectiveEndDate?.slice(0, 7);
+      if (!endYm || ym <= endYm) continue;
+      const key = `${s.direction}:${s.merchantKey}`;
+      if (s.direction === "expense") {
+        spendAdjustment -= s.monthlyEquivalent;
+        freedFromPaidOffLoans += s.monthlyEquivalent;
+      } else {
+        incomeAdjustment -= s.monthlyEquivalent;
+      }
+      if (!endedRecurringKeys.has(key)) {
+        endedRecurringKeys.add(key);
+        paidOffDebtNames.push(s.merchantName);
+        milestones.push({
+          monthIndex: m,
+          month: ym,
+          label: formatMonthLong(ym),
+          debtId: `rec_${key}`,
+          debtName: s.merchantName,
+          freedMonthly: round2(s.direction === "expense" ? s.monthlyEquivalent : -s.monthlyEquivalent),
+          totalInterestPaid: 0,
+          kind: s.direction === "expense" ? "recurring_end" : "income_end",
+        });
+      }
+    }
+
+    // 5. Planned one-time or recurring future events (bonuses, raises, planned expenses)
+    for (const ev of plannedEvents) {
+      const startYm = ev.effectiveDate.slice(0, 7);
+      const endYm = ev.endDate ? ev.endDate.slice(0, 7) : null;
+      const matches =
+        ev.cadence === "one_time"
+          ? startYm === ym
+          : ym >= startYm && (!endYm || ym <= endYm);
+      if (!matches) continue;
+      if (ev.kind === "income") incomeAdjustment += ev.amount;
+      else spendAdjustment += ev.amount;
+    }
+
+    const projectedIncome = round2(Math.max(0, baselineMonthlyIncome + incomeAdjustment));
     const projectedSpending = round2(Math.max(0, baselineMonthlySpending + spendAdjustment));
     const monthlyNet = round2(projectedIncome - projectedSpending);
     cash = round2(cash + monthlyNet);

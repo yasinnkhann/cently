@@ -45,6 +45,7 @@ import {
   type NetWorthSummary,
   type NotificationSettingsRecord,
   type PlaidItemRecord,
+  type PlannedEventRecord,
   type RecurringCadence,
   type RecurringOverride,
   type RothSettingsRecord,
@@ -123,6 +124,7 @@ export async function loadDashboardPayload(
     invTxRes,
     rothSettingsRes,
     iousRes,
+    plannedEventsRes,
   ] = await Promise.all([
     db.execute(`
       SELECT id, item_id, institution_id, institution_name, status, error_message, is_demo, last_synced_at, created_at
@@ -151,7 +153,7 @@ export async function loadDashboardPayload(
     `),
     db.execute("SELECT category, monthly_limit, rollover, updated_at FROM budgets ORDER BY category ASC"),
     db.execute("SELECT id, pattern, category, is_transfer, created_at FROM category_rules ORDER BY created_at DESC"),
-    db.execute("SELECT merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount FROM recurring_overrides"),
+    db.execute("SELECT merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, end_date, payments_remaining FROM recurring_overrides"),
     db.execute("SELECT name, color, created_at FROM custom_categories ORDER BY name ASC"),
     db.execute("SELECT id, transaction_id, category, amount, notes FROM transaction_splits ORDER BY created_at ASC"),
     db.execute("SELECT id, name, kind, subtype, balance, notes, updated_at FROM manual_assets ORDER BY kind ASC, balance DESC"),
@@ -163,7 +165,7 @@ export async function loadDashboardPayload(
     `),
     db.execute(`
       SELECT id, merchant_key, name, category, direction, amount, cadence, next_due_date,
-             account_name, cancel_url, status, notes, created_at, updated_at
+             end_date, payments_remaining, account_name, cancel_url, status, notes, created_at, updated_at
       FROM manual_recurring
       ORDER BY amount DESC
     `),
@@ -215,6 +217,11 @@ export async function loadDashboardPayload(
       SELECT id, transaction_id, owed_amount, person_name, status, settled_tx_id, notes, created_at, updated_at
       FROM shared_ious
       ORDER BY created_at DESC
+    `),
+    db.execute(`
+      SELECT id, name, kind, cadence, amount, effective_date, end_date, notes, created_at, updated_at
+      FROM planned_events
+      ORDER BY effective_date ASC, created_at DESC
     `),
   ]);
 
@@ -468,6 +475,11 @@ export async function loadDashboardPayload(
     amount: Number(r.amount),
     cadence: String(r.cadence) as RecurringCadence,
     nextDueDate: String(r.next_due_date),
+    endDate: r.end_date ? String(r.end_date) : null,
+    paymentsRemaining:
+      r.payments_remaining !== null && r.payments_remaining !== undefined
+        ? Number(r.payments_remaining)
+        : null,
     accountName: String(r.account_name),
     cancelUrl: r.cancel_url ? String(r.cancel_url) : null,
     status: String(r.status) as "active" | "canceled" | "dismissed",
@@ -493,8 +505,26 @@ export async function loadDashboardPayload(
         r.acknowledged_hike_amount !== null && r.acknowledged_hike_amount !== undefined
           ? Number(r.acknowledged_hike_amount)
           : null,
+      endDate: r.end_date ? String(r.end_date) : null,
+      paymentsRemaining:
+        r.payments_remaining !== null && r.payments_remaining !== undefined
+          ? Number(r.payments_remaining)
+          : null,
     });
   }
+
+  const plannedEvents: PlannedEventRecord[] = plannedEventsRes.rows.map((r) => ({
+    id: String(r.id),
+    name: String(r.name),
+    kind: String(r.kind) === "income" ? "income" : "expense",
+    cadence: String(r.cadence) === "monthly" ? "monthly" : "one_time",
+    amount: Number(r.amount),
+    effectiveDate: String(r.effective_date),
+    endDate: r.end_date ? String(r.end_date) : null,
+    notes: r.notes ? String(r.notes) : null,
+    createdAt: Number(r.created_at),
+    updatedAt: Number(r.updated_at),
+  }));
 
   const todayIso = getLocalIsoDate();
 
@@ -566,6 +596,7 @@ export async function loadDashboardPayload(
     liabilities,
     manualAssets,
     goals,
+    plannedEvents,
   });
 
   const cashYield = computeCashYieldSummary(accounts);
@@ -685,6 +716,7 @@ export async function loadDashboardPayload(
     netWorthHistory,
     safeToSpend,
     futureForecast,
+    plannedEvents,
     cashYield,
     emergencyRunway,
     needsWantsSavings,

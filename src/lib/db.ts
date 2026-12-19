@@ -315,6 +315,19 @@ async function initSchema(db: Client): Promise<void> {
     );
 
     CREATE INDEX IF NOT EXISTS idx_ious_status ON shared_ious(status);
+
+    CREATE TABLE IF NOT EXISTS planned_events (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'expense',
+      cadence TEXT NOT NULL DEFAULT 'one_time',
+      amount REAL NOT NULL,
+      effective_date TEXT NOT NULL,
+      end_date TEXT,
+      notes TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
   // Idempotent column migrations for existing SQLite/Turso databases
@@ -354,5 +367,19 @@ async function initSchema(db: Client): Promise<void> {
   }
   if (!recOverrideCols.rows.some((r) => String(r.name) === "acknowledged_hike_amount")) {
     await db.execute("ALTER TABLE recurring_overrides ADD COLUMN acknowledged_hike_amount REAL");
+  }
+  if (!recOverrideCols.rows.some((r) => String(r.name) === "end_date")) {
+    await db.execute("ALTER TABLE recurring_overrides ADD COLUMN end_date TEXT");
+  }
+  if (!recOverrideCols.rows.some((r) => String(r.name) === "payments_remaining")) {
+    await db.execute("ALTER TABLE recurring_overrides ADD COLUMN payments_remaining INTEGER");
+  }
+
+  const manualRecCols = await db.execute("PRAGMA table_info(manual_recurring)");
+  if (!manualRecCols.rows.some((r) => String(r.name) === "end_date")) {
+    await db.execute("ALTER TABLE manual_recurring ADD COLUMN end_date TEXT");
+  }
+  if (!manualRecCols.rows.some((r) => String(r.name) === "payments_remaining")) {
+    await db.execute("ALTER TABLE manual_recurring ADD COLUMN payments_remaining INTEGER");
   }
 }
