@@ -53,6 +53,7 @@ import type {
   SystemStatusInfo,
 } from "@/types/finance";
 import PlaidLinkButton from "@/components/PlaidLinkButton";
+import { fetchJson } from "@/lib/http";
 import InvestmentRothSection from "@/components/InvestmentRothSection";
 import { NetWorthHistoryChart } from "@/components/Charts";
 import { classifyTaxBucket } from "@/lib/analyticsCore";
@@ -197,7 +198,7 @@ export default function AccountsView({
     e.preventDefault();
     setSavingNotif(true);
     try {
-      const res = await fetch("/api/notifications", {
+      await fetchJson("/api/notifications", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -209,9 +210,8 @@ export default function AccountsView({
           notifyLargeTx: notifyLarge,
           largeTxThreshold: Number(largeThreshold || 500),
         }),
+        fallbackError: "Failed to save notification settings",
       });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || "Failed to save notification settings");
       await onRefresh();
       onNotify("Saved proactive alert settings", "success");
     } catch (err) {
@@ -224,9 +224,10 @@ export default function AccountsView({
   const handleSendTestAlert = async () => {
     setTestingNotif(true);
     try {
-      const res = await fetch("/api/notifications", { method: "POST" });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || "Test alert failed");
+      await fetchJson("/api/notifications", {
+        method: "POST",
+        fallbackError: "Test alert failed",
+      });
       onNotify("Sent test alert successfully!", "success");
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Test alert failed", "error");
@@ -276,7 +277,7 @@ export default function AccountsView({
     try {
       const url = editingAsset ? `/api/manual-assets/${editingAsset.id}` : "/api/manual-assets";
       const method = editingAsset ? "PATCH" : "POST";
-      const res = await fetch(url, {
+      await fetchJson(url, {
         method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -286,9 +287,8 @@ export default function AccountsView({
           balance: bal,
           notes: assetNotes.trim() || null,
         }),
+        fallbackError: "Failed to save",
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to save");
       setAssetModalOpen(false);
       await onRefresh();
       onNotify(
@@ -303,6 +303,7 @@ export default function AccountsView({
   };
 
   const handleDeleteManualAsset = async (asset: ManualAssetRecord) => {
+    if (!window.confirm(`Remove "${asset.name}" from Net Worth?`)) return;
     try {
       const res = await fetch(`/api/manual-assets/${asset.id}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Delete failed");
@@ -364,16 +365,15 @@ export default function AccountsView({
 
     setSavingAccName(true);
     try {
-      const res = await fetch(`/api/accounts/${acc.id}`, {
+      await fetchJson(`/api/accounts/${acc.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           customName: trimmed || null,
           ...(acc.type === "depository" ? { apy: apyPayload } : {}),
         }),
+        fallbackError: "Failed to update account",
       });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || "Failed to update account");
       setEditingAccId(null);
       await onRefresh();
       onNotify(
@@ -436,13 +436,19 @@ export default function AccountsView({
       }
 
       setRestoringBackup(true);
-      const res = await fetch("/api/backup", {
+      const body = await fetchJson<{
+        restored?: {
+          budgets?: number;
+          categoryRules?: number;
+          accountsUpdated?: number;
+          transactionOverridesApplied?: number;
+        };
+      }>("/api/backup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: rawText,
+        fallbackError: "Restore failed",
       });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || "Restore failed");
       await onRefresh();
       const r = body.restored || {};
       onNotify(
@@ -459,13 +465,14 @@ export default function AccountsView({
   const handleSyncItem = async (itemId: string) => {
     setSyncingItemId(itemId);
     try {
-      const res = await fetch("/api/plaid/sync", {
+      const data = await fetchJson<{
+        results?: Array<{ institutionName?: string; added?: number; modified?: number }>;
+      }>("/api/plaid/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ itemId }),
+        fallbackError: "Sync failed",
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Sync failed");
       const first = data.results?.[0];
       await onRefresh();
       onNotify(

@@ -31,6 +31,7 @@ import {
 import { getBudgetCategoryContributors } from "@/lib/categoryContributors";
 import { findMatchingTransactionsForMerchantKey } from "@/lib/rulePreview";
 import { formatShortDate } from "@/lib/format";
+import { fetchJson } from "@/lib/http";
 import { useMoney } from "@/components/PrivacyProvider";
 import ModalOverlay from "@/components/ModalOverlay";
 
@@ -169,7 +170,7 @@ export default function BudgetsView({
     }
     setAutoSuggesting(true);
     try {
-      const res = await fetch("/api/budgets", {
+      const data = await fetchJson<{ saved?: number }>("/api/budgets", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -179,9 +180,8 @@ export default function BudgetsView({
             rollover: false,
           })),
         }),
+        fallbackError: "Auto-suggest failed",
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Auto-suggest failed");
       await onRefresh();
       onNotify(
         `Applied suggested budgets for ${data.saved} categor${data.saved === 1 ? "y" : "ies"}`,
@@ -206,27 +206,26 @@ export default function BudgetsView({
   ) => {
     setSavingMove(true);
     try {
-      const res = await fetch(`/api/transactions/${txId}`, {
+      const body = await fetchJson<{ backfilled?: number }>(`/api/transactions/${txId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        fallbackError: "Failed to update transaction",
       });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || "Failed to update transaction");
       setMovingTxId(null);
       await onRefresh();
       if (payload.isExcluded) {
         onNotify(`Excluded ${merchant} from spending`, "info");
       } else if (payload.isTransfer || payload.category === "Transfer") {
         onNotify(
-          payload.applyRuleToMerchant && body.backfilled > 1
+          payload.applyRuleToMerchant && (body.backfilled ?? 0) > 1
             ? `Marked ${body.backfilled} ${merchant} items as Transfers`
             : `Marked ${merchant} as Internal Transfer`,
           "success"
         );
       } else {
         onNotify(
-          payload.applyRuleToMerchant && body.backfilled > 1
+          payload.applyRuleToMerchant && (body.backfilled ?? 0) > 1
             ? `Moved ${merchant} → ${payload.category} (saved rule across ${body.backfilled} rows)`
             : `Moved ${merchant} → ${payload.category}`,
           "success"
@@ -503,8 +502,12 @@ export default function BudgetsView({
                     {baseLimit !== null ? (
                       <button
                         type="button"
-                        onClick={() => void handleSaveBudget(category, "0", false)}
-                        className="p-1.5 rounded-lg bg-rose-100 text-rose-700 cursor-pointer"
+                        disabled={saving}
+                        onClick={() => {
+                          if (!window.confirm(`Remove the ${category} budget?`)) return;
+                          void handleSaveBudget(category, "0", false);
+                        }}
+                        className="p-1.5 rounded-lg bg-rose-100 text-rose-700 cursor-pointer disabled:opacity-50"
                         title="Remove budget"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

@@ -76,7 +76,7 @@ export default function LoginClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password }),
       });
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         setFormError(data.error || "Incorrect passcode");
         return;

@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { getLocalIsoDate } from "@/lib/format";
+import { getLocalIsoDate, isValidIsoDate } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -155,7 +155,7 @@ export async function POST(request: Request) {
     if (!accountId) {
       return NextResponse.json({ error: "Select an investment account" }, { status: 400 });
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    if (!isValidIsoDate(date)) {
       return NextResponse.json({ error: "Date must be YYYY-MM-DD" }, { status: 400 });
     }
     if (!Number.isFinite(rawAmount) || rawAmount <= 0) {

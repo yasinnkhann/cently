@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { isValidIsoDate } from "@/lib/format";
 import type { GoalType } from "@/types/finance";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +26,7 @@ export async function POST(request: Request) {
     const currentAmount = Number(body.currentAmount ?? 0);
     const monthlyContribution = Number(body.monthlyContribution ?? 0);
     const targetDate =
-      body.targetDate && /^\d{4}-\d{2}-\d{2}$/.test(body.targetDate.trim())
+      body.targetDate && isValidIsoDate(body.targetDate.trim())
         ? body.targetDate.trim()
         : null;
     const color =

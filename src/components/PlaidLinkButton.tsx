@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { usePlaidLink, type PlaidLinkOnSuccessMetadata } from "react-plaid-link";
 import { Landmark, Loader2, RefreshCw } from "lucide-react";
+import { fetchJson } from "@/lib/http";
 
 interface PlaidLinkButtonProps {
   configured: boolean;
@@ -32,20 +33,23 @@ export default function PlaidLinkButton({
       try {
         if (updateItemId) {
           // Re-authentication mode: simply re-sync the item
-          const syncRes = await fetch("/api/plaid/sync", {
+          const syncData = await fetchJson<{
+            results?: Array<{ institutionName?: string; added?: number }>;
+          }>("/api/plaid/sync", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ itemId: updateItemId }),
+            fallbackError: "Sync failed after reconnect",
           });
-          const syncData = await syncRes.json();
-          if (!syncRes.ok) throw new Error(syncData.error || "Sync failed after reconnect");
           const first = syncData.results?.[0];
           onSuccess({
             institutionName: first?.institutionName || metadata.institution?.name || "Bank",
             added: first?.added ?? 0,
           });
         } else {
-          const res = await fetch("/api/plaid/exchange-token", {
+          const data = await fetchJson<{
+            sync?: { institutionName?: string; added?: number };
+          }>("/api/plaid/exchange-token", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -53,9 +57,8 @@ export default function PlaidLinkButton({
               institutionId: metadata.institution?.institution_id ?? null,
               institutionName: metadata.institution?.name ?? "Connected Bank",
             }),
+            fallbackError: "Failed to connect bank",
           });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.error || "Failed to connect bank");
           onSuccess({
             institutionName: data.sync?.institutionName || metadata.institution?.name || "Bank",
             added: data.sync?.added ?? 0,
@@ -101,14 +104,14 @@ export default function PlaidLinkButton({
 
     setLoading(true);
     try {
-      const res = await fetch("/api/plaid/create-link-token", {
+      const data = await fetchJson<{ linkToken?: string }>("/api/plaid/create-link-token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updateItemId ? { itemId: updateItemId } : {}),
+        fallbackError: "Could not create Plaid Link token",
       });
-      const data = await res.json();
-      if (!res.ok || !data.linkToken) {
-        throw new Error(data.error || "Could not create Plaid Link token");
+      if (!data.linkToken) {
+        throw new Error("Could not create Plaid Link token");
       }
       // Save for OAuth banks (Chase, BoA, Capital One) returning to /oauth-return
       try {

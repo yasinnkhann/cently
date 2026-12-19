@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { isValidIsoDate } from "@/lib/format";
 import type { RecurringCadence } from "@/types/finance";
 
 export const dynamic = "force-dynamic";
@@ -59,7 +60,7 @@ export async function PATCH(
         ? Number(Number(body.amount).toFixed(2))
         : Number(row.amount);
     const nextDue =
-      body.nextDueDate && /^\d{4}-\d{2}-\d{2}$/.test(body.nextDueDate)
+      body.nextDueDate && isValidIsoDate(body.nextDueDate)
         ? body.nextDueDate
         : String(row.next_due_date);
     const nextUrl =

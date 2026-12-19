@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { isValidIsoDate } from "@/lib/format";
 import type { RecurringCadence } from "@/types/finance";
 
 export const dynamic = "force-dynamic";
@@ -56,7 +57,7 @@ export async function PATCH(request: Request) {
       body.customNextDueDate !== undefined &&
       body.customNextDueDate !== null &&
       body.customNextDueDate.trim() !== "" &&
-      !/^\d{4}-\d{2}-\d{2}$/.test(body.customNextDueDate.trim())
+      !isValidIsoDate(body.customNextDueDate.trim())
     ) {
       return NextResponse.json({ error: "Invalid due date format (YYYY-MM-DD)." }, { status: 400 });
     }

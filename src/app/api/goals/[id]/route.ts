@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { isValidIsoDate } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -55,7 +56,7 @@ export async function PATCH(
 
     const nextTargetDate =
       body.targetDate !== undefined
-        ? body.targetDate && /^\d{4}-\d{2}-\d{2}$/.test(body.targetDate.trim())
+        ? body.targetDate && isValidIsoDate(body.targetDate.trim())
           ? body.targetDate.trim()
           : null
         : row.target_date

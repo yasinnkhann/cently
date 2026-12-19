@@ -324,16 +324,20 @@ export default function CentlyApp({
   const handleSyncAll = async () => {
     setSyncingAll(true);
     try {
-      const res = await fetch("/api/plaid/sync", { method: "POST" });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || "Sync failed");
+      const body = await fetchJson<{
+        results?: Array<{ added?: number }>;
+        errors?: string[];
+      }>("/api/plaid/sync", {
+        method: "POST",
+        fallbackError: "Sync failed",
+      });
       await refreshData();
       const totalAdded = (body.results ?? []).reduce(
         (s: number, r: { added?: number }) => s + (r.added ?? 0),
         0
       );
-      if (body.errors?.length > 0) {
-        notify(`Synced with warnings: ${body.errors.join("; ")}`, "error");
+      if ((body.errors?.length ?? 0) > 0) {
+        notify(`Synced with warnings: ${body.errors!.join("; ")}`, "error");
       } else if ((body.results ?? []).length === 0) {
         notify("No live Plaid banks connected yet.", "info");
       } else {
@@ -349,9 +353,10 @@ export default function CentlyApp({
   const handleLoadDemo = async () => {
     setDemoLoading(true);
     try {
-      const res = await fetch("/api/demo", { method: "POST" });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || "Failed to load demo");
+      const body = await fetchJson<{ transactions?: number }>("/api/demo", {
+        method: "POST",
+        fallbackError: "Failed to load demo",
+      });
       await refreshData("");
       notify(`Loaded 6-month demo profile (${body.transactions} transactions)`, "success");
     } catch (err) {
@@ -385,6 +390,26 @@ export default function CentlyApp({
     setAskOpen(true);
   }, []);
 
+  const navigateTab = useCallback((nextTab: TabId) => {
+    if (nextTab !== "transactions") {
+      setTxCategoryJump("ALL");
+      setTxTagJump("ALL");
+      setTxSearchJump("");
+      setTxDateFromJump("");
+      setTxDateToJump("");
+      setTxScopeJump(undefined);
+      setTxEditIdJump(null);
+      setTxReviewJump(false);
+    }
+    if (nextTab !== "budgets") {
+      setBudgetInspectJump(null);
+    }
+    if (nextTab !== "recurring") {
+      setRecurringHighlightKey(null);
+    }
+    setActiveTab(nextTab);
+  }, []);
+
   const jumpToTransactions = useCallback(
     (opts?: {
       category?: CategoryName | "ALL";
@@ -405,42 +430,12 @@ export default function CentlyApp({
       setTxEditIdJump(opts?.openTxId ?? null);
       setTxReviewJump(Boolean(opts?.openReview));
       setTxJumpSeq((s) => s + 1);
+      setBudgetInspectJump(null);
+      setRecurringHighlightKey(null);
       setActiveTab("transactions");
     },
     []
   );
-
-  // Clear jump filters when leaving their destination tabs
-  useEffect(() => {
-    if (activeTab !== "transactions") {
-      if (txCategoryJump !== "ALL") setTxCategoryJump("ALL");
-      if (txTagJump !== "ALL") setTxTagJump("ALL");
-      if (txSearchJump !== "") setTxSearchJump("");
-      if (txDateFromJump !== "") setTxDateFromJump("");
-      if (txDateToJump !== "") setTxDateToJump("");
-      if (txScopeJump !== undefined) setTxScopeJump(undefined);
-      if (txEditIdJump !== null) setTxEditIdJump(null);
-      if (txReviewJump) setTxReviewJump(false);
-    }
-    if (activeTab !== "budgets" && budgetInspectJump !== null) {
-      setBudgetInspectJump(null);
-    }
-    if (activeTab !== "recurring" && recurringHighlightKey !== null) {
-      setRecurringHighlightKey(null);
-    }
-  }, [
-    activeTab,
-    txCategoryJump,
-    txTagJump,
-    txSearchJump,
-    txDateFromJump,
-    txDateToJump,
-    txScopeJump,
-    txEditIdJump,
-    txReviewJump,
-    budgetInspectJump,
-    recurringHighlightKey,
-  ]);
 
   const handleLockApp = async () => {
     try {
@@ -625,7 +620,7 @@ export default function CentlyApp({
                 }}
                 onError={(msg) => notify(msg, "error")}
                 onNeedsSetup={() => {
-                  setActiveTab("accounts");
+                  navigateTab("accounts");
                   notify("Follow the 2-minute Plaid setup guide below to add your keys", "info");
                 }}
               />
@@ -651,7 +646,7 @@ export default function CentlyApp({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => navigateTab(item.id)}
                 className={`px-3 py-2.5 rounded-xl text-xs font-medium inline-flex items-center justify-between gap-2 whitespace-nowrap transition-all cursor-pointer ${
                   active
                     ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
@@ -684,7 +679,7 @@ export default function CentlyApp({
         <div className="hidden lg:block p-4 border-t border-slate-200/90 space-y-3">
           <button
             type="button"
-            onClick={() => setActiveTab("accounts")}
+            onClick={() => navigateTab("accounts")}
             className="w-full text-left p-3.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 space-y-2 transition-colors cursor-pointer"
           >
             <div className="flex items-center justify-between text-[11px] text-slate-500">
@@ -800,15 +795,15 @@ export default function CentlyApp({
               onSyncAll={() => void handleSyncAll()}
               onOpenWhatIf={() => openWhatIf()}
               onOpenAsk={openAsk}
-              onNavigateTab={(tab) => setActiveTab(tab)}
+              onNavigateTab={(tab) => navigateTab(tab)}
               onInspectBudget={(cat) => {
                 setBudgetInspectJump(cat);
-                setActiveTab("budgets");
+                navigateTab("budgets");
               }}
               onJumpTransactions={(opts) => jumpToTransactions(opts)}
               onJumpRecurring={(merchantKey) => {
                 setRecurringHighlightKey(merchantKey);
-                setActiveTab("recurring");
+                navigateTab("recurring");
               }}
             />
           </div>
@@ -887,7 +882,7 @@ export default function CentlyApp({
               }}
               onError={(msg) => notify(msg, "error")}
               onNeedsSetup={() => {
-                setActiveTab("accounts");
+                navigateTab("accounts");
                 notify("Paste your free Plaid keys into .env.local — instructions are right below!", "info");
               }}
             />
@@ -925,7 +920,7 @@ export default function CentlyApp({
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => setActiveTab("accounts")}
+                      onClick={() => navigateTab("accounts")}
                       className="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-semibold text-xs cursor-pointer"
                     >
                       Inspect {item.institutionName} →
@@ -970,7 +965,7 @@ export default function CentlyApp({
               </div>
               <button
                 type="button"
-                onClick={() => setActiveTab("accounts")}
+                onClick={() => navigateTab("accounts")}
                 className="text-[11px] text-amber-700 hover:underline font-semibold cursor-pointer"
               >
                 Status →
@@ -1006,7 +1001,7 @@ export default function CentlyApp({
                     notify(`Connected ${s.institutionName} (+${s.added} transactions)`, "success");
                   }}
                   onError={(msg) => notify(msg, "error")}
-                  onNeedsSetup={() => setActiveTab("accounts")}
+                  onNeedsSetup={() => navigateTab("accounts")}
                 />
 
                 <button
@@ -1025,7 +1020,7 @@ export default function CentlyApp({
 
                 <button
                   type="button"
-                  onClick={() => setActiveTab("transactions")}
+                  onClick={() => navigateTab("transactions")}
                   className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-medium cursor-pointer"
                 >
                   Or Import a Bank CSV
@@ -1227,7 +1222,7 @@ export default function CentlyApp({
                           onClick={() => {
                             if (al.targetTab === "budgets" && al.targetCategory) {
                               setBudgetInspectJump(al.targetCategory);
-                              setActiveTab("budgets");
+                              navigateTab("budgets");
                             } else if (al.targetTab === "transactions") {
                               jumpToTransactions({
                                 search: al.targetSearch,
@@ -1235,9 +1230,9 @@ export default function CentlyApp({
                               });
                             } else if (al.targetTab === "recurring") {
                               setRecurringHighlightKey(al.targetMerchantKey ?? null);
-                              setActiveTab("recurring");
+                              navigateTab("recurring");
                             } else {
-                              setActiveTab(al.targetTab);
+                              navigateTab(al.targetTab);
                             }
                           }}
                           className={`text-left p-3 rounded-xl border text-xs transition-colors cursor-pointer ${
@@ -1317,7 +1312,7 @@ export default function CentlyApp({
                   {data.emergencyRunway && data.emergencyRunway.liquidCash > 0 ? (
                     <button
                       type="button"
-                      onClick={() => setActiveTab("reports")}
+                      onClick={() => navigateTab("reports")}
                       className="p-4 rounded-2xl bg-white hover:border-emerald-300 shadow-xs border border-slate-200/90 flex items-center justify-between gap-4 text-left cursor-pointer transition-colors"
                     >
                       <div className="min-w-0">
@@ -1359,7 +1354,7 @@ export default function CentlyApp({
                   {data.needsWantsSavings ? (
                     <button
                       type="button"
-                      onClick={() => setActiveTab("reports")}
+                      onClick={() => navigateTab("reports")}
                       className="p-4 rounded-2xl bg-white hover:border-indigo-300 shadow-xs border border-slate-200/90 flex flex-col justify-between gap-2 text-left cursor-pointer transition-colors"
                     >
                       <div className="flex items-center justify-between w-full">
@@ -1413,7 +1408,7 @@ export default function CentlyApp({
                         return (
                           <button
                             type="button"
-                            onClick={() => setActiveTab("accounts")}
+                            onClick={() => navigateTab("accounts")}
                             className="p-4 rounded-2xl bg-white hover:border-emerald-300 shadow-xs border border-slate-200/90 flex flex-col justify-between gap-2 text-left cursor-pointer transition-colors"
                           >
                             <div className="flex items-center justify-between w-full">
@@ -1480,7 +1475,7 @@ export default function CentlyApp({
                       </div>
                       <button
                         type="button"
-                        onClick={() => setActiveTab("budgets")}
+                        onClick={() => navigateTab("budgets")}
                         className="text-xs text-emerald-600 hover:underline cursor-pointer"
                       >
                         Budgets →
@@ -1505,7 +1500,7 @@ export default function CentlyApp({
                       </div>
                       <button
                         type="button"
-                        onClick={() => setActiveTab("goals")}
+                        onClick={() => navigateTab("goals")}
                         className="text-xs text-emerald-600 hover:underline cursor-pointer"
                       >
                         {data.goals.length > 0 ? "Manage goals →" : "Create goal →"}
@@ -1557,7 +1552,7 @@ export default function CentlyApp({
                       </div>
                       <button
                         type="button"
-                        onClick={() => setActiveTab("recurring")}
+                        onClick={() => navigateTab("recurring")}
                         className="text-xs text-sky-600 hover:underline cursor-pointer"
                       >
                         Bill Calendar →
@@ -1569,7 +1564,7 @@ export default function CentlyApp({
                         No upcoming recurring charges detected yet—add bills manually or open the{" "}
                         <button
                           type="button"
-                          onClick={() => setActiveTab("recurring")}
+                          onClick={() => navigateTab("recurring")}
                           className="text-sky-600 hover:underline cursor-pointer"
                         >
                           Bill Calendar
@@ -1584,7 +1579,7 @@ export default function CentlyApp({
                             type="button"
                             onClick={() => {
                               setRecurringHighlightKey(bill.merchantKey);
-                              setActiveTab("recurring");
+                              navigateTab("recurring");
                             }}
                             className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 hover:bg-sky-50/70 border border-slate-200/90 hover:border-sky-300 text-xs text-left cursor-pointer transition-colors"
                           >
@@ -1618,7 +1613,7 @@ export default function CentlyApp({
                       </h2>
                       <button
                         type="button"
-                        onClick={() => setActiveTab("transactions")}
+                        onClick={() => navigateTab("transactions")}
                         className="text-xs text-emerald-600 hover:underline cursor-pointer"
                       >
                         All transactions →
@@ -1626,6 +1621,11 @@ export default function CentlyApp({
                     </div>
 
                     <div className="divide-y divide-slate-200/70">
+                      {recentNonTransferTx.length === 0 ? (
+                        <p className="py-4 text-xs text-slate-500 text-center">
+                          No transactions recorded for {currentMonth.shortLabel} yet.
+                        </p>
+                      ) : null}
                       {recentNonTransferTx.map((tx) => {
                         const isInc = tx.amount < 0;
                         const catColor = getCategoryColor(tx.category, data.customCategories);
@@ -1881,15 +1881,15 @@ export default function CentlyApp({
         onSyncAll={() => void handleSyncAll()}
         onOpenWhatIf={() => openWhatIf()}
         onOpenAsk={openAsk}
-        onNavigateTab={(tab) => setActiveTab(tab)}
+        onNavigateTab={(tab) => navigateTab(tab)}
         onInspectBudget={(cat) => {
           setBudgetInspectJump(cat);
-          setActiveTab("budgets");
+          navigateTab("budgets");
         }}
         onJumpTransactions={(opts) => jumpToTransactions(opts)}
         onJumpRecurring={(merchantKey) => {
           setRecurringHighlightKey(merchantKey);
-          setActiveTab("recurring");
+          navigateTab("recurring");
         }}
       />
 
@@ -1902,7 +1902,7 @@ export default function CentlyApp({
             <button
               key={`mob-${item.id}`}
               type="button"
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => navigateTab(item.id)}
               className={`relative flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium cursor-pointer transition-colors ${
                 active ? "text-emerald-700 bg-emerald-50/90" : "text-slate-500 hover:text-slate-900"
               }`}

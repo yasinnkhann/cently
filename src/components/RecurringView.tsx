@@ -30,7 +30,8 @@ import {
   type RecurringStream,
   type SafeToSpendSummary,
 } from "@/types/finance";
-import { formatShortDate, getLocalIsoDate } from "@/lib/format";
+import { formatShortDate, getLocalIsoDate, isValidIsoDate } from "@/lib/format";
+import { fetchJson } from "@/lib/http";
 import { projectRecurringEventsForMonth } from "@/lib/recurring";
 import { buildLiabilityDueStreams, computeCashRunway } from "@/lib/cashflowPlanner";
 import { CashRunwayChart } from "@/components/Charts";
@@ -227,6 +228,13 @@ export default function RecurringView({
 
   const handleDeleteManual = async (item: RecurringStream) => {
     if (!item.manualId) return;
+    if (
+      !window.confirm(
+        `Delete manual recurring ${item.direction === "income" ? "income" : "bill"} "${item.merchantName}"?`
+      )
+    ) {
+      return;
+    }
     try {
       const res = await fetch(`/api/recurring/manual/${item.manualId}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Delete failed");
@@ -241,7 +249,7 @@ export default function RecurringView({
     e.preventDefault();
     setSavingAdd(true);
     try {
-      const res = await fetch("/api/recurring/manual", {
+      await fetchJson("/api/recurring/manual", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -253,9 +261,8 @@ export default function RecurringView({
           category: addDirection === "income" ? "Income" : addCategory,
           cancelUrl: addCancelUrl.trim() || null,
         }),
+        fallbackError: "Failed to add recurring bill",
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to add recurring bill");
       setAddOpen(false);
       setAddName("");
       setAddAmount("");
@@ -288,42 +295,43 @@ export default function RecurringView({
       onNotify("Enter a valid name and positive amount.", "error");
       return;
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(editRecNextDue)) {
+    if (!isValidIsoDate(editRecNextDue)) {
       onNotify("Provide a valid next due date.", "error");
       return;
     }
 
     setSavingEditRec(true);
     try {
-      const res =
-        editingStream.isManual && editingStream.manualId
-          ? await fetch(`/api/recurring/manual/${editingStream.manualId}`, {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                name: editRecName.trim(),
-                amount: amt,
-                cadence: editRecCadence,
-                nextDueDate: editRecNextDue,
-                category: editingStream.direction === "income" ? "Income" : editRecCategory,
-                cancelUrl: editRecCancelUrl.trim() || null,
-              }),
-            })
-          : await fetch("/api/recurring", {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                merchantKey: editingStream.merchantKey,
-                status: editingStream.status,
-                customName: editRecName.trim(),
-                customAmount: amt,
-                customCadence: editRecCadence,
-                customNextDueDate: editRecNextDue,
-                customCategory: editingStream.direction === "income" ? "Income" : editRecCategory,
-              }),
-            });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || "Failed to update recurring stream");
+      if (editingStream.isManual && editingStream.manualId) {
+        await fetchJson(`/api/recurring/manual/${editingStream.manualId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: editRecName.trim(),
+            amount: amt,
+            cadence: editRecCadence,
+            nextDueDate: editRecNextDue,
+            category: editingStream.direction === "income" ? "Income" : editRecCategory,
+            cancelUrl: editRecCancelUrl.trim() || null,
+          }),
+          fallbackError: "Failed to update recurring stream",
+        });
+      } else {
+        await fetchJson("/api/recurring", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            merchantKey: editingStream.merchantKey,
+            status: editingStream.status,
+            customName: editRecName.trim(),
+            customAmount: amt,
+            customCadence: editRecCadence,
+            customNextDueDate: editRecNextDue,
+            customCategory: editingStream.direction === "income" ? "Income" : editRecCategory,
+          }),
+          fallbackError: "Failed to update recurring stream",
+        });
+      }
       const savedName = editRecName.trim();
       setEditingStream(null);
       await onRefresh();
@@ -339,7 +347,7 @@ export default function RecurringView({
     if (!editingStream || editingStream.isManual) return;
     setSavingEditRec(true);
     try {
-      const res = await fetch("/api/recurring", {
+      await fetchJson("/api/recurring", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -347,9 +355,8 @@ export default function RecurringView({
           status: editingStream.status,
           resetOverrides: true,
         }),
+        fallbackError: "Reset failed",
       });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || "Reset failed");
       const resetName = editingStream.detectedName || editingStream.merchantName;
       setEditingStream(null);
       await onRefresh();

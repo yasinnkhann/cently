@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { normalizeMerchant } from "@/lib/categorizer";
+import { isValidIsoDate } from "@/lib/format";
 import type { RecurringCadence } from "@/types/finance";
 
 export const dynamic = "force-dynamic";
@@ -42,7 +43,7 @@ export async function POST(request: Request) {
     if (!Number.isFinite(amount) || amount <= 0) {
       return NextResponse.json({ error: "Amount must be greater than $0." }, { status: 400 });
     }
-    if (!nextDueDate || !/^\d{4}-\d{2}-\d{2}$/.test(nextDueDate)) {
+    if (!nextDueDate || !isValidIsoDate(nextDueDate)) {
       return NextResponse.json({ error: "Provide a valid due date (YYYY-MM-DD)." }, { status: 400 });
     }
 

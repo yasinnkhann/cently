@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type { AccountRecord, FinancialGoalRecord, GoalType } from "@/types/finance";
 import { formatShortDate } from "@/lib/format";
+import { fetchJson } from "@/lib/http";
 import { useMoney } from "@/components/PrivacyProvider";
 import ModalOverlay from "@/components/ModalOverlay";
 
@@ -98,7 +99,7 @@ export default function GoalsView({
     try {
       const url = editing ? `/api/goals/${editing.id}` : "/api/goals";
       const method = editing ? "PATCH" : "POST";
-      const res = await fetch(url, {
+      await fetchJson(url, {
         method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -112,9 +113,8 @@ export default function GoalsView({
           color,
           notes: notes.trim() || null,
         }),
+        fallbackError: "Failed to save goal",
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to save goal");
       setModalOpen(false);
       await onRefresh();
       onNotify(editing ? `Updated "${name.trim()}"` : `Created goal "${name.trim()}"`, "success");

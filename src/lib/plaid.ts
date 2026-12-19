@@ -175,21 +175,52 @@ function mapAccountType(type: string): "depository" | "credit" | "loan" | "inves
   }
 }
 
+export async function execBatchChunked(
+  db: Awaited<ReturnType<typeof getDb>>,
+  statements: Array<{ sql: string; args: Array<string | number | null> }>,
+  chunkSize = 100
+): Promise<void> {
+  for (let i = 0; i < statements.length; i += chunkSize) {
+    await db.batch(statements.slice(i, i + chunkSize), "write");
+  }
+}
+
+async function queryRowsInChunks(
+  db: Awaited<ReturnType<typeof getDb>>,
+  values: string[],
+  buildSql: (placeholders: string) => string,
+  chunkSize = 200
+) {
+  const unique = Array.from(new Set(values.filter(Boolean)));
+  const rows: Awaited<ReturnType<typeof db.execute>>["rows"] = [];
+  for (let i = 0; i < unique.length; i += chunkSize) {
+    const chunk = unique.slice(i, i + chunkSize);
+    const placeholders = chunk.map(() => "?").join(", ");
+    const res = await db.execute({ sql: buildSql(placeholders), args: chunk });
+    rows.push(...res.rows);
+  }
+  return rows;
+}
+
 async function upsertPlaidAccounts(internalItemId: string, plaidAccounts: AccountBase[]): Promise<Map<string, string>> {
   const db = await getDb();
   const now = Date.now();
   const accountIdMap = new Map<string, string>(); // plaid_account_id -> internal account id
 
-  for (const acc of plaidAccounts) {
-    const existing = await db.execute({
-      sql: "SELECT id FROM accounts WHERE plaid_account_id = ?",
-      args: [acc.account_id],
-    });
+  const existingRows = await queryRowsInChunks(
+    db,
+    plaidAccounts.map((a) => a.account_id),
+    (placeholders) => `SELECT id, plaid_account_id FROM accounts WHERE plaid_account_id IN (${placeholders})`
+  );
+  const existingIdMap = new Map<string, string>();
+  for (const r of existingRows) {
+    existingIdMap.set(String(r.plaid_account_id), String(r.id));
+  }
 
+  const stmts: Array<{ sql: string; args: Array<string | number | null> }> = [];
+  for (const acc of plaidAccounts) {
     const internalId =
-      existing.rows.length > 0
-        ? String(existing.rows[0].id)
-        : `acc_${crypto.randomUUID().slice(0, 12)}`;
+      existingIdMap.get(acc.account_id) ?? `acc_${crypto.randomUUID().slice(0, 12)}`;
 
     accountIdMap.set(acc.account_id, internalId);
 
@@ -198,7 +229,7 @@ async function upsertPlaidAccounts(internalItemId: string, plaidAccounts: Accoun
     const limitAmount = acc.balances.limit ?? null;
     const currency = acc.balances.iso_currency_code ?? acc.balances.unofficial_currency_code ?? "USD";
 
-    await db.execute({
+    stmts.push({
       sql: `
         INSERT INTO accounts (
           id, item_id, plaid_account_id, name, official_name, mask,
@@ -236,6 +267,7 @@ async function upsertPlaidAccounts(internalItemId: string, plaidAccounts: Accoun
     });
   }
 
+  await execBatchChunked(db, stmts);
   return accountIdMap;
 }
 
@@ -421,10 +453,72 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
     }
 
     const now = Date.now();
+    const allChangedTxs = [...added, ...modified];
 
-    const upsertTx = async (tx: Transaction) => {
+    // Preload any pending rows referenced by posted transactions so metadata & split/IOU
+    // migrations preserve user edits without N+1 queries.
+    const pendingIdsToLookup = allChangedTxs
+      .map((tx) => tx.pending_transaction_id)
+      .filter((id): id is string => Boolean(id));
+    const pendingRowMap = new Map<
+      string,
+      {
+        id: string;
+        category: string;
+        user_category: string | null;
+        offset_category: string | null;
+        tags: string | null;
+        notes: string | null;
+        is_transfer: number;
+        is_excluded: number;
+      }
+    >();
+    if (pendingIdsToLookup.length > 0) {
+      const pendingRows = await queryRowsInChunks(
+        db,
+        pendingIdsToLookup,
+        (placeholders) => `
+          SELECT id, plaid_transaction_id, category, user_category, offset_category, tags, notes, is_transfer, is_excluded
+          FROM transactions
+          WHERE plaid_transaction_id IN (${placeholders})
+        `
+      );
+      for (const r of pendingRows) {
+        pendingRowMap.set(String(r.plaid_transaction_id), {
+          id: String(r.id),
+          category: String(r.category),
+          user_category: r.user_category ? String(r.user_category) : null,
+          offset_category: r.offset_category ? String(r.offset_category) : null,
+          tags: r.tags ? String(r.tags) : null,
+          notes: r.notes ? String(r.notes) : null,
+          is_transfer: Number(r.is_transfer) === 1 ? 1 : 0,
+          is_excluded: Number(r.is_excluded) === 1 ? 1 : 0,
+        });
+      }
+    }
+
+    const postedIdsNeedingLookup = allChangedTxs
+      .filter((tx) => tx.pending_transaction_id && pendingRowMap.has(tx.pending_transaction_id))
+      .map((tx) => tx.transaction_id);
+    const existingPostedIdMap = new Map<string, string>();
+    if (postedIdsNeedingLookup.length > 0) {
+      const postedRows = await queryRowsInChunks(
+        db,
+        postedIdsNeedingLookup,
+        (placeholders) =>
+          `SELECT id, plaid_transaction_id FROM transactions WHERE plaid_transaction_id IN (${placeholders})`
+      );
+      for (const r of postedRows) {
+        existingPostedIdMap.set(String(r.plaid_transaction_id), String(r.id));
+      }
+    }
+
+    const txUpsertStmts: Array<{ sql: string; args: Array<string | number | null> }> = [];
+    const migrationStmts: Array<{ sql: string; args: Array<string | number | null> }> = [];
+
+    for (const tx of allChangedTxs) {
       const internalAccountId = accountIdMap.get(tx.account_id);
-      if (!internalAccountId) return;
+      if (!internalAccountId) continue;
 
       const merchant = normalizeMerchant(tx.name, tx.merchant_name);
       const pfcPrimary = tx.personal_finance_category?.primary ?? null;
@@ -470,38 +564,30 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
       let pendingRowIdToMigrate: string | null = null;
 
       if (tx.pending_transaction_id) {
-        const pendingRes = await db.execute({
-          sql: `
-            SELECT id, category, user_category, offset_category, tags, notes, is_transfer, is_excluded
-            FROM transactions
-            WHERE plaid_transaction_id = ?
-          `,
-          args: [tx.pending_transaction_id],
-        });
-        const pendingRow = pendingRes.rows[0];
+        const pendingRow = pendingRowMap.get(tx.pending_transaction_id);
         if (pendingRow) {
-          pendingRowIdToMigrate = String(pendingRow.id);
+          pendingRowIdToMigrate = pendingRow.id;
           if (pendingRow.user_category) {
-            inheritedUserCategory = String(pendingRow.user_category);
-            inheritedCategory = String(pendingRow.user_category);
-            inheritedIsTransfer = Number(pendingRow.is_transfer) === 1 ? 1 : 0;
+            inheritedUserCategory = pendingRow.user_category;
+            inheritedCategory = pendingRow.user_category;
+            inheritedIsTransfer = pendingRow.is_transfer;
           }
           if (pendingRow.offset_category) {
-            inheritedOffsetCategory = String(pendingRow.offset_category);
+            inheritedOffsetCategory = pendingRow.offset_category;
           }
           if (pendingRow.tags) {
-            inheritedTags = String(pendingRow.tags);
+            inheritedTags = pendingRow.tags;
           }
           if (pendingRow.notes) {
-            inheritedNotes = String(pendingRow.notes);
+            inheritedNotes = pendingRow.notes;
           }
-          if (Number(pendingRow.is_excluded) === 1) {
+          if (pendingRow.is_excluded === 1) {
             inheritedIsExcluded = 1;
           }
         }
       }
 
-      await db.execute({
+      txUpsertStmts.push({
         sql: `
           INSERT INTO transactions (
             id, account_id, plaid_transaction_id, date, authorized_date,
@@ -557,42 +643,40 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
       });
 
       if (pendingRowIdToMigrate && pendingRowIdToMigrate !== txInternalId) {
-        const postedRes = await db.execute({
-          sql: "SELECT id FROM transactions WHERE plaid_transaction_id = ?",
-          args: [tx.transaction_id],
-        });
-        const postedRowId = postedRes.rows[0] ? String(postedRes.rows[0].id) : txInternalId;
+        const postedRowId = existingPostedIdMap.get(tx.transaction_id) ?? txInternalId;
         if (postedRowId !== pendingRowIdToMigrate) {
-          await db.execute({
-            sql: "UPDATE transaction_splits SET transaction_id = ? WHERE transaction_id = ?",
-            args: [postedRowId, pendingRowIdToMigrate],
-          });
-          await db.execute({
-            sql: "UPDATE shared_ious SET transaction_id = ? WHERE transaction_id = ? AND NOT EXISTS (SELECT 1 FROM shared_ious WHERE transaction_id = ?)",
-            args: [postedRowId, pendingRowIdToMigrate, postedRowId],
-          });
-          await db.execute({
-            sql: "UPDATE shared_ious SET settled_tx_id = ? WHERE settled_tx_id = ?",
-            args: [postedRowId, pendingRowIdToMigrate],
-          });
+          migrationStmts.push(
+            {
+              sql: "UPDATE transaction_splits SET transaction_id = ? WHERE transaction_id = ?",
+              args: [postedRowId, pendingRowIdToMigrate],
+            },
+            {
+              sql: "UPDATE shared_ious SET transaction_id = ? WHERE transaction_id = ? AND NOT EXISTS (SELECT 1 FROM shared_ious WHERE transaction_id = ?)",
+              args: [postedRowId, pendingRowIdToMigrate, postedRowId],
+            },
+            {
+              sql: "UPDATE shared_ious SET settled_tx_id = ? WHERE settled_tx_id = ?",
+              args: [postedRowId, pendingRowIdToMigrate],
+            }
+          );
         }
       }
-    };
+    }
 
-    for (const tx of added) {
-      await upsertTx(tx);
-    }
-    for (const tx of modified) {
-      await upsertTx(tx);
-    }
+    // Run all upserts, then pending→posted migrations, strictly before deleting removed rows.
+    await execBatchChunked(db, txUpsertStmts);
+    await execBatchChunked(db, migrationStmts);
+
+    const removedStmts: Array<{ sql: string; args: Array<string | number | null> }> = [];
     for (const rem of removed) {
       if (rem.transaction_id) {
-        await db.execute({
+        removedStmts.push({
           sql: "DELETE FROM transactions WHERE plaid_transaction_id = ?",
           args: [rem.transaction_id],
         });
       }
     }
+    await execBatchChunked(db, removedStmts);
 
     // 3. Optional Plaid Investments Holdings sync (silently skipped if item doesn't support Investments)
     const hasInvestmentAcc = accountsRes.data.accounts.some((a) => a.type === "investment");
@@ -609,6 +693,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
           }
         }
 
+        const holdingStmts: Array<{ sql: string; args: Array<string | number | null> }> = [];
         for (const h of invRes.data.holdings) {
           const internalAccId = accountIdMap.get(h.account_id);
           if (!internalAccId) continue;
@@ -622,7 +707,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
             .update(`${internalAccId}:${h.security_id}`)
             .digest("hex")
             .slice(0, 14)}`;
-          await db.execute({
+          holdingStmts.push({
             sql: `
               INSERT INTO investment_holdings (
                 id, account_id, security_id, ticker, name, type,
@@ -655,22 +740,25 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
             ],
           });
         }
+        await execBatchChunked(db, holdingStmts);
 
         // Prune fully sold positions so closed holdings don't linger in Allocation / Settlement checks
+        const pruneHoldingStmts: Array<{ sql: string; args: Array<string | number | null> }> = [];
         for (const [internalAccId, seenSecs] of seenSecurityByAcc.entries()) {
           if (seenSecs.size === 0) {
-            await db.execute({
+            pruneHoldingStmts.push({
               sql: "DELETE FROM investment_holdings WHERE account_id = ?",
               args: [internalAccId],
             });
           } else {
             const placeholders = Array.from(seenSecs).map(() => "?").join(", ");
-            await db.execute({
+            pruneHoldingStmts.push({
               sql: `DELETE FROM investment_holdings WHERE account_id = ? AND security_id NOT IN (${placeholders})`,
               args: [internalAccId, ...seenSecs],
             });
           }
         }
+        await execBatchChunked(db, pruneHoldingStmts);
       } catch (err) {
         const code = extractPlaidErrorCode(err);
         if (!code || !EXPECTED_OPTIONAL_PRODUCT_ERRORS.has(code)) {
@@ -713,6 +801,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
           const txSecMap = new Map(invTxRes.data.securities.map((s) => [s.security_id, s]));
           const batch = invTxRes.data.investment_transactions ?? [];
 
+          const invTxStmts: Array<{ sql: string; args: Array<string | number | null> }> = [];
           for (const itx of batch) {
             const internalAccId = accountIdMap.get(itx.account_id);
             if (!internalAccId) continue;
@@ -727,7 +816,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
               .digest("hex")
               .slice(0, 16)}`;
 
-            await db.execute({
+            invTxStmts.push({
               sql: `
                 INSERT INTO investment_transactions (
                   id, account_id, plaid_investment_transaction_id, security_id, ticker, name,
@@ -768,6 +857,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
               ],
             });
           }
+          await execBatchChunked(db, invTxStmts);
 
           if (batch.length < pageSize) break;
           offset += batch.length;
@@ -781,20 +871,22 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
         }
 
         if (!truncated) {
+          const pruneInvTxStmts: Array<{ sql: string; args: Array<string | number | null> }> = [];
           for (const [internalAccId, seenIds] of seenInvTxByAcc.entries()) {
             if (seenIds.size === 0) {
-              await db.execute({
+              pruneInvTxStmts.push({
                 sql: "DELETE FROM investment_transactions WHERE account_id = ? AND source = 'plaid' AND date >= ? AND date <= ?",
                 args: [internalAccId, startDate, endDate],
               });
             } else {
               const placeholders = Array.from(seenIds).map(() => "?").join(", ");
-              await db.execute({
+              pruneInvTxStmts.push({
                 sql: `DELETE FROM investment_transactions WHERE account_id = ? AND source = 'plaid' AND date >= ? AND date <= ? AND plaid_investment_transaction_id NOT IN (${placeholders})`,
                 args: [internalAccId, startDate, endDate, ...seenIds],
               });
             }
           }
+          await execBatchChunked(db, pruneInvTxStmts);
         }
       } catch (err) {
         const code = extractPlaidErrorCode(err);
@@ -813,6 +905,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
         const liabRes = await client.liabilitiesGet({ access_token: accessToken });
         const liab = liabRes.data.liabilities;
 
+        const liabStmts: Array<{ sql: string; args: Array<string | number | null> }> = [];
         for (const cc of liab.credit ?? []) {
           if (!cc.account_id) continue;
           const internalAccId = accountIdMap.get(cc.account_id);
@@ -821,7 +914,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
             cc.aprs?.find((a) => a.apr_type === "purchase_apr")?.apr_percentage ??
             cc.aprs?.[0]?.apr_percentage ??
             null;
-          await db.execute({
+          liabStmts.push({
             sql: `
               INSERT INTO account_liabilities (
                 account_id, kind, apr, minimum_payment, next_due_date,
@@ -850,7 +943,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
           if (!sl.account_id) continue;
           const internalAccId = accountIdMap.get(sl.account_id);
           if (!internalAccId) continue;
-          await db.execute({
+          liabStmts.push({
             sql: `
               INSERT INTO account_liabilities (
                 account_id, kind, apr, minimum_payment, next_due_date,
@@ -879,7 +972,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
           if (!mtg.account_id) continue;
           const internalAccId = accountIdMap.get(mtg.account_id);
           if (!internalAccId) continue;
-          await db.execute({
+          liabStmts.push({
             sql: `
               INSERT INTO account_liabilities (
                 account_id, kind, apr, minimum_payment, next_due_date,
@@ -903,6 +996,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
             ],
           });
         }
+        await execBatchChunked(db, liabStmts);
       } catch (err) {
         const code = extractPlaidErrorCode(err);
         if (!code || !EXPECTED_OPTIONAL_PRODUCT_ERRORS.has(code)) {

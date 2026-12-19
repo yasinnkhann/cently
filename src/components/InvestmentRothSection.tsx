@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { classifyTaxBucket, projectCompoundGrowth } from "@/lib/analyticsCore";
 import { formatShortDate, getLocalIsoDate } from "@/lib/format";
+import { fetchJson } from "@/lib/http";
 import { useMoney } from "@/components/PrivacyProvider";
 import type {
   AccountRecord,
@@ -192,6 +193,7 @@ export default function InvestmentRothSection({
     "all" | "contribution" | "dividend" | "trade"
   >("all");
   const [activitySearch, setActivitySearch] = useState("");
+  const [showAllActivity, setShowAllActivity] = useState(false);
   const [updatingTxId, setUpdatingTxId] = useState<string | null>(null);
 
   const liveGrowthPoints = useMemo(
@@ -206,36 +208,39 @@ export default function InvestmentRothSection({
     [investmentInsights, simMonthly, simReturnPct, simYears]
   );
 
-  const filteredInvTxs = useMemo(() => {
+  const allFilteredInvTxs = useMemo(() => {
     const q = activitySearch.trim().toLowerCase();
-    return investmentTransactions
-      .filter((tx) => {
-        const t = tx.type.toLowerCase();
-        const sub = (tx.subtype ?? "").toLowerCase();
-        if (activityFilter === "contribution") {
-          const isContrib =
-            sub === "contribution" ||
-            sub === "deposit" ||
-            sub === "withdrawal" ||
-            sub === "distribution" ||
-            ((t === "cash" || t === "transfer") && !sub.includes("dividend") && !sub.includes("interest"));
-          if (!isContrib) return false;
-        } else if (activityFilter === "dividend") {
-          if (!sub.includes("dividend") && !sub.includes("interest")) return false;
-        } else if (activityFilter === "trade") {
-          if (t !== "buy" && t !== "sell") return false;
-        }
+    return investmentTransactions.filter((tx) => {
+      const t = tx.type.toLowerCase();
+      const sub = (tx.subtype ?? "").toLowerCase();
+      if (activityFilter === "contribution") {
+        const isContrib =
+          sub === "contribution" ||
+          sub === "deposit" ||
+          sub === "withdrawal" ||
+          sub === "distribution" ||
+          ((t === "cash" || t === "transfer") && !sub.includes("dividend") && !sub.includes("interest"));
+        if (!isContrib) return false;
+      } else if (activityFilter === "dividend") {
+        if (!sub.includes("dividend") && !sub.includes("interest")) return false;
+      } else if (activityFilter === "trade") {
+        if (t !== "buy" && t !== "sell") return false;
+      }
 
-        if (!q) return true;
-        return (
-          tx.name.toLowerCase().includes(q) ||
-          (tx.ticker ?? "").toLowerCase().includes(q) ||
-          tx.accountName.toLowerCase().includes(q) ||
-          (tx.subtype ?? "").toLowerCase().includes(q)
-        );
-      })
-      .slice(0, 40);
+      if (!q) return true;
+      return (
+        tx.name.toLowerCase().includes(q) ||
+        (tx.ticker ?? "").toLowerCase().includes(q) ||
+        tx.accountName.toLowerCase().includes(q) ||
+        (tx.subtype ?? "").toLowerCase().includes(q)
+      );
+    });
   }, [investmentTransactions, activityFilter, activitySearch]);
+
+  const filteredInvTxs = useMemo(
+    () => (showAllActivity ? allFilteredInvTxs : allFilteredInvTxs.slice(0, 40)),
+    [allFilteredInvTxs, showAllActivity]
+  );
 
   if (
     !investmentInsights ||
@@ -329,7 +334,7 @@ export default function InvestmentRothSection({
     }
     setSubmittingEntry(true);
     try {
-      const res = await fetch("/api/roth", {
+      await fetchJson("/api/roth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -341,9 +346,8 @@ export default function InvestmentRothSection({
           ticker: addTicker.trim() || undefined,
           taxYear: addSubtype === "contribution" ? Number(addTaxYear) : null,
         }),
+        fallbackError: "Failed to log investment transaction",
       });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || "Failed to log investment transaction");
       setShowAddForm(false);
       setAddAmount("");
       setAddName("");
@@ -375,7 +379,14 @@ export default function InvestmentRothSection({
     }
   };
 
-  const handleDeleteManualTx = async (txId: string) => {
+  const handleDeleteManualTx = async (txId: string, label?: string) => {
+    if (
+      !window.confirm(
+        `Delete this manual investment entry${label ? ` ("${label}")` : ""}?`
+      )
+    ) {
+      return;
+    }
     setUpdatingTxId(txId);
     try {
       const res = await fetch(`/api/roth?id=${encodeURIComponent(txId)}`, {
@@ -436,7 +447,7 @@ export default function InvestmentRothSection({
                   <div
                     key={b.bucket}
                     className={`h-full transition-all duration-300 ${TAX_BUCKET_COLORS[b.bucket]}`}
-                    style={{ width: `${Math.max(2, b.pctOfInvestments)}%` }}
+                    style={{ flexGrow: Math.max(0.02, b.pctOfInvestments / 100), flexBasis: 0 }}
                     title={`${b.label}: ${b.pctOfInvestments}%`}
                   />
                 ))}
@@ -524,7 +535,7 @@ export default function InvestmentRothSection({
                     className={`h-full transition-all duration-300 ${
                       ASSET_MIX_COLORS[slice.assetClass] ?? "bg-slate-400"
                     }`}
-                    style={{ width: `${Math.max(2, slice.pct)}%` }}
+                    style={{ flexGrow: Math.max(0.02, slice.pct / 100), flexBasis: 0 }}
                     title={`${slice.assetClass}: ${slice.pct}%`}
                   />
                 ))}
@@ -560,7 +571,7 @@ export default function InvestmentRothSection({
             </>
           ) : (
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
-              Sync Fidelity or add positions to inspect ETF, stock, fund, and money-market cash mix.
+              Sync your brokerage or add positions to inspect ETF, stock, fund, and money-market cash mix.
             </div>
           )}
         </div>
@@ -651,7 +662,7 @@ export default function InvestmentRothSection({
                     {investmentInsights.rothUninvestedItems
                       .map((i) => `${i.ticker || i.name}: ${formatMoney(i.value, { decimals: 0 })}`)
                       .join(", ")}
-                    ) — ready to invest in Fidelity so it isn&apos;t sitting unallocated.
+                    ) — ready to invest so it isn&apos;t sitting unallocated.
                   </div>
                 </div>
               </div>
@@ -1206,6 +1217,7 @@ export default function InvestmentRothSection({
             </div>
 
             {filteredInvTxs.length > 0 ? (
+              <>
               <div className="max-h-72 overflow-y-auto overflow-x-auto rounded-xl border border-slate-200/80">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead className="sticky top-0 bg-slate-50 z-10">
@@ -1309,7 +1321,7 @@ export default function InvestmentRothSection({
                                 <button
                                   type="button"
                                   disabled={updatingTxId === tx.id}
-                                  onClick={() => void handleDeleteManualTx(tx.id)}
+                                  onClick={() => void handleDeleteManualTx(tx.id, cleanLabel)}
                                   title="Delete manual entry"
                                   className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                                 >
@@ -1324,6 +1336,20 @@ export default function InvestmentRothSection({
                   </tbody>
                 </table>
               </div>
+              {allFilteredInvTxs.length > 40 ? (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllActivity((prev) => !prev)}
+                    className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer"
+                  >
+                    {showAllActivity
+                      ? "Show fewer"
+                      : `Show all ${allFilteredInvTxs.length} events`}
+                  </button>
+                </div>
+              ) : null}
+              </>
             ) : (
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-1 text-xs text-slate-500">
                 <ArrowDownUp className="w-4 h-4 text-slate-400 mx-auto" />

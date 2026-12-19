@@ -441,6 +441,7 @@ export function CategoryDonutChart({
   onSelectCategory,
 }: CategoryDonutChartProps) {
   const [hovered, setHovered] = useState<CategoryName | null>(null);
+  const [showAll, setShowAll] = useState(false);
   const { formatMoney: formatCurrency } = useMoney();
   const nonZero = categories.filter((c) => c.spent > 0);
 
@@ -518,7 +519,7 @@ export function CategoryDonutChart({
 
       {/* Category Ranked List */}
       <div className="flex-1 w-full space-y-2 max-h-56 overflow-y-auto pr-1">
-        {nonZero.slice(0, 8).map((c) => {
+        {(showAll ? nonZero : nonZero.slice(0, 8)).map((c) => {
           const isActive = hovered === c.category;
           return (
             <button
@@ -556,6 +557,15 @@ export function CategoryDonutChart({
             </button>
           );
         })}
+        {nonZero.length > 8 ? (
+          <button
+            type="button"
+            onClick={() => setShowAll((prev) => !prev)}
+            className="w-full py-1 text-[11px] font-medium text-emerald-700 hover:underline cursor-pointer text-center"
+          >
+            {showAll ? "Show top 8" : `Show all ${nonZero.length} categories`}
+          </button>
+        ) : null}
       </div>
     </div>
   );

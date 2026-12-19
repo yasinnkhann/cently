@@ -92,7 +92,9 @@ export default function ReportsView({
   );
   const [splitScope, setSplitScope] = useState<"month" | "annual">("annual");
   const [merchantSearch, setMerchantSearch] = useState("");
+  const [showAllMerchants, setShowAllMerchants] = useState(false);
   const [inspectedMerchantKey, setInspectedMerchantKey] = useState<string | null>(null);
+  const [showAllMerchantTxs, setShowAllMerchantTxs] = useState(false);
 
   const report =
     annualReports.find((r) => r.year === selectedYear) ?? annualReports[0] ?? null;
@@ -154,17 +156,20 @@ export default function ReportsView({
     URL.revokeObjectURL(url);
   };
 
-  const filteredMerchants = useMemo(() => {
+  const allFilteredMerchants = useMemo(() => {
     const q = merchantSearch.trim().toLowerCase();
-    if (!q) return merchantInsights.slice(0, 20);
-    return merchantInsights
-      .filter(
-        (m) =>
-          m.merchantName.toLowerCase().includes(q) ||
-          m.category.toLowerCase().includes(q)
-      )
-      .slice(0, 20);
+    if (!q) return merchantInsights;
+    return merchantInsights.filter(
+      (m) =>
+        m.merchantName.toLowerCase().includes(q) ||
+        m.category.toLowerCase().includes(q)
+    );
   }, [merchantInsights, merchantSearch]);
+
+  const filteredMerchants = useMemo(
+    () => (showAllMerchants ? allFilteredMerchants : allFilteredMerchants.slice(0, 20)),
+    [allFilteredMerchants, showAllMerchants]
+  );
 
   const inspectedMerchant = useMemo(
     () =>
@@ -174,18 +179,21 @@ export default function ReportsView({
     [inspectedMerchantKey, merchantInsights]
   );
 
-  const inspectedMerchantTxs = useMemo(() => {
+  const allInspectedMerchantTxs = useMemo(() => {
     if (!inspectedMerchantKey) return [];
-    return transactions
-      .filter(
-        (t) =>
-          !t.isTransfer &&
-          !t.isExcluded &&
-          t.amount > 0 &&
-          t.normalizedMerchant === inspectedMerchantKey
-      )
-      .slice(0, 30);
+    return transactions.filter(
+      (t) =>
+        !t.isTransfer &&
+        !t.isExcluded &&
+        t.amount > 0 &&
+        t.normalizedMerchant === inspectedMerchantKey
+    );
   }, [inspectedMerchantKey, transactions]);
+
+  const inspectedMerchantTxs = useMemo(
+    () => (showAllMerchantTxs ? allInspectedMerchantTxs : allInspectedMerchantTxs.slice(0, 30)),
+    [allInspectedMerchantTxs, showAllMerchantTxs]
+  );
 
   if (!report) {
     return (
@@ -825,7 +833,10 @@ export default function ReportsView({
                 <button
                   key={m.merchantKey}
                   type="button"
-                  onClick={() => setInspectedMerchantKey(m.merchantKey)}
+                  onClick={() => {
+                  setShowAllMerchantTxs(false);
+                  setInspectedMerchantKey(m.merchantKey);
+                }}
                   className="w-full py-2 flex items-center justify-between gap-2 text-left hover:bg-slate-100 rounded-lg px-1.5 -mx-1.5 cursor-pointer"
                 >
                   <div className="min-w-0 flex items-center gap-2">
@@ -911,7 +922,10 @@ export default function ReportsView({
               <button
                 key={m.merchantKey}
                 type="button"
-                onClick={() => setInspectedMerchantKey(m.merchantKey)}
+                onClick={() => {
+                  setShowAllMerchantTxs(false);
+                  setInspectedMerchantKey(m.merchantKey);
+                }}
                 className="p-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 hover:border-slate-300 text-left flex items-center justify-between gap-2 text-xs cursor-pointer transition-colors"
               >
                 <div className="min-w-0">
@@ -935,6 +949,19 @@ export default function ReportsView({
             );
           })}
         </div>
+        {allFilteredMerchants.length > 20 ? (
+          <div className="flex justify-center pt-1">
+            <button
+              type="button"
+              onClick={() => setShowAllMerchants((prev) => !prev)}
+              className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer"
+            >
+              {showAllMerchants
+                ? "Show fewer"
+                : `Show all ${allFilteredMerchants.length} merchants`}
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {/* Merchant Deep-Dive Modal */}
@@ -1037,6 +1064,19 @@ export default function ReportsView({
                   </div>
                 ))}
               </div>
+              {allInspectedMerchantTxs.length > 30 ? (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllMerchantTxs((prev) => !prev)}
+                    className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer"
+                  >
+                    {showAllMerchantTxs
+                      ? "Show fewer"
+                      : `Show all ${allInspectedMerchantTxs.length} charges`}
+                  </button>
+                </div>
+              ) : null}
             </div>
           </div>
         </ModalOverlay>

@@ -38,6 +38,7 @@ import {
   type TransactionRecord,
 } from "@/types/finance";
 import { escapeCsvCell, formatShortDate, getLocalIsoDate } from "@/lib/format";
+import { fetchJson } from "@/lib/http";
 import { filterTransactions, getDatePresetRange } from "@/lib/transactionFilters";
 import { useMoney } from "@/components/PrivacyProvider";
 import ModalOverlay from "@/components/ModalOverlay";
@@ -311,18 +312,18 @@ export default function TransactionsView({
     category?: string;
     addTag?: string;
     isExcluded?: boolean;
+    isTransfer?: boolean;
   }) => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
     setApplyingBulk(true);
     try {
-      const res = await fetch("/api/transactions/bulk", {
+      await fetchJson("/api/transactions/bulk", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids, ...payload }),
+        fallbackError: "Bulk update failed",
       });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || "Bulk update failed");
       setSelectedIds(new Set());
       setBulkCategory("");
       setBulkTagInput("");
@@ -403,16 +404,15 @@ export default function TransactionsView({
   ) => {
     setReviewSavingId(item.id);
     try {
-      const res = await fetch(`/api/transactions/${item.id}`, {
+      const body = await fetchJson<{ backfilled?: number }>(`/api/transactions/${item.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        fallbackError: "Failed to update transaction",
       });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || "Failed to update transaction");
       await onRefresh();
       onNotify(
-        payload.applyRuleToMerchant && body.backfilled > 1
+        payload.applyRuleToMerchant && (body.backfilled ?? 0) > 1
           ? `${successMsg} (rule applied across ${body.backfilled} matching rows)`
           : successMsg,
         "success"
@@ -579,7 +579,7 @@ export default function TransactionsView({
         Math.min(d || 1, maxD)
       ).padStart(2, "0")}`;
 
-      const res = await fetch("/api/recurring/manual", {
+      await fetchJson("/api/recurring/manual", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -591,9 +591,8 @@ export default function TransactionsView({
           category: editCategory,
           accountName: editingTx.accountName,
         }),
+        fallbackError: "Could not track as recurring",
       });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || "Could not track as recurring");
       setEditingTx(null);
       await onRefresh();
       onNotify(`Added "${editingTx.merchantName || editingTx.name}" to Recurring & Bill Calendar`, "success");
@@ -657,7 +656,7 @@ export default function TransactionsView({
     e.preventDefault();
     setSubmittingAdd(true);
     try {
-      const res = await fetch("/api/transactions", {
+      await fetchJson("/api/transactions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -669,9 +668,8 @@ export default function TransactionsView({
           accountId: addAccountId || undefined,
           notes: addNotes,
         }),
+        fallbackError: "Failed to add",
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to add");
       setAddOpen(false);
       setAddName("");
       setAddAmount("");
@@ -690,7 +688,7 @@ export default function TransactionsView({
     if (!csvText.trim()) return;
     setImportingCsv(true);
     try {
-      const res = await fetch("/api/import/csv", {
+      const data = await fetchJson<{ imported?: number; duplicates?: number }>("/api/import/csv", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -699,9 +697,8 @@ export default function TransactionsView({
           accountType: csvAccountType,
           invertSign: csvInvert,
         }),
+        fallbackError: "CSV import failed",
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "CSV import failed");
       setCsvOpen(false);
       setCsvText("");
       setCsvFileName("");
@@ -720,15 +717,17 @@ export default function TransactionsView({
   const handleRecategorize = async () => {
     setRecategorizing(true);
     try {
-      const res = await fetch("/api/transactions/recategorize", { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Re-categorization failed");
+      const data = await fetchJson<{ updated?: number }>("/api/transactions/recategorize", {
+        method: "POST",
+        fallbackError: "Re-categorization failed",
+      });
       await onRefresh();
+      const updatedCount = data.updated ?? 0;
       onNotify(
-        data.updated > 0
-          ? `Updated ${data.updated} auto-categorized transaction${data.updated === 1 ? "" : "s"}`
+        updatedCount > 0
+          ? `Updated ${updatedCount} auto-categorized transaction${updatedCount === 1 ? "" : "s"}`
           : "All transactions are already up to date",
-        data.updated > 0 ? "success" : "info"
+        updatedCount > 0 ? "success" : "info"
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Re-categorization failed", "error");
@@ -777,13 +776,12 @@ export default function TransactionsView({
     if (!newCatName.trim()) return;
     setSavingCat(true);
     try {
-      const res = await fetch("/api/categories", {
+      const data = await fetchJson<{ name?: string }>("/api/categories", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: newCatName.trim(), color: newCatColor }),
+        fallbackError: "Could not create category",
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not create category");
       setNewCatName("");
       await onRefresh();
       onNotify(`Created custom category "${data.name}"`, "success");
@@ -813,7 +811,7 @@ export default function TransactionsView({
     if (!newRulePattern.trim()) return;
     setSavingRule(true);
     try {
-      const res = await fetch("/api/rules", {
+      const data = await fetchJson<{ backfilled?: number }>("/api/rules", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -822,9 +820,8 @@ export default function TransactionsView({
           isTransfer: newRuleCategory === "Transfer",
           applyToExisting: true,
         }),
+        fallbackError: "Could not create rule",
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not create rule");
       setNewRulePattern("");
       await onRefresh();
       onNotify(
@@ -1258,8 +1255,26 @@ export default function TransactionsView({
               <button
                 type="button"
                 disabled={applyingBulk}
+                onClick={() => void handleBulkAction({ isTransfer: true })}
+                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-[11px] cursor-pointer disabled:opacity-50"
+              >
+                Mark Transfer
+              </button>
+
+              <button
+                type="button"
+                disabled={applyingBulk}
+                onClick={() => void handleBulkAction({ isExcluded: false })}
+                className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-[11px] cursor-pointer disabled:opacity-50"
+              >
+                Un-exclude
+              </button>
+
+              <button
+                type="button"
+                disabled={applyingBulk}
                 onClick={() => void handleBulkAction({ isExcluded: true })}
-                className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] cursor-pointer disabled:opacity-50"
               >
                 Exclude
               </button>
@@ -1450,7 +1465,7 @@ export default function TransactionsView({
             const handleSettleIou = async (iouId: string, settledTxId?: string) => {
               setSettlingIouId(iouId);
               try {
-                const res = await fetch("/api/ious", {
+                await fetchJson("/api/ious", {
                   method: "PATCH",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
@@ -1458,9 +1473,8 @@ export default function TransactionsView({
                     action: "settle",
                     settledTxId: settledTxId ?? null,
                   }),
+                  fallbackError: "Failed to settle IOU",
                 });
-                const body = await res.json();
-                if (!res.ok) throw new Error(body.error || "Failed to settle IOU");
                 await onRefresh();
                 onNotify(
                   settledTxId
@@ -2856,9 +2870,21 @@ export default function TransactionsView({
                 accept=".csv,text/csv"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
+                  e.target.value = "";
                   if (!file) return;
+                  if (file.size > 5 * 1024 * 1024) {
+                    onNotify("CSV file is too large (max 5 MB).", "error");
+                    return;
+                  }
                   setCsvFileName(file.name);
-                  void file.text().then((txt) => setCsvText(txt));
+                  file
+                    .text()
+                    .then((txt) => setCsvText(txt))
+                    .catch(() => {
+                      setCsvFileName("");
+                      setCsvText("");
+                      onNotify("Could not read CSV file. Please try another file.", "error");
+                    });
                 }}
                 className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-dashed border-slate-300 text-slate-600 file:mr-3 file:px-2.5 file:py-1 file:rounded file:border-0 file:bg-slate-100 file:text-slate-700 cursor-pointer"
               />

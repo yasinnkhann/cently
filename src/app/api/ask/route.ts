@@ -6,7 +6,7 @@ import {
   buildAskContext,
   checkAskRateLimit,
 } from "@/lib/askAiServer";
-import { getLocalIsoDate } from "@/lib/format";
+import { getLocalIsoDate, isValidIsoDate } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -42,7 +42,7 @@ export async function POST(request: Request) {
     }
 
     const todayIso =
-      typeof body.todayIso === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.todayIso)
+      typeof body.todayIso === "string" && isValidIsoDate(body.todayIso)
         ? body.todayIso
         : getLocalIsoDate();
 

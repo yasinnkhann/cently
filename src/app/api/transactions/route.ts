@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { categorizeTransaction, normalizeMerchant } from "@/lib/categorizer";
 import { normalizeTagsList, parseTagsJson } from "@/lib/analytics";
+import { isValidIsoDate } from "@/lib/format";
 import { escapeLikePattern } from "@/lib/security";
 import { CATEGORIES, type CategoryName, type TransactionRecord, type TransactionSplitRecord } from "@/types/finance";
 
@@ -35,11 +36,11 @@ export async function GET(request: Request) {
     const where: string[] = [];
     const args: Array<string | number> = [];
 
-    if (dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) {
+    if (dateFrom && isValidIsoDate(dateFrom)) {
       where.push("t.date >= ?");
       args.push(dateFrom);
     }
-    if (dateTo && /^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+    if (dateTo && isValidIsoDate(dateTo)) {
       where.push("t.date <= ?");
       args.push(dateTo);
     }
@@ -257,7 +258,7 @@ export async function POST(request: Request) {
     const date = body.date?.trim();
     const rawAmount = Number(body.amount);
 
-    if (!name || !date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(rawAmount) || rawAmount <= 0) {
+    if (!name || !date || !isValidIsoDate(date) || !Number.isFinite(rawAmount) || rawAmount <= 0) {
       return NextResponse.json(
         { error: "Provide valid date (YYYY-MM-DD), description, and positive amount." },
         { status: 400 }
