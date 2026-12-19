@@ -77,23 +77,40 @@ export async function POST(request: Request) {
     let backfilled = 0;
     if (body.applyToExisting !== false) {
       const likePat = `%${escapeLikePattern(pattern)}%`;
-      const res = await db.execute({
-        sql: `
-          UPDATE transactions
-          SET category = ?, user_category = ?, is_transfer = ?, updated_at = ?
-          WHERE lower(name) LIKE ? ESCAPE '\\' OR lower(COALESCE(merchant_name, '')) LIKE ? ESCAPE '\\' OR lower(normalized_merchant) LIKE ? ESCAPE '\\'
-        `,
-        args: [
-          isTransfer ? "Transfer" : category,
-          isTransfer ? "Transfer" : category,
-          isTransfer ? 1 : 0,
-          now,
-          likePat,
-          likePat,
-          likePat,
-        ],
-      });
-      backfilled = res.rowsAffected;
+      const effectiveCat = isTransfer ? "Transfer" : category;
+      const nonRefundSet = new Set(["Income", "Transfer", "Other", "Investments"]);
+      if (isTransfer || nonRefundSet.has(effectiveCat)) {
+        const res = await db.execute({
+          sql: `
+            UPDATE transactions
+            SET category = ?, user_category = ?, is_transfer = ?, updated_at = ?
+            WHERE user_category IS NULL
+              AND (lower(name) LIKE ? ESCAPE '\\' OR lower(COALESCE(merchant_name, '')) LIKE ? ESCAPE '\\' OR lower(normalized_merchant) LIKE ? ESCAPE '\\')
+          `,
+          args: [effectiveCat, effectiveCat, isTransfer ? 1 : 0, now, likePat, likePat, likePat],
+        });
+        backfilled = res.rowsAffected;
+      } else {
+        const expRes = await db.execute({
+          sql: `
+            UPDATE transactions
+            SET category = ?, user_category = ?, is_transfer = 0, updated_at = ?
+            WHERE user_category IS NULL AND amount >= 0
+              AND (lower(name) LIKE ? ESCAPE '\\' OR lower(COALESCE(merchant_name, '')) LIKE ? ESCAPE '\\' OR lower(normalized_merchant) LIKE ? ESCAPE '\\')
+          `,
+          args: [effectiveCat, effectiveCat, now, likePat, likePat, likePat],
+        });
+        const refRes = await db.execute({
+          sql: `
+            UPDATE transactions
+            SET category = 'Income', offset_category = ?, is_transfer = 0, updated_at = ?
+            WHERE user_category IS NULL AND amount < 0 AND COALESCE(plaid_primary_category, '') != 'INCOME'
+              AND (lower(name) LIKE ? ESCAPE '\\' OR lower(COALESCE(merchant_name, '')) LIKE ? ESCAPE '\\' OR lower(normalized_merchant) LIKE ? ESCAPE '\\')
+          `,
+          args: [effectiveCat, now, likePat, likePat, likePat],
+        });
+        backfilled = expRes.rowsAffected + refRes.rowsAffected;
+      }
     }
 
     return NextResponse.json({ ok: true, id, backfilled });

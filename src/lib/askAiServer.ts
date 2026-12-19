@@ -179,20 +179,31 @@ export function buildGatewayAskTools(
         return true;
       });
 
-      const totalNet = round2(
-        matches.reduce((s, tx) => {
-          if (tx.amount > 0) return s + getEffectiveExpenseAmount(tx);
-          if (type === "income") return s + Math.abs(tx.amount);
-          return s - Math.abs(tx.amount);
-        }, 0)
-      );
-
+      let totalSpending = 0;
+      let totalIncome = 0;
       const byMerchant = new Map<string, number>();
       for (const tx of matches) {
         const label = (tx.merchantName && tx.merchantName.trim()) || tx.name;
-        byMerchant.set(label, (byMerchant.get(label) ?? 0) + (tx.amount > 0 ? getEffectiveExpenseAmount(tx) : Math.abs(tx.amount)));
+        if (tx.amount > 0) {
+          const eff = getEffectiveExpenseAmount(tx);
+          totalSpending += eff;
+          byMerchant.set(label, (byMerchant.get(label) ?? 0) + eff);
+        } else if (tx.offsetCategory) {
+          totalSpending -= Math.abs(tx.amount);
+          byMerchant.set(label, (byMerchant.get(label) ?? 0) - Math.abs(tx.amount));
+        } else {
+          totalIncome += Math.abs(tx.amount);
+          if (type === "income") {
+            byMerchant.set(label, (byMerchant.get(label) ?? 0) + Math.abs(tx.amount));
+          }
+        }
       }
+      const totalNet =
+        type === "income"
+          ? round2(totalIncome)
+          : round2(Math.max(0, totalSpending));
       const rows = [...byMerchant.entries()]
+        .filter(([, amount]) => amount > 0.005)
         .sort((a, b) => b[1] - a[1])
         .slice(0, 6)
         .map(([label, amount]) => ({ label, amount: round2(amount) }));

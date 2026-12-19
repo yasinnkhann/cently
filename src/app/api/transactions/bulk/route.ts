@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { parseTagsJson } from "@/lib/analytics";
+import { normalizeTagsList, parseTagsJson } from "@/lib/analytics";
 import { CATEGORIES } from "@/types/finance";
 
 export const dynamic = "force-dynamic";
@@ -16,13 +16,20 @@ export async function POST(request: Request) {
       isTransfer?: boolean;
     };
 
-    const ids = Array.isArray(body.ids)
-      ? body.ids.map((i) => String(i).trim()).filter(Boolean).slice(0, 200)
+    const rawIds = Array.isArray(body.ids)
+      ? Array.from(new Set(body.ids.map((i) => String(i).trim()).filter(Boolean)))
       : [];
 
-    if (ids.length === 0) {
+    if (rawIds.length === 0) {
       return NextResponse.json({ error: "Select at least one transaction." }, { status: 400 });
     }
+    if (rawIds.length > 200) {
+      return NextResponse.json(
+        { error: "Select at most 200 transactions per bulk update." },
+        { status: 400 }
+      );
+    }
+    const ids = rawIds;
 
     const db = await getDb();
     const now = Date.now();
@@ -68,24 +75,28 @@ export async function POST(request: Request) {
       updated = Math.max(updated, res.rowsAffected);
     }
 
-    const cleanAddTag = body.addTag?.replace(/^#/, "").trim().toLowerCase();
-    const cleanRemoveTag = body.removeTag?.replace(/^#/, "").trim().toLowerCase();
+    const cleanAddTag = body.addTag ? normalizeTagsList([body.addTag])[0] ?? "" : "";
+    const cleanRemoveTag = body.removeTag ? normalizeTagsList([body.removeTag])[0] ?? "" : "";
     if (cleanAddTag || cleanRemoveTag) {
       const placeholders = ids.map(() => "?").join(",");
       const rows = await db.execute({
         sql: `SELECT id, tags FROM transactions WHERE id IN (${placeholders})`,
         args: ids,
       });
+      const tagStmts = [];
       for (const row of rows.rows) {
         const curTags = new Set(parseTagsJson(row.tags));
         if (cleanAddTag) curTags.add(cleanAddTag);
         if (cleanRemoveTag) curTags.delete(cleanRemoveTag);
-        const nextArr = Array.from(curTags).slice(0, 12);
-        await db.execute({
+        const nextArr = normalizeTagsList(Array.from(curTags));
+        tagStmts.push({
           sql: "UPDATE transactions SET tags = ?, updated_at = ? WHERE id = ?",
           args: [nextArr.length > 0 ? JSON.stringify(nextArr) : null, now, String(row.id)],
         });
-        updated += 1;
+      }
+      if (tagStmts.length > 0) {
+        await db.batch(tagStmts, "write");
+        updated = Math.max(updated, tagStmts.length);
       }
     }
 

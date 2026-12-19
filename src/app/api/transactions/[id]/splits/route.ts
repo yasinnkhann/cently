@@ -71,28 +71,29 @@ export async function PUT(
     }
 
     const now = Date.now();
-    await db.execute({
-      sql: "DELETE FROM transaction_splits WHERE transaction_id = ?",
-      args: [id],
-    });
-
-    for (const s of splits) {
-      const splitId = `spl_${crypto.randomUUID().slice(0, 12)}`;
-      await db.execute({
-        sql: `
-          INSERT INTO transaction_splits (id, transaction_id, category, amount, notes, created_at)
-          VALUES (?, ?, ?, ?, ?, ?)
-        `,
-        args: [
-          splitId,
-          id,
-          s.category,
-          Number(Number(s.amount).toFixed(2)),
-          s.notes?.trim() || null,
-          now,
-        ],
-      });
-    }
+    await db.batch(
+      [
+        {
+          sql: "DELETE FROM transaction_splits WHERE transaction_id = ?",
+          args: [id],
+        },
+        ...splits.map((s) => ({
+          sql: `
+            INSERT INTO transaction_splits (id, transaction_id, category, amount, notes, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+          `,
+          args: [
+            `spl_${crypto.randomUUID().slice(0, 12)}`,
+            id,
+            s.category,
+            Number(Number(s.amount).toFixed(2)),
+            s.notes?.trim() || null,
+            now,
+          ],
+        })),
+      ],
+      "write"
+    );
 
     return NextResponse.json({ ok: true, count: splits.length });
   } catch (err) {

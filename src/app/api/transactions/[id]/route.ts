@@ -24,7 +24,7 @@ export async function PATCH(
 
     const db = await getDb();
     const existingRes = await db.execute({
-      sql: "SELECT id, normalized_merchant, amount, category, offset_category, tags, is_transfer, is_excluded, notes FROM transactions WHERE id = ?",
+      sql: "SELECT id, normalized_merchant, amount, category, user_category, offset_category, tags, is_transfer, is_excluded, notes FROM transactions WHERE id = ?",
       args: [id],
     });
 
@@ -95,6 +95,15 @@ export async function PATCH(
           ? String(existing.tags)
           : null;
 
+    const shouldOverrideUserCategory =
+      body.category !== undefined ||
+      (typeof body.isTransfer === "boolean" && body.isTransfer !== (Number(existing.is_transfer) === 1));
+    const nextUserCategory = shouldOverrideUserCategory
+      ? nextCategory
+      : existing.user_category
+        ? String(existing.user_category)
+        : null;
+
     await db.execute({
       sql: `
         UPDATE transactions
@@ -104,7 +113,7 @@ export async function PATCH(
       `,
       args: [
         nextCategory,
-        nextCategory,
+        nextUserCategory,
         nextOffsetCategory,
         nextTagsJson,
         nextIsTransfer ? 1 : 0,
@@ -129,15 +138,36 @@ export async function PATCH(
         args: [ruleId, merchantKey, nextCategory, nextIsTransfer ? 1 : 0, now],
       });
 
-      const updateRes = await db.execute({
-        sql: `
-          UPDATE transactions
-          SET category = ?, user_category = ?, is_transfer = ?, updated_at = ?
-          WHERE normalized_merchant = ?
-        `,
-        args: [nextCategory, nextCategory, nextIsTransfer ? 1 : 0, now, merchantKey],
-      });
-      backfilled = updateRes.rowsAffected;
+      const nonRefundSet = new Set(["Income", "Transfer", "Other", "Investments"]);
+      if (nextIsTransfer || nonRefundSet.has(nextCategory)) {
+        const updateRes = await db.execute({
+          sql: `
+            UPDATE transactions
+            SET category = ?, user_category = ?, is_transfer = ?, updated_at = ?
+            WHERE normalized_merchant = ? AND user_category IS NULL
+          `,
+          args: [nextCategory, nextCategory, nextIsTransfer ? 1 : 0, now, merchantKey],
+        });
+        backfilled = updateRes.rowsAffected;
+      } else {
+        const expRes = await db.execute({
+          sql: `
+            UPDATE transactions
+            SET category = ?, user_category = ?, is_transfer = 0, updated_at = ?
+            WHERE normalized_merchant = ? AND user_category IS NULL AND amount >= 0
+          `,
+          args: [nextCategory, nextCategory, now, merchantKey],
+        });
+        const refRes = await db.execute({
+          sql: `
+            UPDATE transactions
+            SET category = 'Income', offset_category = ?, is_transfer = 0, updated_at = ?
+            WHERE normalized_merchant = ? AND user_category IS NULL AND amount < 0 AND COALESCE(plaid_primary_category, '') != 'INCOME'
+          `,
+          args: [nextCategory, now, merchantKey],
+        });
+        backfilled = expRes.rowsAffected + refRes.rowsAffected;
+      }
     }
 
     return NextResponse.json({ ok: true, backfilled });

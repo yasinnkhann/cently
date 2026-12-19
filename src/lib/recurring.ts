@@ -122,6 +122,7 @@ export function detectRecurringStreams(
     "venmo",
     "cash app",
     "paypal",
+    "zelle",
   ]);
   const groups = new Map<string, TransactionRecord[]>();
 
@@ -225,7 +226,13 @@ export function detectRecurringStreams(
     if (daysSinceLast > cadenceInfo.intervalDays * 2.2) continue;
 
     const merchantKey = latestTx.normalizedMerchant;
-    const override = overrides.get(merchantKey);
+    // Support optional direction-prefixed overrides, and if both expense & income share the
+    // same merchant key, reserve unprefixed legacy overrides for the expense stream.
+    const oppositeDir = direction === "expense" ? "income" : "expense";
+    const hasBothDirections = groups.has(`${oppositeDir}:${merchantKey}`);
+    const override =
+      overrides.get(`${direction}:${merchantKey}`) ??
+      (hasBothDirections && direction === "income" ? undefined : overrides.get(merchantKey));
 
     const daysSinceLatest = Math.round((refMs - parseDateUtc(latestTx.date)) / MS_PER_DAY);
     const effectiveCadenceCandidate =
@@ -274,12 +281,28 @@ export function detectRecurringStreams(
     const detectedCadence = cadenceInfo.cadence;
     const detectedCategory = effectiveLatestCat;
 
-    // Project detected next expected date forward until >= reference date (or within 2 days ago)
-    let detectedNextDate = advanceDateByCadence(latestTx.date, detectedCadence, 1);
-    let guard = 0;
-    while (parseDateUtc(detectedNextDate) < refMs - 2 * MS_PER_DAY && guard < 60) {
-      detectedNextDate = advanceDateByCadence(detectedNextDate, detectedCadence, 1);
-      guard += 1;
+    // Project detected next expected date from original anchor so month-end dates
+    // (e.g. Jan 31 -> Feb 28 -> Mar 31) never permanently drift to the 28th.
+    let anchorForProjection = latestTx.date;
+    if (
+      detectedCadence === "monthly" &&
+      (latestTx.date.slice(5, 7) === "02" || Number(latestTx.date.slice(8, 10)) === 30)
+    ) {
+      const latestDay = Number(latestTx.date.slice(8, 10));
+      const priorDays = deduped
+        .slice(Math.max(0, deduped.length - 6), -1)
+        .map((t) => Number(t.date.slice(8, 10)));
+      const maxPriorDay = priorDays.length > 0 ? Math.max(...priorDays) : latestDay;
+      if (maxPriorDay > latestDay && maxPriorDay >= 29) {
+        const [ly, lm] = latestTx.date.split("-");
+        anchorForProjection = `${ly}-${lm}-${String(maxPriorDay).padStart(2, "0")}`;
+      }
+    }
+    let detectedSteps = 1;
+    let detectedNextDate = advanceDateByCadence(anchorForProjection, detectedCadence, detectedSteps);
+    while (parseDateUtc(detectedNextDate) < refMs - 2 * MS_PER_DAY && detectedSteps < 60) {
+      detectedSteps += 1;
+      detectedNextDate = advanceDateByCadence(anchorForProjection, detectedCadence, detectedSteps);
     }
 
     const effectiveCadence: RecurringCadence = effectiveCadenceCandidate;
@@ -290,18 +313,19 @@ export function detectRecurringStreams(
 
     let effectiveNextDate: string;
     if (override?.customNextDueDate && /^\d{4}-\d{2}-\d{2}$/.test(override.customNextDueDate)) {
-      effectiveNextDate = override.customNextDueDate;
-      let overrideGuard = 0;
-      while (parseDateUtc(effectiveNextDate) < refMs - 2 * MS_PER_DAY && overrideGuard < 120) {
-        effectiveNextDate = advanceDateByCadence(effectiveNextDate, effectiveCadence, 1);
-        overrideGuard += 1;
+      const anchorDate = override.customNextDueDate;
+      let overrideSteps = 0;
+      effectiveNextDate = anchorDate;
+      while (parseDateUtc(effectiveNextDate) < refMs - 2 * MS_PER_DAY && overrideSteps < 120) {
+        overrideSteps += 1;
+        effectiveNextDate = advanceDateByCadence(anchorDate, effectiveCadence, overrideSteps);
       }
     } else if (effectiveCadence !== detectedCadence) {
-      effectiveNextDate = advanceDateByCadence(latestTx.date, effectiveCadence, 1);
-      let cadenceGuard = 0;
-      while (parseDateUtc(effectiveNextDate) < refMs - 2 * MS_PER_DAY && cadenceGuard < 120) {
-        effectiveNextDate = advanceDateByCadence(effectiveNextDate, effectiveCadence, 1);
-        cadenceGuard += 1;
+      let cadenceSteps = 1;
+      effectiveNextDate = advanceDateByCadence(latestTx.date, effectiveCadence, cadenceSteps);
+      while (parseDateUtc(effectiveNextDate) < refMs - 2 * MS_PER_DAY && cadenceSteps < 120) {
+        cadenceSteps += 1;
+        effectiveNextDate = advanceDateByCadence(latestTx.date, effectiveCadence, cadenceSteps);
       }
     } else {
       effectiveNextDate = detectedNextDate;
@@ -363,11 +387,12 @@ export function detectRecurringStreams(
   // Merge user-defined manual recurring bills & income
   for (const m of manualStreams) {
     const meta = CADENCE_META[m.cadence] ?? CADENCE_META.monthly;
-    let nextDate = m.nextDueDate;
-    let guard = 0;
-    while (parseDateUtc(nextDate) < refMs - 2 * MS_PER_DAY && guard < 120) {
-      nextDate = advanceDateByCadence(nextDate, m.cadence, 1);
-      guard += 1;
+    const anchorDate = m.nextDueDate;
+    let steps = 0;
+    let nextDate = anchorDate;
+    while (parseDateUtc(nextDate) < refMs - 2 * MS_PER_DAY && steps < 120) {
+      steps += 1;
+      nextDate = advanceDateByCadence(anchorDate, m.cadence, steps);
     }
     const daysUntilNext = Math.round((parseDateUtc(nextDate) - refMs) / MS_PER_DAY);
     const monthlyEquivalent = m.amount * meta.monthlyMultiplier;

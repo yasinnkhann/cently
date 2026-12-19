@@ -61,6 +61,7 @@ export interface AskContext {
   netWorthHistory?: NetWorthSnapshotRecord[];
   budgets: BudgetRecord[];
   allCategories: CategoryName[];
+  categoryBreakdown?: Array<{ category: CategoryName; effectiveBudgetLimit: number | null }>;
 }
 
 export interface AskStat {
@@ -245,15 +246,22 @@ function parsePeriod(q: string, todayIso: string): PeriodMatch | null {
       tryRe(
         new RegExp(`\\b(?:between|from)\\s+${MONTH_RE}(?:\\s+(\\d{4}))?\\s+(?:and|to|through|thru|-)\\s+${MONTH_RE}(?:\\s+(\\d{4}))?\\b`),
         (m) => {
-          const a = monthToken(m[1], m[2]);
+          let a = monthToken(m[1], m[2]);
           const bMonth = MONTHS[m[3]];
           if (!a || !bMonth) return null;
           let b = m[4] ? `${m[4]}-${pad(bMonth)}` : `${a.slice(0, 4)}-${pad(bMonth)}`;
-          if (b < a) b = `${Number(a.slice(0, 4)) + 1}-${pad(bMonth)}`;
+          if (b < a) {
+            if (!m[2] && !m[4] && `${Number(a.slice(0, 4)) + 1}-${pad(bMonth)}` > todayIso.slice(0, 7)) {
+              a = `${Number(b.slice(0, 4)) - 1}-${a.slice(5, 7)}`;
+            } else {
+              b = `${Number(a.slice(0, 4)) + 1}-${pad(bMonth)}`;
+            }
+          }
+          const includeYear = a.slice(0, 4) !== b.slice(0, 4);
           return {
             from: `${a}-01`,
             to: minIso(lastDayOfMonth(b), todayIso),
-            label: `${monthLabel(a)} – ${monthLabel(b)}`,
+            label: `${monthLabel(a, includeYear)} – ${monthLabel(b, includeYear)}`,
           };
         }
       ),
@@ -526,11 +534,31 @@ export function parseAskQuestion(
       a = curYm;
       b = prevMonthKey(curYm);
     }
+    const subjectRaw = extractSubjectTerm(
+      qNoPeriod.replace(
+        /\b(compare|comparison|vs\.?|versus|what|changed|why|was|is|did|higher|lower|more|less|than|went|up|go|increase[ds]?|jump(?:ed)?|my|spending|spend|spent)\b/g,
+        " "
+      )
+    );
+    const scopedCategory = subjectRaw ? resolveCategory(subjectRaw, ctx.allCategories, true) : null;
+    const scopedMerchant =
+      !scopedCategory &&
+      subjectRaw &&
+      subjectRaw.length >= 3 &&
+      ctx.transactions.some((tx) => matchesMerchant(tx, subjectRaw))
+        ? subjectRaw
+        : null;
     return {
-      query: { intent: "compare_months", monthA: a, monthB: b },
+      query: {
+        intent: "compare_months",
+        monthA: a,
+        monthB: b,
+        ...(scopedCategory ? { category: scopedCategory } : {}),
+        ...(scopedMerchant ? { merchant: scopedMerchant } : {}),
+      },
       periodLabel: null,
       periodIsDefault: false,
-      term: null,
+      term: scopedMerchant,
     };
   }
 
@@ -655,7 +683,7 @@ function categoryDeltas(tx: TransactionRecord): Array<[CategoryName, number]> {
   return [[(tx.userCategory ?? tx.category) as CategoryName, effectiveExpense(tx)]];
 }
 
-/** Net spend for a merchant match: purchases minus refunds from the same merchant. */
+/** Net spend for a merchant match: purchases minus refunds (offset or non-Income credit) from the same merchant. */
 function merchantSpendDelta(tx: TransactionRecord): number {
   if (!isCounted(tx)) return 0;
   if (tx.amount > 0) return effectiveExpense(tx);
@@ -766,25 +794,52 @@ export function runAskQuery(query: AskQuery, ctx: AskContext, periodLabelOverrid
         const months = periodMonths(from, to);
         const byMerchant = new Map<string, number>();
         for (const tx of purchases) {
+          const catAmount = categoryDeltas(tx)
+            .filter(([c]) => c === cat)
+            .reduce((s, [, d]) => s + d, 0);
+          if (catAmount <= 0) continue;
           const k = displayMerchant(tx);
-          byMerchant.set(k, (byMerchant.get(k) ?? 0) + effectiveExpense(tx));
+          byMerchant.set(k, (byMerchant.get(k) ?? 0) + catAmount);
         }
         const rows = [...byMerchant.entries()]
           .sort((a, b) => b[1] - a[1])
           .slice(0, 5)
           .map(([label, amount]) => ({ label, amount: round2(amount) }));
         const budget = ctx.budgets.find((b) => b.category === cat);
+        const ymFocus = from.slice(0, 7);
+        let effectiveLimit: number | null = budget?.monthlyLimit ?? null;
+        if (budget && from.slice(0, 7) === to.slice(0, 7)) {
+          if (budget.rollover) {
+            const pYm = prevMonthKey(ymFocus);
+            const pFrom = `${pYm}-01`;
+            const pTo = lastDayOfMonth(pYm);
+            const prevHasData = txs.some((tx) => inRange(tx, pFrom, pTo));
+            if (prevHasData) {
+              let prevSpent = 0;
+              for (const tx of txs) {
+                if (!inRange(tx, pFrom, pTo)) continue;
+                for (const [c, d] of categoryDeltas(tx)) {
+                  if (c === cat) prevSpent += d;
+                }
+              }
+              effectiveLimit = round2(budget.monthlyLimit + Math.max(0, budget.monthlyLimit - Math.max(0, prevSpent)));
+            }
+          } else {
+            const breakdownCat = ctx.categoryBreakdown?.find((c) => c.category === cat);
+            effectiveLimit = breakdownCat?.effectiveBudgetLimit ?? budget.monthlyLimit;
+          }
+        }
         const stats: AskStat[] = [
           { label: "Total", value: round2(sum), kind: "money" },
           { label: "Purchases", value: purchases.length, kind: "count" },
         ];
         if (months >= 1.9) stats.push({ label: "Avg / month", value: round2(sum / months), kind: "money" });
-        if (budget && from.slice(0, 7) === to.slice(0, 7)) {
+        if (effectiveLimit !== null && from.slice(0, 7) === to.slice(0, 7)) {
           stats.push({
             label: "Budget left",
-            value: round2(budget.monthlyLimit - sum),
+            value: round2(effectiveLimit - sum),
             kind: "money",
-            tone: budget.monthlyLimit - sum >= 0 ? "good" : "bad",
+            tone: effectiveLimit - sum >= 0 ? "good" : "bad",
           });
         }
         return emptyAnswer({
@@ -1020,7 +1075,11 @@ export function runAskQuery(query: AskQuery, ctx: AskContext, periodLabelOverrid
         const m = new Map<CategoryName, number>();
         for (const tx of txs) {
           if (!inRange(tx, f, t)) continue;
-          for (const [c, d] of categoryDeltas(tx)) m.set(c, (m.get(c) ?? 0) + d);
+          if (query.merchant && !matchesMerchant(tx, query.merchant)) continue;
+          for (const [c, d] of categoryDeltas(tx)) {
+            if (query.category && c !== query.category) continue;
+            m.set(c, (m.get(c) ?? 0) + d);
+          }
         }
         return m;
       };
@@ -1044,17 +1103,24 @@ export function runAskQuery(query: AskQuery, ctx: AskContext, periodLabelOverrid
 
       // Biggest single purchases driving the change in the focus month
       const drivers = txs
-        .filter((tx) => isCounted(tx) && inRange(tx, aFrom, aTo) && tx.amount > 0)
+        .filter((tx) => {
+          if (!isCounted(tx) || !inRange(tx, aFrom, aTo) || tx.amount <= 0) return false;
+          if (query.merchant && !matchesMerchant(tx, query.merchant)) return false;
+          if (query.category && !categoryDeltas(tx).some(([c]) => c === query.category)) return false;
+          return true;
+        })
         .sort((x, y) => y.amount - x.amount)
         .slice(0, 4);
 
+      const scopeLabel = query.merchant || query.category || null;
       const aName = monthLabel(a, a.slice(0, 4) !== todayIso.slice(0, 4));
       const bName = monthLabel(b, b.slice(0, 4) !== todayIso.slice(0, 4));
       const rangeNote = aIsPartial ? ` (comparing ${shortDate(aFrom)}–${shortDate(aTo)} with ${shortDate(bFrom)}–${shortDate(bTo)})` : "";
       const up = rows.filter((r) => r.delta > 0).slice(0, 2);
       const down = rows.filter((r) => r.delta < 0).slice(0, 2);
-      const driverText =
-        diff >= 0
+      const driverText = scopeLabel
+        ? ""
+        : diff >= 0
           ? up.length
             ? ` The biggest increases were ${up.map((r) => `${r.label} (+${money(r.delta)})`).join(" and ")}.`
             : ""
@@ -1064,11 +1130,11 @@ export function runAskQuery(query: AskQuery, ctx: AskContext, periodLabelOverrid
 
       return emptyAnswer({
         intent: "compare_months",
-        title: `${aName} vs ${bName}`,
+        title: scopeLabel ? `${scopeLabel}: ${aName} vs ${bName}` : `${aName} vs ${bName}`,
         summary:
           Math.abs(diff) < 1
-            ? `You spent about the same in ${aName} (${money(totalA)}) as in ${bName}${rangeNote}.`
-            : `You spent ${money(totalA)} in ${aName}${aIsPartial ? " so far" : ""}, ${money(Math.abs(diff))} ${diff > 0 ? "more" : "less"} (${pct(diffPct)}) than ${bName}${rangeNote}.${driverText}`,
+            ? `${scopeLabel ? `${scopeLabel} spend` : "You spent"} about the same in ${aName} (${money(totalA)}) as in ${bName}${rangeNote}.`
+            : `${scopeLabel ? `${scopeLabel}: ` : "You spent "}${money(totalA)} in ${aName}${aIsPartial ? " so far" : ""}, ${money(Math.abs(diff))} ${diff > 0 ? "more" : "less"} (${pct(diffPct)}) than ${bName}${rangeNote}.${driverText}`,
         periodLabel: `${aName} vs ${bName}`,
         stats: [
           { label: aName, value: totalA, kind: "money" },
@@ -1134,26 +1200,41 @@ export function runAskQuery(query: AskQuery, ctx: AskContext, periodLabelOverrid
     }
 
     case "upcoming_bills": {
+      const start = addDays(todayIso, -1);
       const end = query.to || addDays(todayIso, 30);
-      const bills = ctx.recurringExpenses
-        .filter((s) => s.status === "active" && s.direction === "expense" && s.nextExpectedDate >= todayIso && s.nextExpectedDate <= end)
-        .sort((x, y) => x.nextExpectedDate.localeCompare(y.nextExpectedDate));
-      const total = round2(bills.reduce((s, b) => s + b.lastAmount, 0));
+      const expanded: Array<{ stream: (typeof ctx.recurringExpenses)[number]; date: string }> = [];
+      for (const s of ctx.recurringExpenses) {
+        if (s.status !== "active" || s.direction !== "expense") continue;
+        let d = s.nextExpectedDate;
+        const stepDays = s.cadence === "weekly" ? 7 : s.cadence === "biweekly" ? 14 : 0;
+        if (d >= start && d <= end) expanded.push({ stream: s, date: d });
+        if (stepDays > 0) {
+          let nextD = addDays(d, stepDays);
+          let guard = 0;
+          while (nextD <= end && guard < 12) {
+            if (nextD >= start) expanded.push({ stream: s, date: nextD });
+            nextD = addDays(nextD, stepDays);
+            guard += 1;
+          }
+        }
+      }
+      expanded.sort((x, y) => x.date.localeCompare(y.date));
+      const total = round2(expanded.reduce((s, item) => s + item.stream.lastAmount, 0));
       const days = daysBetween(todayIso, end);
       return emptyAnswer({
         intent: "upcoming_bills",
         title: "Upcoming bills",
-        summary: bills.length
-          ? `${bills.length} bill${bills.length === 1 ? "" : "s"} totaling ${money(total)} are due in the next ${days} days. Next up: ${bills[0].merchantName} (${money(bills[0].lastAmount)}) on ${shortDate(bills[0].nextExpectedDate)}.`
+        summary: expanded.length
+          ? `${expanded.length} bill${expanded.length === 1 ? "" : "s"} totaling ${money(total)} are due in the next ${days} days. Next up: ${expanded[0].stream.merchantName} (${money(expanded[0].stream.lastAmount)}) on ${shortDate(expanded[0].date)}.`
           : `No bills expected in the next ${days} days.`,
         periodLabel: `Next ${days} days`,
         stats: [
           { label: "Total due", value: total, kind: "money" },
-          { label: "Bills", value: bills.length, kind: "count" },
+          { label: "Bills", value: expanded.length, kind: "count" },
         ],
-        rows: bills.slice(0, limit).map((b) => ({
+        rows: expanded.slice(0, limit).map(({ stream: b, date }) => ({
           label: b.merchantName,
-          sublabel: `${shortDate(b.nextExpectedDate)} · ${b.accountName}`,
+          sublabel: `${shortDate(date)} · ${b.accountName}`,
           amount: round2(b.lastAmount),
         })),
         rowsTitle: "Due soon",
@@ -1166,7 +1247,7 @@ export function runAskQuery(query: AskQuery, ctx: AskContext, periodLabelOverrid
       return emptyAnswer({
         intent: "safe_to_spend",
         title: "Safe to spend",
-        summary: `After upcoming bills, card balances, goals, and budgets, you have ${money(s.safeToSpend)} free across all cash (${money(s.checkingSafeToSpend)} in Checking alone).`,
+        summary: `After upcoming bills, card balances, and goals, you have ${money(s.safeToSpend)} free across all cash (${money(s.checkingSafeToSpend)} in Checking alone).`,
         stats: [
           { label: "All cash free", value: round2(s.safeToSpend), kind: "money", tone: s.safeToSpend >= 0 ? "good" : "bad" },
           { label: "Checking free", value: round2(s.checkingSafeToSpend), kind: "money", tone: s.checkingSafeToSpend >= 0 ? "good" : "bad" },
@@ -1183,6 +1264,13 @@ export function runAskQuery(query: AskQuery, ctx: AskContext, periodLabelOverrid
       const target = addDays(todayIso, -30);
       const past = [...hist].reverse().find((h) => h.date <= target) ?? hist[0];
       const change = past ? round2(nw.netWorth - past.netWorth) : null;
+      const spanDays = past ? daysBetween(past.date, todayIso) : 0;
+      const changeLabel =
+        past && (spanDays >= 25 && spanDays <= 35)
+          ? "30-day change"
+          : past
+            ? `Since ${shortDate(past.date)}`
+            : "Change";
       return emptyAnswer({
         intent: "net_worth",
         title: "Net worth",
@@ -1192,7 +1280,7 @@ export function runAskQuery(query: AskQuery, ctx: AskContext, periodLabelOverrid
           { label: "Cash", value: round2(nw.liquidCash), kind: "money" },
           { label: "Investments", value: round2(nw.investments), kind: "money" },
           { label: "Debts", value: round2(nw.totalLiabilities), kind: "money" },
-          ...(change !== null ? [{ label: "30-day change", value: change, kind: "money" as const, tone: (change >= 0 ? "good" : "bad") as "good" | "bad" }] : []),
+          ...(change !== null ? [{ label: changeLabel, value: change, kind: "money" as const, tone: (change >= 0 ? "good" : "bad") as "good" | "bad" }] : []),
         ],
         followUps: ["How much is safe to spend?", "Income this month", "Where does my money go?"],
       });
@@ -1216,14 +1304,36 @@ export function runAskQuery(query: AskQuery, ctx: AskContext, periodLabelOverrid
           followUps: ["Where does my money go?"],
         });
       }
+      const pYm = prevMonthKey(ym);
+      const pFrom = `${pYm}-01`;
+      const pTo = lastDayOfMonth(pYm);
+      const prevHasData = txs.some((tx) => inRange(tx, pFrom, pTo));
+      const prevSpentBy = new Map<CategoryName, number>();
+      if (prevHasData) {
+        for (const tx of txs) {
+          if (!inRange(tx, pFrom, pTo)) continue;
+          for (const [c, d] of categoryDeltas(tx)) prevSpentBy.set(c, (prevSpentBy.get(c) ?? 0) + d);
+        }
+      }
       const rows = budgets
         .map((b) => {
           const spent = Math.max(0, spentBy.get(b.category) ?? 0);
-          return { label: b.category, amount: round2(spent), delta: round2(b.monthlyLimit - spent), sublabel: `of ${money(b.monthlyLimit)}` };
+          const rolloverAmt =
+            b.rollover && prevHasData
+              ? Math.max(0, b.monthlyLimit - Math.max(0, prevSpentBy.get(b.category) ?? 0))
+              : 0;
+          const limitVal = round2(b.monthlyLimit + rolloverAmt);
+          return {
+            label: b.category,
+            amount: round2(spent),
+            delta: round2(limitVal - spent),
+            limitVal,
+            sublabel: `of ${money(limitVal)}`,
+          };
         })
         .sort((x, y) => x.delta - y.delta);
       const over = rows.filter((r) => r.delta < 0);
-      const totalLimit = budgets.reduce((s, b) => s + b.monthlyLimit, 0);
+      const totalLimit = rows.reduce((s, r) => s + r.limitVal, 0);
       const totalSpent = rows.reduce((s, r) => s + r.amount, 0);
       const monthName = monthLabel(ym);
       return emptyAnswer({

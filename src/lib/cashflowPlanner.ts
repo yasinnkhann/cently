@@ -52,9 +52,20 @@ export function buildLiabilityDueStreams(
     if (amount <= 0) continue;
 
     const label = `${acc.name} Min Due`;
-    const accLower = acc.name.toLowerCase();
-    // Avoid duplicating a card autopay or lease stream that's already tracked explicitly
-    if (existingNames.some((n) => n.includes(accLower) || accLower.includes(n))) continue;
+    const accLower = acc.name.toLowerCase().trim();
+    const accTokens = accLower.split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
+    const hasLoanQualifier = /\b(auto|lease|mortgage|student|loan)\b/i.test(accLower);
+    // Avoid duplicating a card autopay or lease stream that's already tracked explicitly,
+    // without letting a short issuer name like "Chase" suppress "Chase Auto".
+    const alreadyTracked = existingNames.some((n) => {
+      if (n === accLower) return true;
+      const streamHasLoan = /\b(auto|lease|mortgage|student|loan)\b/i.test(n);
+      if (streamHasLoan !== hasLoanQualifier) return false;
+      if (acc.mask && n.includes(acc.mask)) return true;
+      const matchCount = accTokens.filter((tok) => new RegExp(`\\b${tok}\\b`).test(n)).length;
+      return accTokens.length >= 2 ? matchCount === accTokens.length : accTokens.length === 1 && matchCount === 1;
+    });
+    if (alreadyTracked) continue;
 
     extra.push({
       merchantKey: `liab_due_${acc.id}`,
@@ -217,7 +228,7 @@ function runPayoffSimulation(
   items: SimDebtItem[],
   strategy: "avalanche" | "snowball",
   extraMonthly: number
-): { months: number; totalInterest: number; results: DebtPayoffAccountResult[] } {
+): { months: number; neverPaidOff: boolean; totalInterest: number; results: DebtPayoffAccountResult[] } {
   const ordered = [...items].sort((a, b) => {
     if (strategy === "avalanche") {
       return b.apr - a.apr || a.balance - b.balance;
@@ -290,9 +301,11 @@ function runPayoffSimulation(
     }
   }
 
+  const anyUnpaid = state.some((d) => d.remaining > 0.005);
   const totalInterest = state.reduce((s, d) => s + d.interestPaid, 0);
   return {
     months: month,
+    neverPaidOff: anyUnpaid,
     totalInterest: Number(totalInterest.toFixed(2)),
     results: state.map((d) => ({
       accountId: d.accountId,
@@ -302,6 +315,7 @@ function runPayoffSimulation(
       minimumPayment: Number(d.minimumPayment.toFixed(2)),
       payoffMonth: d.payoffMonth,
       totalInterest: Number(d.interestPaid.toFixed(2)),
+      ...(d.remaining > 0.005 ? { neverPaidOff: true } : {}),
     })),
   };
 }
@@ -380,6 +394,7 @@ export function computeDebtPayoffPlan(input: {
     baselineInterest: baseline.totalInterest,
     interestSaved: Number(Math.max(0, baseline.totalInterest - simulated.totalInterest).toFixed(2)),
     monthsSaved: Math.max(0, baseline.months - simulated.months),
+    ...(simulated.neverPaidOff ? { neverPaidOff: true } : {}),
     accounts: simulated.results,
   };
 }
@@ -555,6 +570,18 @@ export function simulateWhatIfScenario(input: WhatIfScenarioInput): WhatIfScenar
           "monthly"
         )
       );
+    } else if (effectiveSpendDelta < 0) {
+      hypIncome.push(
+        createSyntheticMonthlyStream(
+          "whatif_spend_cut",
+          "What-If Savings",
+          "income",
+          "Income",
+          Math.abs(effectiveSpendDelta),
+          input.todayIso,
+          "monthly"
+        )
+      );
     }
     if (incDelta > 0) {
       hypIncome.push(
@@ -564,6 +591,18 @@ export function simulateWhatIfScenario(input: WhatIfScenarioInput): WhatIfScenar
           "income",
           "Income",
           incDelta,
+          input.todayIso,
+          "monthly"
+        )
+      );
+    } else if (incDelta < 0) {
+      hypExpenses.push(
+        createSyntheticMonthlyStream(
+          "whatif_income_cut",
+          "What-If Income Cut",
+          "expense",
+          "Personal",
+          Math.abs(incDelta),
           input.todayIso,
           "monthly"
         )
@@ -671,14 +710,17 @@ export function simulateWhatIfScenario(input: WhatIfScenarioInput): WhatIfScenar
   const afterEssentialsMonths =
     afterAvgNeeds > 0 ? Number(Math.min(999, afterLiquidCash / afterAvgNeeds).toFixed(1)) : 0;
 
-  // Compute lost annual HYSA interest if pulling from savings
-  const savingsAccs = input.accounts.filter(
-    (a) => !a.hidden && a.type === "depository" && (a.subtype ?? "").toLowerCase().includes("saving")
-  );
+  // Compute lost annual HYSA interest if pulling from savings (balance-weighted across savings/MM/CD)
+  const savingsAccs = input.accounts.filter((a) => {
+    if (a.hidden || a.type !== "depository") return false;
+    const sub = (a.subtype ?? "").toLowerCase();
+    return sub.includes("saving") || sub.includes("money market") || sub === "cd" || sub.includes("hysa");
+  });
+  const totalSavingsBal = savingsAccs.reduce((s, a) => s + Math.max(0, a.currentBalance), 0);
   const avgSavingsApy =
-    savingsAccs.length > 0
-      ? savingsAccs.reduce((s, a) => s + (a.apy ?? 4.0), 0) / savingsAccs.length
-      : 4.0;
+    totalSavingsBal > 0
+      ? savingsAccs.reduce((s, a) => s + Math.max(0, a.currentBalance) * (a.apy ?? 4.2), 0) / totalSavingsBal
+      : 4.2;
   const lostAnnualInterest =
     paymentMethod === "savings" && oneTime > 0
       ? Number((oneTime * (avgSavingsApy / 100)).toFixed(2))

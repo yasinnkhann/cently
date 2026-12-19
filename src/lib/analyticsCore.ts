@@ -327,11 +327,22 @@ export function computeAnalytics(input: {
     budgetMap.set(b.category, b);
   }
 
-  const trailing3Months = new Set<string>([
-    selectedMonth,
-    prevKey,
-    getPreviousMonthKey(prevKey),
-  ]);
+  const currentCalMonth = getLocalIsoDate().slice(0, 7);
+  const prior1 = prevKey;
+  const prior2 = getPreviousMonthKey(prior1);
+  const prior3 = getPreviousMonthKey(prior2);
+  const hasCompletedPriorSpend =
+    selectedMonth === currentCalMonth &&
+    transactions.some(
+      (t) =>
+        !t.isTransfer &&
+        !t.isExcluded &&
+        t.amount > 0 &&
+        (t.date.startsWith(prior1) || t.date.startsWith(prior2) || t.date.startsWith(prior3))
+    );
+  const trailing3Months = hasCompletedPriorSpend
+    ? new Set<string>([prior1, prior2, prior3])
+    : new Set<string>([selectedMonth, prior1, prior2]);
   const trailingMonthsWithSpend = new Set<string>();
   const trailingCatSum = new Map<CategoryName, number>();
 
@@ -478,7 +489,7 @@ export function computeTagSummaries(
 
     const delta =
       tx.amount > 0
-        ? tx.amount
+        ? getEffectiveExpenseAmount(tx)
         : tx.offsetCategory
           ? -Math.abs(tx.amount)
           : 0;
@@ -517,12 +528,16 @@ export function computeMerchantInsights(
   >();
 
   for (const tx of transactions) {
-    if (tx.isTransfer || tx.isExcluded || tx.amount <= 0) continue;
+    if (tx.isTransfer || tx.isExcluded) continue;
+    const isRefund = tx.amount < 0 && Boolean(tx.offsetCategory);
+    if (tx.amount <= 0 && !isRefund) continue;
+
+    const delta = isRefund ? -Math.abs(tx.amount) : getEffectiveExpenseAmount(tx);
     const key = tx.normalizedMerchant || "unknown";
     const ym = tx.date.slice(0, 7);
     const cur = map.get(key) ?? {
       merchantName: tx.merchantName || tx.name,
-      category: (tx.userCategory ?? tx.category) as CategoryName,
+      category: (tx.offsetCategory ?? tx.userCategory ?? tx.category) as CategoryName,
       totalSpent: 0,
       count: 0,
       firstDate: tx.date,
@@ -530,32 +545,36 @@ export function computeMerchantInsights(
       monthly: new Map<string, number>(),
     };
 
-    cur.totalSpent += tx.amount;
-    cur.count += 1;
+    cur.totalSpent += delta;
+    if (!isRefund) cur.count += 1;
     if (tx.date < cur.firstDate) cur.firstDate = tx.date;
     if (tx.date > cur.lastDate) {
       cur.lastDate = tx.date;
       cur.merchantName = tx.merchantName || tx.name;
-      cur.category = (tx.userCategory ?? tx.category) as CategoryName;
+      if (!isRefund) cur.category = (tx.userCategory ?? tx.category) as CategoryName;
     }
-    cur.monthly.set(ym, (cur.monthly.get(ym) ?? 0) + tx.amount);
+    cur.monthly.set(ym, (cur.monthly.get(ym) ?? 0) + delta);
     map.set(key, cur);
   }
 
   return Array.from(map.entries())
-    .map(([merchantKey, v]) => ({
-      merchantKey,
-      merchantName: v.merchantName,
-      category: v.category,
-      totalSpent: Number(v.totalSpent.toFixed(2)),
-      transactionCount: v.count,
-      averageAmount: Number((v.totalSpent / Math.max(1, v.count)).toFixed(2)),
-      firstDate: v.firstDate,
-      lastDate: v.lastDate,
-      monthlySeries: Array.from(v.monthly.entries())
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([month, spent]) => ({ month, spent: Number(spent.toFixed(2)) })),
-    }))
+    .filter(([, v]) => v.totalSpent > 0.005 || v.count > 0)
+    .map(([merchantKey, v]) => {
+      const clampedTotal = Math.max(0, v.totalSpent);
+      return {
+        merchantKey,
+        merchantName: v.merchantName,
+        category: v.category,
+        totalSpent: Number(clampedTotal.toFixed(2)),
+        transactionCount: v.count,
+        averageAmount: Number((clampedTotal / Math.max(1, v.count)).toFixed(2)),
+        firstDate: v.firstDate,
+        lastDate: v.lastDate,
+        monthlySeries: Array.from(v.monthly.entries())
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([month, spent]) => ({ month, spent: Number(Math.max(0, spent).toFixed(2)) })),
+      };
+    })
     .sort((a, b) => b.totalSpent - a.totalSpent)
     .slice(0, 60);
 }
@@ -598,6 +617,15 @@ export function computeAnnualReports(
             tx.offsetCategory,
             (catTotals.get(tx.offsetCategory) ?? 0) - Math.abs(tx.amount)
           );
+          const mk = tx.normalizedMerchant || "unknown";
+          const mrec = merchTotals.get(mk) ?? {
+            name: tx.merchantName || tx.name,
+            category: tx.offsetCategory as CategoryName,
+            spent: 0,
+            count: 0,
+          };
+          mrec.spent -= Math.abs(tx.amount);
+          merchTotals.set(mk, mrec);
         } else {
           totalIncome += Math.abs(tx.amount);
           mb.income += Math.abs(tx.amount);
@@ -673,15 +701,19 @@ export function computeAnnualReports(
       .sort((a, b) => b.spent - a.spent);
 
     const topMerchants = Array.from(merchTotals.entries())
-      .map(([merchantKey, m]) => ({
-        merchantKey,
-        merchantName: m.name,
-        category: m.category,
-        spent: Number(m.spent.toFixed(2)),
-        count: m.count,
-        avgTicket: Number((m.spent / Math.max(1, m.count)).toFixed(2)),
-        pct: clampedSpend > 0 ? Number(((m.spent / clampedSpend) * 100).toFixed(1)) : 0,
-      }))
+      .map(([merchantKey, m]) => {
+        const spent = Math.max(0, m.spent);
+        return {
+          merchantKey,
+          merchantName: m.name,
+          category: m.category,
+          spent: Number(spent.toFixed(2)),
+          count: m.count,
+          avgTicket: Number((spent / Math.max(1, m.count)).toFixed(2)),
+          pct: clampedSpend > 0 ? Number(((spent / clampedSpend) * 100).toFixed(1)) : 0,
+        };
+      })
+      .filter((m) => m.spent > 0)
       .sort((a, b) => b.spent - a.spent)
       .slice(0, 15);
 
@@ -716,11 +748,33 @@ export function computeSafeToSpend(input: {
   goals: FinancialGoalRecord[];
 }): SafeToSpendSummary {
   const upcomingBills30d = Number(
-    input.upcomingBills.reduce((sum, b) => sum + b.lastAmount, 0).toFixed(2)
+    input.upcomingBills
+      .reduce((sum, b) => {
+        const startOffset = Math.max(0, b.daysUntilNext);
+        if (startOffset > 30) return sum;
+        let hits = 1;
+        if (b.cadence === "weekly") {
+          hits = Math.floor((30 - startOffset) / 7) + 1;
+        } else if (b.cadence === "biweekly") {
+          hits = Math.floor((30 - startOffset) / 14) + 1;
+        }
+        return sum + b.lastAmount * hits;
+      }, 0)
+      .toFixed(2)
+  );
+  const creditAccIds = new Set(
+    (input.accounts ?? []).filter((a) => a.type === "credit").map((a) => a.id)
   );
   const monthlyGoalSavings = Number(
     input.goals
-      .filter((g) => g.remainingAmount > 0 && g.monthlyContribution > 0)
+      .filter((g) => {
+        if (g.remainingAmount <= 0 || g.monthlyContribution <= 0) return false;
+        // Credit card debt balances are already subtracted in creditCardDebt
+        if (g.type === "debt_payoff" && g.linkedAccountId && creditAccIds.has(g.linkedAccountId)) {
+          return false;
+        }
+        return true;
+      })
       .reduce((sum, g) => sum + g.monthlyContribution, 0)
       .toFixed(2)
   );
@@ -1206,25 +1260,28 @@ export function computeSmartAlerts(input: {
     });
   }
 
-  const POOLED_P2P = new Set(["apple cash", "apple cash sent", "venmo", "cash app", "paypal"]);
-  const monthExpenses = input.transactions
-    .filter((t) => t.date.startsWith(input.selectedMonth) && !t.isTransfer && !t.isExcluded && t.amount >= 5)
+  const POOLED_P2P = new Set(["apple cash", "apple cash sent", "venmo", "cash app", "paypal", "zelle"]);
+  const allActiveExpenses = input.transactions
+    .filter((t) => !t.isTransfer && !t.isExcluded && t.amount >= 5)
     .sort((a, b) => a.date.localeCompare(b.date));
+  const monthExpenses = allActiveExpenses.filter((t) => t.date.startsWith(input.selectedMonth));
 
   const seenDup = new Set<string>();
-  for (let i = 0; i < monthExpenses.length; i++) {
-    const a = monthExpenses[i];
+  for (let i = 0; i < allActiveExpenses.length; i++) {
+    const a = allActiveExpenses[i];
     if (POOLED_P2P.has(a.normalizedMerchant)) continue;
-    for (let j = i + 1; j < monthExpenses.length; j++) {
-      const b = monthExpenses[j];
-      const dayDiff = Math.abs(Number(b.date.slice(8, 10)) - Number(a.date.slice(8, 10)));
+    for (let j = i + 1; j < allActiveExpenses.length; j++) {
+      const b = allActiveExpenses[j];
+      const dayDiff = dayDistanceIso(a.date, b.date);
       if (dayDiff > 2) break;
+      if (!a.date.startsWith(input.selectedMonth) && !b.date.startsWith(input.selectedMonth)) continue;
+      const dupKey = `${a.normalizedMerchant}:${a.amount.toFixed(2)}`;
       if (
         a.normalizedMerchant === b.normalizedMerchant &&
         Math.abs(a.amount - b.amount) < 0.01 &&
-        !seenDup.has(a.normalizedMerchant)
+        !seenDup.has(dupKey)
       ) {
-        seenDup.add(a.normalizedMerchant);
+        seenDup.add(dupKey);
         alerts.push({
           id: `dup-${a.id}`,
           severity: "warning",
@@ -1239,14 +1296,16 @@ export function computeSmartAlerts(input: {
   }
 
   const threshold = input.largeTxThreshold ?? 500;
-  const largeDiscretionary = monthExpenses.find(
-    (t) =>
-      t.amount >= threshold &&
-      t.category !== "Housing" &&
-      t.category !== "Loans & Debt" &&
-      t.category !== "P2P & Sent" &&
-      t.category !== "Utilities"
-  );
+  const largeDiscretionary = monthExpenses
+    .filter(
+      (t) =>
+        t.amount >= threshold &&
+        t.category !== "Housing" &&
+        t.category !== "Loans & Debt" &&
+        t.category !== "P2P & Sent" &&
+        t.category !== "Utilities"
+    )
+    .sort((a, b) => b.amount - a.amount || b.date.localeCompare(a.date))[0];
   if (largeDiscretionary) {
     alerts.push({
       id: `large-${largeDiscretionary.id}`,
@@ -1382,7 +1441,14 @@ export function computeSmartAlerts(input: {
     }
   }
 
-  return alerts.slice(0, 8);
+  const SEVERITY_RANK: Record<SmartAlertRecord["severity"], number> = {
+    danger: 0,
+    warning: 1,
+    info: 2,
+  };
+  return alerts
+    .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
+    .slice(0, 8);
 }
 
 const CASH_EQUIVALENT_TICKERS = new Set([
@@ -1427,7 +1493,10 @@ export function getRothAnnualLimit(
 export function classifyTaxBucket(account: Pick<AccountRecord, "subtype" | "name">): TaxBucketKind {
   const combined = `${account.subtype ?? ""} ${account.name}`.toLowerCase();
   if (/\broth\b/.test(combined)) return "tax_free";
-  if (/\b(ira|401k|401\(k\)|403b|457b|sep|simple|pension|annuity|retirement)\b/.test(combined)) {
+  if (
+    /\b(ira|401k|403b|457b|tsp|sep|simple|pension|annuity|retirement|rollover)\b/.test(combined) ||
+    /\b(401|403|457)\s*\([kb]\)/i.test(combined)
+  ) {
     return "tax_deferred";
   }
   return "taxable";
@@ -1499,7 +1568,9 @@ function getInvestmentTxContributionDelta(itx: InvestmentTransactionRecord): num
   if (
     (t === "cash" || t === "transfer") &&
     itx.amount < 0 &&
-    !/\b(dividend|interest|reinvest|split|merger|journal|spin|rebate)\b/i.test(nm)
+    !/\b(dividend|interest|reinvest|split|merger|journal|spin|rebate|rollover|conversion|roth\s*conv|acats|in[- ]?kind|recharacteriz\w*|internal\s*transfer|transfer\s*(?:from|in))\b/i.test(
+      `${sub} ${nm}`
+    )
   ) {
     return Math.abs(itx.amount);
   }
@@ -1606,7 +1677,7 @@ export function extractDeduplicatedContributions(input: {
     const matched = syncedBuckets.some(
       (s) =>
         Math.abs(s.absAmt - tx.amount) <= 1.0 &&
-        dayDistanceIso(s.date, tx.date) <= 5 &&
+        dayDistanceIso(s.date, tx.date) <= 7 &&
         (bucket === "tax_free" ? s.bucket === "tax_free" : true)
     );
     if (matched) continue;

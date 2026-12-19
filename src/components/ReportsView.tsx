@@ -119,7 +119,6 @@ export default function ReportsView({
   const activeTaxPrep = useMemo(
     () =>
       taxPrep.find((t) => String(t.taxYear) === String(report?.year ?? selectedYear)) ??
-      taxPrep[0] ??
       null,
     [taxPrep, report, selectedYear]
   );

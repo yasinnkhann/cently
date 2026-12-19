@@ -336,6 +336,7 @@ export interface DebtPayoffAccountResult {
   minimumPayment: number;
   payoffMonth: number;
   totalInterest: number;
+  neverPaidOff?: boolean;
 }
 
 export interface DebtPayoffPlan {
@@ -350,6 +351,7 @@ export interface DebtPayoffPlan {
   baselineInterest: number;
   interestSaved: number;
   monthsSaved: number;
+  neverPaidOff?: boolean;
   accounts: DebtPayoffAccountResult[];
 }
 

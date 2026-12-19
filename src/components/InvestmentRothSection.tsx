@@ -290,12 +290,24 @@ export default function InvestmentRothSection({
   const handleSaveSimDefaults = async () => {
     setSavingSettings(true);
     try {
+      const parsedReturn = simReturnPct.trim() === "" ? 8 : Number(simReturnPct);
+      const parsedYears = simYears.trim() === "" ? 25 : Number(simYears);
+      if (!Number.isFinite(parsedReturn) || parsedReturn < 0 || parsedReturn > 20) {
+        onNotify("Expected return must be between 0% and 20%.", "error");
+        setSavingSettings(false);
+        return;
+      }
+      if (!Number.isFinite(parsedYears) || parsedYears < 1 || parsedYears > 60) {
+        onNotify("Years to retirement must be between 1 and 60.", "error");
+        setSavingSettings(false);
+        return;
+      }
       const res = await fetch("/api/roth", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          expectedReturnPct: Number(simReturnPct) || 8,
-          yearsToRetirement: Math.round(Number(simYears) || 25),
+          expectedReturnPct: parsedReturn,
+          yearsToRetirement: Math.round(parsedYears),
         }),
       });
       if (!res.ok) throw new Error("Failed to save simulator defaults");
@@ -1090,7 +1102,7 @@ export default function InvestmentRothSection({
               <input
                 type="number"
                 required
-                min="1"
+                min="0.01"
                 step="0.01"
                 placeholder="500"
                 value={addAmount}
@@ -1220,11 +1232,13 @@ export default function InvestmentRothSection({
                       const effectiveTaxYear = tx.taxYear ?? Number(tx.date.slice(0, 4));
                       const txMonth = Number(tx.date.slice(5, 7));
                       const txDay = Number(tx.date.slice(8, 10));
+                      const txYearNum = Number(tx.date.slice(0, 4));
                       const canReassignTaxYear =
                         isRoth &&
                         isContribution &&
-                        (txMonth < 4 || (txMonth === 4 && txDay <= 15) || tx.taxYear !== null);
-                      const txYearNum = Number(tx.date.slice(0, 4));
+                        (txMonth < 4 ||
+                          (txMonth === 4 && txDay <= 15) ||
+                          (tx.taxYear !== null && tx.taxYear !== txYearNum));
                       const cleanLabel = formatInvestmentTxLabel(tx);
 
                       return (

@@ -93,7 +93,7 @@ export async function PATCH(request: Request) {
     const db = await getDb();
     const existingRes = await db.execute({
       sql: `
-        SELECT s.id, s.transaction_id, t.name AS tx_name, t.merchant_name
+        SELECT s.id, s.transaction_id, s.settled_tx_id, t.name AS tx_name, t.merchant_name
         FROM shared_ious s
         JOIN transactions t ON t.id = s.transaction_id
         WHERE s.id = ?
@@ -108,18 +108,50 @@ export async function PATCH(request: Request) {
     const now = Date.now();
 
     if (action === "reopen") {
-      await db.execute({
-        sql: "UPDATE shared_ious SET status = 'open', settled_tx_id = NULL, updated_at = ? WHERE id = ?",
-        args: [now, id],
-      });
+      const prevSettledTxId = existing.settled_tx_id ? String(existing.settled_tx_id) : null;
+      const stmts = [
+        {
+          sql: "UPDATE shared_ious SET status = 'open', settled_tx_id = NULL, updated_at = ? WHERE id = ?",
+          args: [now, id],
+        },
+        ...(prevSettledTxId
+          ? [
+              {
+                sql: `
+                  UPDATE transactions
+                  SET category = 'Income',
+                      user_category = NULL,
+                      is_transfer = 0,
+                      notes = CASE WHEN notes LIKE 'Settled IOU:%' THEN NULL ELSE notes END,
+                      updated_at = ?
+                  WHERE id = ? AND user_category = 'Transfer' AND is_transfer = 1
+                `,
+                args: [now, prevSettledTxId],
+              },
+            ]
+          : []),
+      ];
+      await db.batch(stmts, "write");
       return NextResponse.json({ ok: true, status: "open" });
     }
 
     let settledTxId: string | null = null;
     if (body.settledTxId) {
+      const candidateId = String(body.settledTxId);
+      const reuseCheck = await db.execute({
+        sql: "SELECT id FROM shared_ious WHERE settled_tx_id = ? AND id != ?",
+        args: [candidateId, id],
+      });
+      if (reuseCheck.rows.length > 0) {
+        return NextResponse.json(
+          { error: "That deposit is already linked to another settled IOU." },
+          { status: 409 }
+        );
+      }
+
       const sRes = await db.execute({
         sql: "SELECT id, amount, notes FROM transactions WHERE id = ?",
-        args: [String(body.settledTxId)],
+        args: [candidateId],
       });
       if (sRes.rows.length === 0) {
         return NextResponse.json({ error: "Settlement deposit not found" }, { status: 404 });
@@ -173,16 +205,45 @@ export async function DELETE(request: Request) {
     }
 
     const db = await getDb();
-    const res = id
-      ? await db.execute({ sql: "DELETE FROM shared_ious WHERE id = ?", args: [id] })
+    const lookupRes = id
+      ? await db.execute({ sql: "SELECT id, settled_tx_id FROM shared_ious WHERE id = ?", args: [id] })
       : await db.execute({
-          sql: "DELETE FROM shared_ious WHERE transaction_id = ?",
+          sql: "SELECT id, settled_tx_id FROM shared_ious WHERE transaction_id = ?",
           args: [transactionId!],
         });
 
-    if (res.rowsAffected === 0) {
+    if (lookupRes.rows.length === 0) {
       return NextResponse.json({ error: "Shared IOU not found" }, { status: 404 });
     }
+
+    const targetIouId = String(lookupRes.rows[0].id);
+    const prevSettledTxId = lookupRes.rows[0].settled_tx_id
+      ? String(lookupRes.rows[0].settled_tx_id)
+      : null;
+    const now = Date.now();
+
+    await db.batch(
+      [
+        { sql: "DELETE FROM shared_ious WHERE id = ?", args: [targetIouId] },
+        ...(prevSettledTxId
+          ? [
+              {
+                sql: `
+                  UPDATE transactions
+                  SET category = 'Income',
+                      user_category = NULL,
+                      is_transfer = 0,
+                      notes = CASE WHEN notes LIKE 'Settled IOU:%' THEN NULL ELSE notes END,
+                      updated_at = ?
+                  WHERE id = ? AND user_category = 'Transfer' AND is_transfer = 1
+                `,
+                args: [now, prevSettledTxId],
+              },
+            ]
+          : []),
+      ],
+      "write"
+    );
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json(

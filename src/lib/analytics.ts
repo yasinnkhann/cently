@@ -398,11 +398,19 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
   }));
 
   const rothRow = rothSettingsRes.rows[0];
+  const rothReturnRaw = rothRow?.expected_return_pct;
+  const rothYearsRaw = rothRow?.years_to_retirement;
   const rothSettings: RothSettingsRecord = {
     isCatchUp50: rothRow ? Number(rothRow.is_catch_up_50) === 1 : false,
     priorContributionsBasis: rothRow ? Number(rothRow.prior_contributions_basis) || 0 : 0,
-    expectedReturnPct: rothRow ? Number(rothRow.expected_return_pct) || 8 : 8,
-    yearsToRetirement: rothRow ? Math.round(Number(rothRow.years_to_retirement)) || 25 : 25,
+    expectedReturnPct:
+      rothReturnRaw !== null && rothReturnRaw !== undefined && Number.isFinite(Number(rothReturnRaw))
+        ? Number(rothReturnRaw)
+        : 8,
+    yearsToRetirement:
+      rothYearsRaw !== null && rothYearsRaw !== undefined && Number.isFinite(Number(rothYearsRaw)) && Number(rothYearsRaw) > 0
+        ? Math.round(Number(rothYearsRaw))
+        : 25,
     updatedAt: rothRow ? Number(rothRow.updated_at) || 0 : 0,
   };
 

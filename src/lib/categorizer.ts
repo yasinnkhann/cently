@@ -133,11 +133,11 @@ const KEYWORD_CATEGORY_MAP: Array<{ pattern: RegExp; category: CategoryName }> =
       /\b(sallie\s*mae|nelnet|mohela|aidvantage|navient|edfinancial|student\s*loan|sofi\s*loan|dept\s*of\s*ed|honda\s*(?:pmt|financial)|toyota\s*financial|lexus\s*financial|ally\s*auto|ford\s*credit|gm\s*financial|chase\s*auto|tesla\s*finance|subaru\s*motors|bmw\s*(?:fs|financial)|mercedes\s*benz\s*financial|hyundai\s*motor\s*finance|kia\s*motors\s*finance|auto\s*loan|car\s*lease|lease\s*pmt)\b/i,
     category: "Loans & Debt",
   },
-  { pattern: /\b(trader\s*joe|whole\s*foods|kroger|safeway|publix|aldi|wegmans|costco(?!\s*gas)|sprouts|ralphs|vons|heb|instacart|grocery|groceries|supermarket|market)\b/i, category: "Groceries" },
-  { pattern: /\b(chipotle|sweetgreen|starbucks|blue\s*bottle|philz|mcdonald|chick-fil-a|in-n-out|shake\s*shack|dunkin|wendy'?s|taco\s*bell|panda\s*express|doordash|uber\s*eats|grubhub|cava|panera|cafe|coffee|bakery|pizza|sushi|taco|burger|restaurant|bistro|bar|grill|diner|dinner|lunch)\b/i, category: "Dining" },
+  { pattern: /\b(trader\s*joe|whole\s*foods|kroger|safeway|publix|aldi|wegmans|costco(?!\s*gas)|sprouts|ralphs|vons|heb|instacart|grocery|groceries|supermarket|farmers\s*market)\b/i, category: "Groceries" },
+  { pattern: /\b(chipotle|sweetgreen|starbucks|blue\s*bottle|philz|mcdonald|chick-fil-a|in-n-out|shake\s*shack|dunkin|wendy'?s|taco\s*bell|panda\s*express|doordash|uber\s*eats|grubhub|cava|panera|boston\s*market|cafe|coffee|bakery|pizza|sushi|taco|burger|restaurant|bistro|bar|grill|diner|dinner|lunch)\b/i, category: "Dining" },
   { pattern: /\b(uber(?!\s*eats)|lyft|waymo|shell|chevron|exxon|mobil|arco|bp\b|costco\s*gas|gas\s*station|fuel|parking|parkmobile|spothero|mta|bart|caltrain|clipper|metro|toll|fastrak|ezpass|autozone|jiffy\s*lube|geico|progressive|state\s*farm|aaa\b)\b/i, category: "Transportation" },
   { pattern: /\b(pg&e|coned|edison|water\s*district|electric|gas\s*co|sewer|trash|waste\s*mgmt|xfinity|comcast|spectrum|att|at&t|verizon|t-mobile|mint\s*mobile|sonic\s*fiber|lemonade\s*ins|insurance)\b/i, category: "Utilities" },
-  { pattern: /\b(amazon(?!\s*prime)|amzn|target|walmart|best\s*buy|apple\s*store|ikea|home\s*depot|lowe'?s|nike|uniqlo|zara|nordstrom|sephora|etsy|ebay|rei\b|lululemon)\b/i, category: "Shopping" },
+  { pattern: /\b(amazon(?!\s*prime)|amzn|target|walmart|best\s*buy|apple\s*store|ikea|home\s*depot|lowe'?s|nike|uniqlo|zara|nordstrom|sephora|etsy|ebay|rei\b|lululemon|world\s*market)\b/i, category: "Shopping" },
   { pattern: /\b(cvs|walgreens|rite\s*aid|pharmacy|kaiser|one\s*medical|dental|dentist|optometry|hospital|clinic|quest\s*diag|labcorp|therapy|doctor)\b/i, category: "Health" },
   { pattern: /\b(amc\b|regal\b|ticketmaster|stubhub|steam\b|playstation|nintendo|xbox|bowling|concert|museum|cinema|golf)\b/i, category: "Entertainment" },
   { pattern: /\b(united|delta|american\s*air|southwest|jetblue|alaska\s*air|airbnb|marriott|hilton|hyatt|expedia|booking\.com|hotel|hertz|avis|turo|flight)\b/i, category: "Travel" },
@@ -246,17 +246,19 @@ export function categorizeTransaction(input: {
   }
 
   // 2. Detect internal transfers & credit card bill payments (critical for accurate Gain/Loss!)
-  const isBankOrBrokerageTransfer =
-    /\b(schwab|fidelity|fid\s*bkg|vanguard|chase|bank\s*of\s*america|wells\s*fargo|capital\s*one|citi\s*bank|ally\s*bank|marcus|wealthfront|betterment|robinhood|coinbase|etrade|merrill|savings|checking)\b/i.test(
-      text
-    );
-
-  const isP2P =
-    !isBankOrBrokerageTransfer &&
+  const isExplicitP2pApp =
     /\b(venmo|zelle|cash\s*app|apple\s*cash)\b/i.test(text) &&
     !/\b(cashout|cash\s*out|standard\s*transfer|instant\s*transfer|bank\s*transfer|add\s*money|reload)\b/i.test(
       text
     );
+
+  const isBankOrBrokerageTransfer =
+    !isExplicitP2pApp &&
+    /\b(schwab|fidelity|fid\s*bkg|vanguard|chase|bank\s*of\s*america|wells\s*fargo|capital\s*one|citi\s*bank|ally\s*bank|marcus|wealthfront|betterment|robinhood|coinbase|etrade|merrill|savings|checking)\b/i.test(
+      text
+    );
+
+  const isP2P = !isBankOrBrokerageTransfer && isExplicitP2pApp;
 
   if (
     primary === "TRANSFER_IN" ||

@@ -81,18 +81,40 @@ export async function DELETE(request: Request) {
 
     const db = await getDb();
     const now = Date.now();
-    // Gracefully reassign existing transactions/splits to Other before deleting the custom category
-    await db.execute({
-      sql: "UPDATE transactions SET category = 'Other', user_category = CASE WHEN user_category = ? THEN 'Other' ELSE user_category END, updated_at = ? WHERE category = ? OR user_category = ?",
-      args: [name, now, name, name],
-    });
-    await db.execute({
-      sql: "UPDATE transaction_splits SET category = 'Other' WHERE category = ?",
-      args: [name],
-    });
-    await db.execute({ sql: "DELETE FROM budgets WHERE category = ?", args: [name] });
-    await db.execute({ sql: "DELETE FROM category_rules WHERE category = ?", args: [name] });
-    await db.execute({ sql: "DELETE FROM custom_categories WHERE name = ?", args: [name] });
+    // Atomically reassign existing references (case-insensitive) before deleting the custom category
+    await db.batch(
+      [
+        {
+          sql: `
+            UPDATE transactions
+            SET category = CASE WHEN lower(category) = lower(?) THEN 'Other' ELSE category END,
+                user_category = CASE WHEN lower(COALESCE(user_category, '')) = lower(?) THEN 'Other' ELSE user_category END,
+                offset_category = CASE WHEN lower(COALESCE(offset_category, '')) = lower(?) THEN NULL ELSE offset_category END,
+                updated_at = ?
+            WHERE lower(category) = lower(?)
+               OR lower(COALESCE(user_category, '')) = lower(?)
+               OR lower(COALESCE(offset_category, '')) = lower(?)
+          `,
+          args: [name, name, name, now, name, name, name],
+        },
+        {
+          sql: "UPDATE transaction_splits SET category = 'Other' WHERE lower(category) = lower(?)",
+          args: [name],
+        },
+        {
+          sql: "UPDATE manual_recurring SET category = 'Other', updated_at = ? WHERE lower(category) = lower(?)",
+          args: [now, name],
+        },
+        {
+          sql: "UPDATE recurring_overrides SET custom_category = NULL, updated_at = ? WHERE lower(COALESCE(custom_category, '')) = lower(?)",
+          args: [now, name],
+        },
+        { sql: "DELETE FROM budgets WHERE lower(category) = lower(?)", args: [name] },
+        { sql: "DELETE FROM category_rules WHERE lower(category) = lower(?)", args: [name] },
+        { sql: "DELETE FROM custom_categories WHERE lower(name) = lower(?)", args: [name] },
+      ],
+      "write"
+    );
 
     return NextResponse.json({ ok: true });
   } catch (err) {

@@ -80,25 +80,28 @@ export async function POST(request: Request) {
     const validSet = await getValidExpenseCategories();
     const db = await getDb();
     const now = Date.now();
-    let saved = 0;
-
+    const stmts = [];
     for (const item of items) {
       const cat = item.category?.trim();
       const limit = Number(item.monthlyLimit);
       if (!cat || !validSet.has(cat) || !Number.isFinite(limit) || limit <= 0) continue;
 
-      await db.execute({
+      stmts.push({
         sql: `
           INSERT INTO budgets (category, monthly_limit, rollover, updated_at)
           VALUES (?, ?, ?, ?)
           ON CONFLICT(category) DO UPDATE SET
             monthly_limit = excluded.monthly_limit,
+            rollover = excluded.rollover,
             updated_at = excluded.updated_at
         `,
         args: [cat, Number(limit.toFixed(2)), item.rollover ? 1 : 0, now],
       });
-      saved += 1;
     }
+    if (stmts.length > 0) {
+      await db.batch(stmts, "write");
+    }
+    const saved = stmts.length;
 
     return NextResponse.json({ ok: true, saved });
   } catch (err) {

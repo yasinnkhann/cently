@@ -92,10 +92,11 @@ export async function GET(request: Request) {
         sql: `
           SELECT COUNT(*) AS total,
                  SUM(CASE WHEN t.is_transfer = 0 AND t.is_excluded = 0 AND t.amount < 0 AND t.offset_category IS NULL THEN -t.amount ELSE 0 END) AS inc,
-                 SUM(CASE WHEN t.is_transfer = 0 AND t.is_excluded = 0 AND t.amount > 0 THEN t.amount
+                 SUM(CASE WHEN t.is_transfer = 0 AND t.is_excluded = 0 AND t.amount > 0 THEN MAX(0, t.amount - COALESCE(iou.owed_amount, 0))
                           WHEN t.is_transfer = 0 AND t.is_excluded = 0 AND t.amount < 0 AND t.offset_category IS NOT NULL THEN t.amount
                           ELSE 0 END) AS exp
           FROM transactions t
+          LEFT JOIN shared_ious iou ON iou.transaction_id = t.id
           ${whereSql}
         `,
         args,
@@ -107,10 +108,13 @@ export async function GET(request: Request) {
                  t.name, t.merchant_name, t.normalized_merchant, t.amount, t.iso_currency_code,
                  t.category, t.plaid_primary_category, t.plaid_detailed_category,
                  t.pending, t.is_transfer, t.is_excluded, t.user_category, t.offset_category,
-                 t.tags, t.notes, t.source
+                 t.tags, t.notes, t.source,
+                 iou.id AS iou_id, iou.owed_amount AS iou_owed_amount, iou.person_name AS iou_person_name,
+                 iou.status AS iou_status, iou.settled_tx_id AS iou_settled_tx_id, iou.notes AS iou_notes
           FROM transactions t
           JOIN accounts a ON a.id = t.account_id
           JOIN plaid_items p ON p.id = a.item_id
+          LEFT JOIN shared_ious iou ON iou.transaction_id = t.id
           ${whereSql}
           ORDER BY t.date DESC, t.created_at DESC
           LIMIT ? OFFSET ?
@@ -170,6 +174,16 @@ export async function GET(request: Request) {
         notes: r.notes ? String(r.notes) : null,
         source: String(r.source) as TransactionRecord["source"],
         splits: splits && splits.length > 0 ? splits : undefined,
+        iou: r.iou_id
+          ? {
+              id: String(r.iou_id),
+              owedAmount: Number(r.iou_owed_amount),
+              personName: r.iou_person_name ? String(r.iou_person_name) : null,
+              status: String(r.iou_status) === "settled" ? "settled" : "open",
+              settledTxId: r.iou_settled_tx_id ? String(r.iou_settled_tx_id) : null,
+              notes: r.iou_notes ? String(r.iou_notes) : null,
+            }
+          : undefined,
       };
     });
 

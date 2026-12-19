@@ -81,16 +81,41 @@ function parseMoney(raw: string | undefined): number | null {
  * @param invertSign Set true if positive numbers in the CSV represent INCOME (typical for Checking CSVs like Chase/BoA).
  *                   When false (default for auto), inspects headers/values intelligently.
  */
+/**
+ * Splits CSV text into logical record strings while keeping newlines inside quoted fields intact (RFC-4180).
+ */
+function splitCsvRecords(csvText: string): string[] {
+  const normalized = csvText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const records: string[] = [];
+  let current = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized[i];
+    if (ch === '"') {
+      current += ch;
+      if (inQuotes && normalized[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === "\n" && !inQuotes) {
+      if (current.trim().length > 0) records.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim().length > 0) records.push(current.trim());
+  return records;
+}
+
 export function parseBankCsv(
   csvText: string,
   options?: { invertSign?: "auto" | "yes" | "no"; accountId?: string }
 ): { transactions: ParsedCsvTransaction[]; skipped: number } {
-  const lines = csvText
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const lines = splitCsvRecords(csvText);
 
   if (lines.length < 2) {
     return { transactions: [], skipped: 0 };
@@ -122,9 +147,15 @@ export function parseBankCsv(
       h.includes("description") ||
       h.includes("memo")
   );
-  const amountCol = headers.findIndex((h) => h === "amount" || h.includes("amount"));
-  const debitCol = headers.findIndex((h) => h === "debit" || h.includes("withdrawal") || h.includes("debit"));
-  const creditCol = headers.findIndex((h) => h === "credit" || h.includes("deposit") || h.includes("credit"));
+  const isMetadataHeader = (h: string) =>
+    /\b(type|card|number|num|id|category|account|status|date|description|memo|payee|merchant)\b/.test(h);
+  const amountCol = headers.findIndex((h) => h === "amount" || (h.includes("amount") && !isMetadataHeader(h)));
+  const debitCol = headers.findIndex(
+    (h) => h === "debit" || ((h.includes("withdrawal") || h.includes("debit")) && !isMetadataHeader(h))
+  );
+  const creditCol = headers.findIndex(
+    (h) => h === "credit" || ((h.includes("deposit") || h.includes("credit")) && !isMetadataHeader(h))
+  );
 
   if (dateCol === -1 || descCol === -1 || (amountCol === -1 && debitCol === -1 && creditCol === -1)) {
     throw new Error(
@@ -132,11 +163,20 @@ export function parseBankCsv(
     );
   }
 
+  const parsedRows = lines.slice(headerIdx + 1).map((line) => parseCsvLine(line));
+  const splitColsHaveNumeric =
+    (debitCol !== -1 || creditCol !== -1) &&
+    parsedRows.some(
+      (cols) =>
+        (debitCol !== -1 && parseMoney(cols[debitCol]) !== null) ||
+        (creditCol !== -1 && parseMoney(cols[creditCol]) !== null)
+    );
+  const useSplitCols = (debitCol !== -1 || creditCol !== -1) && (amountCol === -1 || splitColsHaveNumeric);
+
   const rawRows: Array<{ date: string; name: string; rawAmount: number; isSplitCols: boolean }> = [];
   let skipped = 0;
 
-  for (let i = headerIdx + 1; i < lines.length; i++) {
-    const cols = parseCsvLine(lines[i]);
+  for (const cols of parsedRows) {
     const date = normalizeDate(cols[dateCol] ?? "");
     const name = (cols[descCol] ?? "").trim();
     if (!date || !name) {
@@ -144,9 +184,9 @@ export function parseBankCsv(
       continue;
     }
 
-    if (debitCol !== -1 || creditCol !== -1) {
-      const debit = Math.abs(parseMoney(cols[debitCol]) ?? 0);
-      const credit = Math.abs(parseMoney(cols[creditCol]) ?? 0);
+    if (useSplitCols) {
+      const debit = debitCol !== -1 ? Math.abs(parseMoney(cols[debitCol]) ?? 0) : 0;
+      const credit = creditCol !== -1 ? Math.abs(parseMoney(cols[creditCol]) ?? 0) : 0;
       if (debit === 0 && credit === 0) {
         skipped++;
         continue;
@@ -174,8 +214,17 @@ export function parseBankCsv(
     const singleColRows = rawRows.filter((r) => !r.isSplitCols);
     if (singleColRows.length > 0) {
       const negCount = singleColRows.filter((r) => r.rawAmount < 0).length;
-      // Most bank statements have far more expenses than income transactions
-      shouldInvert = negCount > singleColRows.length * 0.5;
+      if (negCount > singleColRows.length * 0.5) {
+        shouldInvert = true;
+      } else if (negCount === singleColRows.length * 0.5) {
+        // Tie-breaker (e.g., 1 paycheck + 1 rent row): invert if positive rows look like payroll/deposits
+        const posLooksLikeIncome = singleColRows.some(
+          (r) =>
+            r.rawAmount > 0 &&
+            /\b(payroll|salary|direct\s*dep|paycheck|ach\s*credit|interest\s*paid|deposit)\b/i.test(r.name)
+        );
+        if (posLooksLikeIncome) shouldInvert = true;
+      }
     }
   }
 

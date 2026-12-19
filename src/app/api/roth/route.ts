@@ -66,16 +66,29 @@ export async function PATCH(request: Request) {
 
     const expectedReturnPct =
       body.expectedReturnPct !== undefined
-        ? Math.max(0, Math.min(20, Number(body.expectedReturnPct) || 0))
-        : existing
-          ? Number(existing.expected_return_pct) || 8
+        ? Math.max(0, Math.min(20, Number.isFinite(Number(body.expectedReturnPct)) ? Number(body.expectedReturnPct) : 0))
+        : existing &&
+            existing.expected_return_pct !== null &&
+            existing.expected_return_pct !== undefined &&
+            Number.isFinite(Number(existing.expected_return_pct))
+          ? Number(existing.expected_return_pct)
           : 8;
 
     const yearsToRetirement =
       body.yearsToRetirement !== undefined
-        ? Math.max(1, Math.min(60, Math.round(Number(body.yearsToRetirement) || 25)))
-        : existing
-          ? Math.round(Number(existing.years_to_retirement)) || 25
+        ? Math.max(
+            1,
+            Math.min(
+              60,
+              Math.round(Number.isFinite(Number(body.yearsToRetirement)) ? Number(body.yearsToRetirement) : 25)
+            )
+          )
+        : existing &&
+            existing.years_to_retirement !== null &&
+            existing.years_to_retirement !== undefined &&
+            Number.isFinite(Number(existing.years_to_retirement)) &&
+            Number(existing.years_to_retirement) > 0
+          ? Math.round(Number(existing.years_to_retirement))
           : 25;
 
     await db.execute({
