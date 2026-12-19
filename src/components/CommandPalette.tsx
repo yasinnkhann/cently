@@ -117,7 +117,24 @@ function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
         keywords: "backup json export restore data",
         icon: "action",
         run: () => {
-          window.location.href = "/api/backup";
+          void (async () => {
+            try {
+              const res = await fetch("/api/backup");
+              if (!res.ok) throw new Error(`Backup failed (HTTP ${res.status})`);
+              const blob = await res.blob();
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `cently-backup-${new Date().toISOString().slice(0, 10)}.json`;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              URL.revokeObjectURL(url);
+            } catch (err) {
+              console.error("Backup download failed:", err);
+              window.alert(err instanceof Error ? err.message : "Could not download backup.");
+            }
+          })();
         },
       }
     );
@@ -210,7 +227,7 @@ function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
       });
     }
 
-    for (const bill of [...data.recurringExpenses, ...data.recurringIncome].slice(0, 20)) {
+    for (const bill of [...data.recurringExpenses, ...data.recurringIncome]) {
       list.push({
         id: `rec-${bill.direction}-${bill.merchantKey}`,
         section: "Recurring",
@@ -235,7 +252,7 @@ function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
       });
     }
 
-    for (const m of data.merchantInsights.slice(0, 25)) {
+    for (const m of data.merchantInsights) {
       list.push({
         id: `merch-${m.merchantKey}`,
         section: "Top Merchants",
@@ -247,7 +264,7 @@ function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
       });
     }
 
-    for (const tx of data.transactions.slice(0, 40)) {
+    for (const tx of data.transactions) {
       list.push({
         id: `tx-${tx.id}`,
         section: "Recent Transactions",

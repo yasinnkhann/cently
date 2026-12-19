@@ -8,3 +8,9 @@
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
 }
+
+/* Pre-hydration Privacy Mode guard prevents flashing raw figures before React masks them */
+html[data-privacy="1"]:not([data-privacy-ready="1"]) .font-mono {
+  filter: blur(6px);
+  user-select: none;
+}

@@ -109,7 +109,7 @@ export default function WhatIfSimulator({
   initialAmount,
   onClose,
 }: WhatIfSimulatorProps) {
-  const { formatMoney } = useMoney();
+  const { formatMoney, redactText } = useMoney();
 
   // Default to Savings if user keeps most cash in Savings & Checking < $1500
   const preferSavingsDefault =
@@ -365,11 +365,11 @@ export default function WhatIfSimulator({
             <VerdictIcon className={`w-5 h-5 shrink-0 mt-0.5 ${verdictStyles.iconClass}`} />
             <div className="space-y-1 text-xs">
               <div className="font-bold flex items-center gap-2 flex-wrap">
-                <span>{result.verdictTitle}</span>
+                <span>{redactText(result.verdictTitle)}</span>
               </div>
               <ul className="text-[11px] opacity-90 space-y-0.5">
                 {result.verdictReasons.map((r) => (
-                  <li key={r}>• {r}</li>
+                  <li key={r}>• {redactText(r)}</li>
                 ))}
                 {result.recoveryMonths !== null && result.avgMonthlyNetSurplus > 25 ? (
                   <li title="Time for your unspent monthly cash (income minus all spending) to rebuild this amount">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -64,6 +64,7 @@ interface TransactionsViewProps {
   initialDateTo?: string;
   initialEditTxId?: string | null;
   initialReviewOpen?: boolean;
+  jumpSeq?: number;
   onConsumeInitialEditTx?: () => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
@@ -103,16 +104,19 @@ export default function TransactionsView({
   initialDateTo = "",
   initialEditTxId = null,
   initialReviewOpen = false,
+  jumpSeq = 0,
   onConsumeInitialEditTx,
   onRefresh,
   onNotify,
 }: TransactionsViewProps) {
   const { formatMoney: formatCurrency } = useMoney();
+  const tableTopRef = useRef<HTMLDivElement | null>(null);
   const [search, setSearch] = useState(initialSearchFilter);
   const [scope, setScope] = useState<"month" | "all">(
     initialScope ?? (initialTagFilter !== "ALL" ? "all" : "month")
   );
   const [reviewOpen, setReviewOpen] = useState(initialReviewOpen);
+  const [reviewShowAll, setReviewShowAll] = useState(false);
   const [reviewCatDraft, setReviewCatDraft] = useState<Record<string, CategoryName>>({});
   const [reviewSavingId, setReviewSavingId] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<"all" | "expense" | "income" | "transfer">("all");
@@ -599,10 +603,47 @@ export default function TransactionsView({
     }
   };
 
+  // Sync jump filters even when TransactionsView is already mounted
+  useEffect(() => {
+    if (jumpSeq === 0) return;
+    setSearch(initialSearchFilter);
+    setCategoryFilter(initialCategoryFilter);
+    setTagFilter(initialTagFilter);
+    setDateFrom(initialDateFrom);
+    setDateTo(initialDateTo);
+    setScope(initialScope ?? (initialTagFilter !== "ALL" ? "all" : "month"));
+    setRangeFiltersOpen(Boolean(initialDateFrom || initialDateTo));
+    setReviewOpen(initialReviewOpen);
+    setPage(1);
+  }, [
+    jumpSeq,
+    initialSearchFilter,
+    initialCategoryFilter,
+    initialTagFilter,
+    initialDateFrom,
+    initialDateTo,
+    initialScope,
+    initialReviewOpen,
+  ]);
+
+  // Precompute rule match counts once per rules/transactions change (avoids O(rules * tx) on every keystroke)
+  const ruleMatchCounts = useMemo(() => {
+    if (!rulesManagerOpen) return new Map<string, number>();
+    const counts = new Map<string, number>();
+    for (const rule of rules) {
+      counts.set(rule.id, findMatchingTransactionsForRule(transactions, rule.pattern, 0).totalMatches);
+    }
+    return counts;
+  }, [rulesManagerOpen, rules, transactions]);
+
   const handleDeleteTx = async (id: string) => {
+    if (typeof window !== "undefined" && !window.confirm("Delete this transaction? This cannot be undone.")) {
+      return;
+    }
     try {
       const res = await fetch(`/api/transactions/${id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Failed to delete");
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(body.error || "Failed to delete");
       setEditingTx(null);
       await onRefresh();
       onNotify("Transaction deleted", "info");
@@ -1252,7 +1293,7 @@ export default function TransactionsView({
           </div>
 
           <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
-            {reviewItems.slice(0, 8).map((item) => {
+            {(reviewShowAll ? reviewItems : reviewItems.slice(0, 8)).map((item) => {
               const tx = item.transaction;
               const isBusy = reviewSavingId === item.id;
               const pickedCat = reviewCatDraft[item.id] ?? "Personal";
@@ -1385,6 +1426,15 @@ export default function TransactionsView({
               );
             })}
           </div>
+          {reviewItems.length > 8 ? (
+            <button
+              type="button"
+              onClick={() => setReviewShowAll((v) => !v)}
+              className="text-[11px] font-medium text-amber-800 hover:underline cursor-pointer"
+            >
+              {reviewShowAll ? "Show fewer" : `Show all ${reviewItems.length} items`}
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -1577,7 +1627,7 @@ export default function TransactionsView({
         : null}
 
       {/* Transaction Table */}
-      <div className="rounded-2xl bg-white shadow-xs border border-slate-200/90 overflow-hidden">
+      <div ref={tableTopRef} className="rounded-2xl bg-white shadow-xs border border-slate-200/90 overflow-hidden">
         {filtered.length === 0 ? (
           <div className="py-16 text-center text-sm text-slate-500">
             No transactions match your filters.
@@ -1865,7 +1915,10 @@ export default function TransactionsView({
                   <button
                     type="button"
                     disabled={safePage <= 1}
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    onClick={() => {
+                      setPage((p) => Math.max(1, p - 1));
+                      tableTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }}
                     className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200/80 text-slate-700 disabled:opacity-30 inline-flex items-center gap-1 cursor-pointer"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" /> Prev
@@ -1876,7 +1929,10 @@ export default function TransactionsView({
                   <button
                     type="button"
                     disabled={safePage >= totalPages}
-                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    onClick={() => {
+                      setPage((p) => Math.min(totalPages, p + 1));
+                      tableTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }}
                     className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200/80 text-slate-700 disabled:opacity-30 inline-flex items-center gap-1 cursor-pointer"
                   >
                     Next <ChevronRight className="w-3.5 h-3.5" />
@@ -2022,7 +2078,6 @@ export default function TransactionsView({
                         const next = e.target.value as CategoryName;
                         setEditCategory(next);
                         if (next === "Transfer") setEditIsTransfer(true);
-                        else setEditIsTransfer(false);
                       }}
                       className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
                     >
@@ -2516,7 +2571,7 @@ export default function TransactionsView({
               ) : (
                 rules.map((rule) => {
                   const catColor = getCategoryColor(rule.category, customCategories);
-                  const ruleMatchCount = findMatchingTransactionsForRule(transactions, rule.pattern, 0).totalMatches;
+                  const ruleMatchCount = ruleMatchCounts.get(rule.id) ?? 0;
                   return (
                     <div
                       key={rule.id}

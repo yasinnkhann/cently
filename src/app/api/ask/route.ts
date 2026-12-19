@@ -58,7 +58,7 @@ export async function POST(request: Request) {
           .slice(-4)
       : [];
 
-    const payload = await loadDashboardPayload();
+    const payload = await loadDashboardPayload(null, { readOnly: true });
     const forceAi = body.forceAi === true;
 
     // Fast path: always answer with exact deterministic code when rules match, saving Gateway credits.

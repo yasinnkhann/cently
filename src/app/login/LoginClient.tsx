@@ -154,7 +154,7 @@ export default function LoginClient({
                   autoFocus={!googleEnabled}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter CENTLY_PASSWORD"
+                  placeholder="Enter passcode"
                   className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:border-emerald-500 focus:bg-white text-sm text-slate-900 placeholder-slate-400 outline-none"
                 />
               </div>

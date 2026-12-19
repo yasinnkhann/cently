@@ -64,6 +64,9 @@ export default function AskCentlyPanel({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const reqSeqRef = useRef(0);
+  const pendingInitialRef = useRef<string | null>(null);
 
   const todayIso = useMemo(() => getLocalIsoDate(), []);
 
@@ -107,6 +110,11 @@ export default function AskCentlyPanel({
         }
       }
 
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const mySeq = ++reqSeqRef.current;
+
       setLoadingQuestion(q);
       try {
         const history = turns.slice(-2).flatMap((t) => [
@@ -116,6 +124,7 @@ export default function AskCentlyPanel({
         const res = await fetch("/api/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             question: q,
             todayIso,
@@ -124,6 +133,7 @@ export default function AskCentlyPanel({
           }),
         });
         const body = (await res.json().catch(() => ({}))) as Partial<AskApiResponse> & { error?: string };
+        if (reqSeqRef.current !== mySeq) return;
         if (!res.ok || !body.answer) {
           setErrorMsg(body.error || "Could not answer right now. Try rephrasing or picking a suggestion.");
           return;
@@ -138,27 +148,41 @@ export default function AskCentlyPanel({
             aiNotice: body.aiNotice,
           },
         ]);
-      } catch {
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError" || reqSeqRef.current !== mySeq) return;
         setErrorMsg("Network error while checking AI. Merchant, category, and bill questions still work offline.");
       } finally {
-        setLoadingQuestion(null);
+        if (reqSeqRef.current === mySeq) {
+          setLoadingQuestion(null);
+        }
       }
     },
     [askCtx, loadingQuestion, todayIso, turns]
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      abortRef.current?.abort();
+      reqSeqRef.current += 1;
+      setLoadingQuestion(null);
+      return;
+    }
     const t = setTimeout(() => inputRef.current?.focus(), 40);
     return () => clearTimeout(t);
   }, [open]);
 
   useEffect(() => {
-    if (!open || !initialQuestion) return;
-    const q = initialQuestion.trim();
-    onConsumeInitialQuestion?.();
-    if (q) void submitQuestion(q);
-  }, [open, initialQuestion, onConsumeInitialQuestion, submitQuestion]);
+    if (!open) return;
+    if (initialQuestion?.trim()) {
+      pendingInitialRef.current = initialQuestion.trim();
+      onConsumeInitialQuestion?.();
+    }
+    if (pendingInitialRef.current && !loadingQuestion) {
+      const q = pendingInitialRef.current;
+      pendingInitialRef.current = null;
+      void submitQuestion(q);
+    }
+  }, [open, initialQuestion, loadingQuestion, onConsumeInitialQuestion, submitQuestion]);
 
   useEffect(() => {
     if (!open) return;
@@ -222,6 +246,9 @@ export default function AskCentlyPanel({
               <button
                 type="button"
                 onClick={() => {
+                  abortRef.current?.abort();
+                  reqSeqRef.current += 1;
+                  setLoadingQuestion(null);
                   setTurns([]);
                   setErrorMsg(null);
                   inputRef.current?.focus();
@@ -287,7 +314,7 @@ export default function AskCentlyPanel({
                 {/* User bubble */}
                 <div className="flex justify-end">
                   <div className="max-w-[85%] px-3.5 py-2 rounded-2xl rounded-br-sm bg-slate-900 text-white text-xs">
-                    {turn.question}
+                    {redactText(turn.question)}
                   </div>
                 </div>
 
@@ -363,7 +390,7 @@ export default function AskCentlyPanel({
                             <div key={`${r.label}-${r.sublabel ?? ""}`} className="space-y-0.5 text-[11px]">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-slate-800 font-medium truncate">
-                                  {r.label}
+                                  {redactText(r.label)}
                                   {r.sublabel ? (
                                     <span className="text-slate-400 font-normal ml-1.5">
                                       {redactText(r.sublabel)}
@@ -434,7 +461,9 @@ export default function AskCentlyPanel({
                             >
                               {tx.amount < 0
                                 ? `+${formatMoney(Math.abs(tx.amount))}`
-                                : formatMoney(tx.amount)}
+                                : tx.amount > 0
+                                  ? `-${formatMoney(tx.amount)}`
+                                  : formatMoney(0)}
                             </span>
                           </button>
                         ))}
@@ -520,7 +549,7 @@ export default function AskCentlyPanel({
             <div className="space-y-2">
               <div className="flex justify-end">
                 <div className="max-w-[85%] px-3.5 py-2 rounded-2xl rounded-br-sm bg-slate-900 text-white text-xs">
-                  {loadingQuestion}
+                  {redactText(loadingQuestion)}
                 </div>
               </div>
               <div className="p-3.5 rounded-2xl bg-white border border-slate-200/90 inline-flex items-center gap-2 text-xs text-slate-600">

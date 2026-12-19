@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Bell,
@@ -149,6 +149,17 @@ export default function AccountsView({
   const [largeThreshold, setLargeThreshold] = useState(String(notificationSettings.largeTxThreshold));
   const [savingNotif, setSavingNotif] = useState(false);
   const [testingNotif, setTestingNotif] = useState(false);
+
+  // Keep notification settings form synced after refresh or JSON backup restore
+  useEffect(() => {
+    setWebhookInput(notificationSettings.webhookUrl ?? "");
+    setEmailInput(notificationSettings.emailTo ?? "");
+    setNotifyHikes(notificationSettings.notifyPriceHikes);
+    setNotifyBills(notificationSettings.notifyBillsDue);
+    setNotifyBudgets(notificationSettings.notifyOverBudget);
+    setNotifyLarge(notificationSettings.notifyLargeTx);
+    setLargeThreshold(String(notificationSettings.largeTxThreshold));
+  }, [notificationSettings]);
 
   const liabilityByAcc = new Map(liabilities.map((l) => [l.accountId, l]));
   const [holdingsBucketFilter, setHoldingsBucketFilter] = useState<
@@ -555,7 +566,7 @@ export default function AccountsView({
             )}
           </div>
           <div className="text-[11px] text-slate-500 mt-1.5">
-            Tokens AES-256-GCM encrypted in SQLite
+            Tokens AES-256-GCM encrypted in {systemStatus.storageMode === "cloud" ? "Turso" : "SQLite"}
           </div>
         </div>
       </div>
@@ -1720,9 +1731,18 @@ PLAID_ENV=sandbox   # change to "production" for your real banks`}
           </li>
           <li>
             <strong>Connect your real banks for free:</strong> In Plaid Dashboard, request <strong>Production</strong> access (Plaid&apos;s free Trial plan includes up to 10 live personal bank connections with zero monthly fees). For OAuth banks like Chase or Bank of America, add{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-100 text-sky-700">http://localhost:3001/oauth-return</code> under{" "}
+            <code className="px-1.5 py-0.5 rounded bg-slate-100 text-sky-700">
+              {systemStatus.isVercel
+                ? `${typeof window !== "undefined" ? window.location.origin : "https://your-domain.vercel.app"}/oauth-return`
+                : "http://localhost:3001/oauth-return"}
+            </code> under{" "}
             <strong>Developers → API → Allowed redirect URIs</strong> and set{" "}
-            <code className="px-1.5 py-0.5 rounded bg-slate-100">PLAID_REDIRECT_URI=http://localhost:3001/oauth-return</code>.
+            <code className="px-1.5 py-0.5 rounded bg-slate-100">
+              PLAID_REDIRECT_URI=
+              {systemStatus.isVercel
+                ? `${typeof window !== "undefined" ? window.location.origin : "https://your-domain.vercel.app"}/oauth-return`
+                : "http://localhost:3001/oauth-return"}
+            </code>.
           </li>
         </ol>
       </div>

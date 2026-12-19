@@ -29,18 +29,26 @@ export function PrivacyProvider({ children }: { children: ReactNode }) {
   const [privacyMode, setPrivacyModeState] = useState(false);
 
   useEffect(() => {
+    let initial = false;
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved === "1" || saved === "true") {
+        initial = true;
         setPrivacyModeState(true);
       }
     } catch {
       // Ignore storage errors
     }
+    document.documentElement.dataset.privacy = initial ? "1" : "0";
+    document.documentElement.dataset.privacyReady = "1";
   }, []);
 
   const setPrivacyMode = useCallback((next: boolean) => {
     setPrivacyModeState(next);
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.privacy = next ? "1" : "0";
+      document.documentElement.dataset.privacyReady = "1";
+    }
     try {
       localStorage.setItem(STORAGE_KEY, next ? "1" : "0");
     } catch {
@@ -51,6 +59,10 @@ export function PrivacyProvider({ children }: { children: ReactNode }) {
   const togglePrivacyMode = useCallback(() => {
     setPrivacyModeState((prev) => {
       const next = !prev;
+      if (typeof document !== "undefined") {
+        document.documentElement.dataset.privacy = next ? "1" : "0";
+        document.documentElement.dataset.privacyReady = "1";
+      }
       try {
         localStorage.setItem(STORAGE_KEY, next ? "1" : "0");
       } catch {
@@ -95,7 +107,7 @@ export function usePrivacy(): PrivacyContextValue {
 
 export function redactDollarText(text: string, privacyMode: boolean): string {
   if (!privacyMode) return text;
-  return text.replace(/([+-]?)\$[\d,]+(?:\.\d{1,2})?/g, "$1$••••");
+  return text.replace(/([+-]?)\$[\d,]+(?:\.\d+)?(?:[kKmMbB]\b)?/g, "$1$••••");
 }
 
 export function maskCurrencyValue(

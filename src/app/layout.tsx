@@ -31,6 +31,13 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{var p=localStorage.getItem("cently_privacy_mode");if(p==="1"||p==="true"){document.documentElement.dataset.privacy="1";}}catch(e){}`,
+          }}
+        />
+      </head>
       <body
         suppressHydrationWarning
         className="bg-[#f6f8fc] text-slate-900 antialiased selection:bg-emerald-500/20 selection:text-emerald-900"

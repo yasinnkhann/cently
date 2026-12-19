@@ -81,7 +81,7 @@ export async function PUT(request: Request) {
 
 export async function POST() {
   try {
-    const payload = await loadDashboardPayload();
+    const payload = await loadDashboardPayload(null, { readOnly: true });
     if (
       !payload.notificationSettings.webhookUrl &&
       !(process.env.RESEND_API_KEY?.trim() && payload.notificationSettings.emailTo)

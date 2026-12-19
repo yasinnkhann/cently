@@ -96,7 +96,10 @@ export async function recordNetWorthSnapshot(
   });
 }
 
-export async function loadDashboardPayload(requestedMonth?: string | null): Promise<DashboardPayload> {
+export async function loadDashboardPayload(
+  requestedMonth?: string | null,
+  options?: { readOnly?: boolean }
+): Promise<DashboardPayload> {
   const db = await getDb();
 
   const [
@@ -503,7 +506,7 @@ export async function loadDashboardPayload(requestedMonth?: string | null): Prom
     requestedMonth,
   });
 
-  if (accounts.length > 0 || manualAssets.length > 0) {
+  if (!options?.readOnly && (accounts.length > 0 || manualAssets.length > 0)) {
     await recordNetWorthSnapshot(analytics.netWorth, todayIso);
     const existingIdx = recordedSnapshots.findIndex((s) => s.date === todayIso);
     const todaySnap: NetWorthSnapshotRecord = {

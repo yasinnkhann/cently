@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -50,16 +51,39 @@ import {
   SpendingPaceChart,
 } from "@/components/Charts";
 import CommandPalette, { HeaderSearchBar } from "@/components/CommandPalette";
-import AskCentlyPanel from "@/components/AskCentlyPanel";
-import WhatIfSimulator from "@/components/WhatIfSimulator";
 import { useMoney, usePrivacy } from "@/components/PrivacyProvider";
 import PlaidLinkButton from "@/components/PlaidLinkButton";
-import TransactionsView from "@/components/TransactionsView";
-import RecurringView from "@/components/RecurringView";
-import BudgetsView from "@/components/BudgetsView";
-import GoalsView from "@/components/GoalsView";
-import ReportsView from "@/components/ReportsView";
-import AccountsView from "@/components/AccountsView";
+import { fetchJson } from "@/lib/http";
+
+function TabLoadingFallback() {
+  return (
+    <div className="p-10 rounded-2xl bg-white border border-slate-200/90 shadow-xs flex items-center justify-center gap-2 text-xs text-slate-500">
+      <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+      <span>Loading view…</span>
+    </div>
+  );
+}
+
+const AskCentlyPanel = dynamic(() => import("@/components/AskCentlyPanel"), { ssr: false });
+const WhatIfSimulator = dynamic(() => import("@/components/WhatIfSimulator"), { ssr: false });
+const TransactionsView = dynamic(() => import("@/components/TransactionsView"), {
+  loading: TabLoadingFallback,
+});
+const RecurringView = dynamic(() => import("@/components/RecurringView"), {
+  loading: TabLoadingFallback,
+});
+const BudgetsView = dynamic(() => import("@/components/BudgetsView"), {
+  loading: TabLoadingFallback,
+});
+const GoalsView = dynamic(() => import("@/components/GoalsView"), {
+  loading: TabLoadingFallback,
+});
+const ReportsView = dynamic(() => import("@/components/ReportsView"), {
+  loading: TabLoadingFallback,
+});
+const AccountsView = dynamic(() => import("@/components/AccountsView"), {
+  loading: TabLoadingFallback,
+});
 
 type TabId = "overview" | "transactions" | "recurring" | "budgets" | "goals" | "reports" | "accounts";
 
@@ -87,11 +111,15 @@ export default function CentlyApp({
   const [txDateToJump, setTxDateToJump] = useState<string>("");
   const [txEditIdJump, setTxEditIdJump] = useState<string | null>(null);
   const [txReviewJump, setTxReviewJump] = useState(false);
+  const [txJumpSeq, setTxJumpSeq] = useState(0);
   const [budgetInspectJump, setBudgetInspectJump] = useState<CategoryName | null>(null);
   const [recurringHighlightKey, setRecurringHighlightKey] = useState<string | null>(null);
   const [syncingAll, setSyncingAll] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
   const [toast, setToast] = useState<ToastMsg | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshAbortRef = useRef<AbortController | null>(null);
+  const refreshSeqRef = useRef(0);
   const [stsMode, setStsMode] = useState<"all" | "checking">("checking");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [whatIfOpen, setWhatIfOpen] = useState(false);
@@ -119,7 +147,7 @@ export default function CentlyApp({
   }, []);
 
   useEffect(() => {
-    if (!whatIfOpen) return;
+    if (!whatIfOpen || paletteOpen || askOpen) return;
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setWhatIfOpen(false);
@@ -128,7 +156,20 @@ export default function CentlyApp({
     };
     window.addEventListener("keydown", onEsc);
     return () => window.removeEventListener("keydown", onEsc);
-  }, [whatIfOpen]);
+  }, [whatIfOpen, paletteOpen, askOpen]);
+
+  const urlHydratedRef = useRef(false);
+  const validTabs = useMemo(
+    () => new Set<TabId>(["overview", "transactions", "recurring", "budgets", "goals", "reports", "accounts"]),
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      refreshAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -152,21 +193,37 @@ export default function CentlyApp({
 
   const notify = useCallback((text: string, type: "success" | "error" | "info" = "info") => {
     const id = Date.now();
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast({ id, text, type });
-    setTimeout(() => {
+    toastTimerRef.current = setTimeout(() => {
       setToast((cur) => (cur?.id === id ? null : cur));
     }, 4000);
   }, []);
 
   const refreshData = useCallback(
     async (monthOverride?: string) => {
+      refreshAbortRef.current?.abort();
+      const controller = new AbortController();
+      refreshAbortRef.current = controller;
+      const mySeq = ++refreshSeqRef.current;
+
       const targetMonth = monthOverride ?? selectedMonth;
       const query = targetMonth ? `?month=${encodeURIComponent(targetMonth)}` : "";
-      const res = await fetch(`/api/dashboard${query}`, { cache: "no-store" });
-      if (!res.ok) throw new Error("Failed to refresh dashboard");
-      const next = (await res.json()) as DashboardPayload;
-      setData(next);
-      setSelectedMonth(next.selectedMonth);
+      try {
+        const next = await fetchJson<DashboardPayload>(`/api/dashboard${query}`, {
+          cache: "no-store",
+          signal: controller.signal,
+          fallbackError: "Failed to refresh dashboard",
+        });
+        if (refreshSeqRef.current !== mySeq) return;
+        setData(next);
+        setSelectedMonth(next.selectedMonth);
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError" || refreshSeqRef.current !== mySeq) {
+          return;
+        }
+        throw err;
+      }
     },
     [selectedMonth]
   );
@@ -211,7 +268,7 @@ export default function CentlyApp({
           largeTxThreshold: prev.notificationSettings.largeTxThreshold,
         });
         const monthInvFlows = computePeriodInvestmentFlows({
-          periodPrefix: month,
+          periodPrefix: analytics.selectedMonth,
           accounts: prev.accounts,
           transactions: prev.transactions,
           investmentTransactions: prev.investmentTransactions ?? [],
@@ -233,6 +290,32 @@ export default function CentlyApp({
     },
     []
   );
+
+  // Hydrate initial tab & month from URL query params once, then keep URL synced without overwriting first
+  useEffect(() => {
+    try {
+      if (!urlHydratedRef.current) {
+        urlHydratedRef.current = true;
+        const sp = new URLSearchParams(window.location.search);
+        const tabParam = sp.get("tab") as TabId | null;
+        const monthParam = sp.get("month");
+        if (tabParam && validTabs.has(tabParam) && tabParam !== activeTab) {
+          setActiveTab(tabParam);
+        }
+        if (monthParam && /^\d{4}-\d{2}$/.test(monthParam) && monthParam !== initialData.selectedMonth) {
+          handleSelectMonth(monthParam);
+        }
+        return;
+      }
+      const url = new URL(window.location.href);
+      if (activeTab === "overview") url.searchParams.delete("tab");
+      else url.searchParams.set("tab", activeTab);
+      if (selectedMonth) url.searchParams.set("month", selectedMonth);
+      window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+    } catch {
+      // Ignore URL/history errors
+    }
+  }, [activeTab, selectedMonth, validTabs, initialData.selectedMonth, handleSelectMonth]);
 
   const monthIdx = data.availableMonths.indexOf(data.selectedMonth);
   const canGoPrevMonth = monthIdx !== -1 && monthIdx < data.availableMonths.length - 1;
@@ -321,6 +404,7 @@ export default function CentlyApp({
       setTxScopeJump(opts?.scope);
       setTxEditIdJump(opts?.openTxId ?? null);
       setTxReviewJump(Boolean(opts?.openReview));
+      setTxJumpSeq((s) => s + 1);
       setActiveTab("transactions");
     },
     []
@@ -359,8 +443,13 @@ export default function CentlyApp({
   ]);
 
   const handleLockApp = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
-    window.location.href = "/login";
+    try {
+      const res = await fetch("/api/auth/logout", { method: "POST" });
+      if (!res.ok) throw new Error("Failed to lock app");
+      window.location.href = "/login";
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not sign out right now", "error");
+    }
   };
 
   const { currentMonth, previousMonth, netWorth, safeToSpend } = data;
@@ -1570,7 +1659,9 @@ export default function CentlyApp({
                             >
                               {isInc
                                 ? `+${formatMoney(Math.abs(tx.amount))}`
-                                : `-${formatMoney(tx.amount)}`}
+                                : tx.amount > 0.004
+                                  ? `-${formatMoney(tx.amount)}`
+                                  : formatMoney(0)}
                             </span>
                           </div>
                         );
@@ -1601,6 +1692,7 @@ export default function CentlyApp({
               initialScope={txScopeJump}
               initialEditTxId={txEditIdJump}
               initialReviewOpen={txReviewJump}
+              jumpSeq={txJumpSeq}
               onConsumeInitialEditTx={() => setTxEditIdJump(null)}
               onRefresh={() => refreshData()}
               onNotify={notify}
@@ -1837,9 +1929,9 @@ export default function CentlyApp({
             }`}
           >
             {toast.type === "error" ? (
-              <Trash2 className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
             ) : null}
-            <span>{toast.text}</span>
+            <span>{redactText(toast.text)}</span>
           </div>
         </div>
       ) : null}

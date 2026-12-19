@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import type {
   CashRunwayPoint,
   CategoryBreakdown,
@@ -196,6 +196,7 @@ export function SpendingPaceChart({
   previousMonthLabel,
 }: SpendingPaceChartProps) {
   const [hoverDay, setHoverDay] = useState<number | null>(null);
+  const paceGradId = `paceArea-${useId().replace(/:/g, "")}`;
   const { formatMoney: formatCurrency, formatCompactMoney: formatCompactCurrency } = useMoney();
 
   if (pace.length === 0) {
@@ -295,7 +296,7 @@ export function SpendingPaceChart({
         onMouseLeave={() => setHoverDay(null)}
       >
         <defs>
-          <linearGradient id="paceAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={paceGradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#0ea5e9" stopOpacity="0.22" />
             <stop offset="100%" stopColor="#0ea5e9" stopOpacity="0.01" />
           </linearGradient>
@@ -338,7 +339,7 @@ export function SpendingPaceChart({
         ) : null}
 
         {/* Current month filled area & line */}
-        {currArea ? <path d={currArea} fill="url(#paceAreaGrad)" /> : null}
+        {currArea ? <path d={currArea} fill={`url(#${paceGradId})`} /> : null}
         {currPath ? (
           <path
             d={currPath}
@@ -374,7 +375,7 @@ export function SpendingPaceChart({
         ) : null}
 
         {/* X axis ticks */}
-        {[1, 8, 15, 22, pace.length].map((d) => (
+        {Array.from(new Set([1, 8, 15, 22, pace.length].filter((d) => d >= 1 && d <= pace.length))).map((d) => (
           <text
             key={d}
             x={xForDay(d)}
@@ -565,6 +566,7 @@ interface NetWorthHistoryChartProps {
 
 export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const nwGradId = `nwArea-${useId().replace(/:/g, "")}`;
   const { formatMoney: formatCurrency, formatCompactMoney: formatCompactCurrency } = useMoney();
 
   if (history.length === 0) {
@@ -656,7 +658,7 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
         onMouseLeave={() => setHoverIdx(null)}
       >
         <defs>
-          <linearGradient id="nwAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={nwGradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={latest.netWorth >= 0 ? "#10b981" : "#f43f5e"} stopOpacity="0.22" />
             <stop offset="100%" stopColor={latest.netWorth >= 0 ? "#10b981" : "#f43f5e"} stopOpacity="0.01" />
           </linearGradient>
@@ -698,7 +700,7 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
           />
         ) : null}
 
-        {areaPath ? <path d={areaPath} fill="url(#nwAreaGrad)" /> : null}
+        {areaPath ? <path d={areaPath} fill={`url(#${nwGradId})`} /> : null}
         {history.length > 1 ? (
           <path
             d={linePath}
@@ -751,15 +753,17 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
           );
         })}
 
-        {/* Hover hit targets */}
+        {/* Hover hit targets clamped inside plot bounds */}
         {history.map((pt, idx) => {
           const colW = plotW / Math.max(1, history.length);
+          const xStart = Math.max(padL, xForIdx(idx) - colW / 2);
+          const xEnd = Math.min(width - padR, xForIdx(idx) + colW / 2);
           return (
             <rect
               key={`hit-${pt.date}`}
-              x={xForIdx(idx) - colW / 2}
+              x={xStart}
               y={padT}
-              width={colW}
+              width={Math.max(1, xEnd - xStart)}
               height={plotH}
               fill="transparent"
               onMouseEnter={() => setHoverDayOrIdx(setHoverIdx, idx)}
@@ -802,6 +806,7 @@ interface CashRunwayChartProps {
 
 export function CashRunwayChart({ points, mode }: CashRunwayChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const runwayGradId = `runwayArea-${useId().replace(/:/g, "")}`;
   const { formatMoney: formatCurrency, formatCompactMoney: formatCompactCurrency } = useMoney();
 
   if (points.length === 0) {
@@ -886,7 +891,7 @@ export function CashRunwayChart({ points, mode }: CashRunwayChartProps) {
         onMouseLeave={() => setHoverIdx(null)}
       >
         <defs>
-          <linearGradient id="runwayAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={runwayGradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={dipsNeg ? "#e11d48" : "#0284c7"} stopOpacity="0.22" />
             <stop offset="100%" stopColor={dipsNeg ? "#e11d48" : "#0284c7"} stopOpacity="0.01" />
           </linearGradient>
@@ -917,7 +922,7 @@ export function CashRunwayChart({ points, mode }: CashRunwayChartProps) {
           />
         ) : null}
 
-        {areaPath ? <path d={areaPath} fill="url(#runwayAreaGrad)" /> : null}
+        {areaPath ? <path d={areaPath} fill={`url(#${runwayGradId})`} /> : null}
         <path
           d={linePath}
           fill="none"
@@ -967,12 +972,14 @@ export function CashRunwayChart({ points, mode }: CashRunwayChartProps) {
 
         {points.map((pt, idx) => {
           const colW = plotW / Math.max(1, points.length - 1);
+          const xStart = Math.max(padL, xForIdx(idx) - colW / 2);
+          const xEnd = Math.min(width - padR, xForIdx(idx) + colW / 2);
           return (
             <rect
               key={`hit-${pt.date}`}
-              x={xForIdx(idx) - colW / 2}
+              x={xStart}
               y={padT}
-              width={colW}
+              width={Math.max(1, xEnd - xStart)}
               height={plotH}
               fill="transparent"
               onMouseEnter={() => setHoverIdx(idx)}

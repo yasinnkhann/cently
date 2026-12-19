@@ -280,7 +280,7 @@ export default function ReportsView({
           <div className="text-xl font-bold font-mono text-slate-900 mt-1">
             {report.highestSpendMonth
               ? formatCurrency(report.highestSpendMonth.spending, { decimals: 0 })
-              : "$0"}
+              : formatCurrency(0, { decimals: 0 })}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
             {report.highestSpendMonth ? report.highestSpendMonth.label : "No spending recorded"}
