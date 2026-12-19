@@ -2,8 +2,11 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { loadDashboardPayload } from "@/lib/analytics";
 import { dispatchAlertsDigest } from "@/lib/notifications";
+import { validateWebhookUrl } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function PUT(request: Request) {
   try {
@@ -17,12 +20,25 @@ export async function PUT(request: Request) {
       largeTxThreshold?: number;
     };
 
-    const webhookUrl = body.webhookUrl?.trim() || null;
-    if (webhookUrl && !/^https?:\/\//i.test(webhookUrl)) {
-      return NextResponse.json({ error: "Webhook URL must start with http:// or https://" }, { status: 400 });
+    let webhookUrl: string | null = null;
+    if (body.webhookUrl?.trim()) {
+      const check = validateWebhookUrl(body.webhookUrl);
+      if (!check.ok) {
+        return NextResponse.json({ error: check.reason }, { status: 400 });
+      }
+      webhookUrl = check.url;
     }
+
     const emailTo = body.emailTo?.trim() || null;
-    const threshold = Math.max(50, Number(body.largeTxThreshold ?? 500));
+    if (emailTo && (emailTo.length > 254 || !EMAIL_RE.test(emailTo))) {
+      return NextResponse.json({ error: "Enter a valid alert email address." }, { status: 400 });
+    }
+
+    const rawThreshold = Number(body.largeTxThreshold ?? 500);
+    if (!Number.isFinite(rawThreshold)) {
+      return NextResponse.json({ error: "Large transaction threshold must be a valid number." }, { status: 400 });
+    }
+    const threshold = Math.max(50, rawThreshold);
 
     const db = await getDb();
     await db.execute({

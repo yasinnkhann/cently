@@ -27,20 +27,32 @@ export default function OAuthReturnPage() {
 
   const onSuccess = useCallback(
     async (publicToken: string, metadata: PlaidLinkOnSuccessMetadata) => {
-      setStatus("Encrypting token and syncing transactions...");
+      const updateItemId = sessionStorage.getItem("cently_plaid_update_item_id");
+      setStatus(
+        updateItemId
+          ? "Reconnecting bank and syncing transactions..."
+          : "Encrypting token and syncing transactions..."
+      );
       try {
-        const res = await fetch("/api/plaid/exchange-token", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            publicToken,
-            institutionId: metadata.institution?.institution_id ?? null,
-            institutionName: metadata.institution?.name ?? "Connected Bank",
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Exchange failed");
+        const res = updateItemId
+          ? await fetch("/api/plaid/sync", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ itemId: updateItemId }),
+            })
+          : await fetch("/api/plaid/exchange-token", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                publicToken,
+                institutionId: metadata.institution?.institution_id ?? null,
+                institutionName: metadata.institution?.name ?? "Connected Bank",
+              }),
+            });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || (updateItemId ? "Reconnect sync failed" : "Exchange failed"));
         sessionStorage.removeItem("cently_plaid_link_token");
+        sessionStorage.removeItem("cently_plaid_update_item_id");
         router.replace("/");
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to complete bank connection");
@@ -55,6 +67,7 @@ export default function OAuthReturnPage() {
     onSuccess,
     onExit: () => {
       sessionStorage.removeItem("cently_plaid_link_token");
+      sessionStorage.removeItem("cently_plaid_update_item_id");
       router.replace("/");
     },
   });

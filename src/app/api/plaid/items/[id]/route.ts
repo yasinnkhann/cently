@@ -13,7 +13,7 @@ export async function DELETE(
     const db = await getDb();
 
     const itemRes = await db.execute({
-      sql: "SELECT id, access_token_enc, is_demo FROM plaid_items WHERE id = ?",
+      sql: "SELECT id, item_id, access_token_enc, is_demo FROM plaid_items WHERE id = ?",
       args: [id],
     });
 
@@ -22,8 +22,16 @@ export async function DELETE(
     }
 
     const row = itemRes.rows[0];
-    if (Number(row.is_demo) === 0 && String(row.access_token_enc) !== "manual") {
-      await removePlaidItemRemote(String(row.access_token_enc));
+    const tokenMarker = String(row.access_token_enc);
+    const rawItemId = String(row.item_id);
+    if (
+      Number(row.is_demo) === 0 &&
+      tokenMarker !== "manual" &&
+      tokenMarker !== "local" &&
+      rawItemId !== "manual_item" &&
+      rawItemId !== "csv_imports_item"
+    ) {
+      await removePlaidItemRemote(tokenMarker);
     }
 
     // Cascade deletes linked accounts and transactions cleanly

@@ -66,14 +66,27 @@ export async function POST(request: Request) {
       });
     }
 
-    // Immediately pull accounts, balances, and initial transaction history
-    const syncResult = await syncPlaidItem(internalId);
-
-    return NextResponse.json({
-      ok: true,
-      itemId: internalId,
-      sync: syncResult,
-    });
+    // Immediately pull accounts, balances, and initial transaction history.
+    // The bank item is already safely persisted, so don't fail the link with HTTP 500
+    // if Plaid reports PRODUCT_NOT_READY or times out during initial backfill.
+    try {
+      const syncResult = await syncPlaidItem(internalId);
+      return NextResponse.json({
+        ok: true,
+        itemId: internalId,
+        sync: syncResult,
+      });
+    } catch (syncErr: unknown) {
+      const syncMessage =
+        syncErr instanceof Error ? syncErr.message : "Initial sync pending";
+      return NextResponse.json({
+        ok: true,
+        itemId: internalId,
+        syncPending: true,
+        syncError: syncMessage,
+        sync: { institutionName, added: 0 },
+      });
+    }
   } catch (err: unknown) {
     const plaidErr = err as { response?: { data?: { error_message?: string } }; message?: string };
     const message =

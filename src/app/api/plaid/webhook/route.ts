@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getPlaidClient, isPlaidConfigured, syncPlaidItem } from "@/lib/plaid";
 
@@ -102,6 +102,7 @@ export async function POST(request: Request) {
       webhook_type?: string;
       webhook_code?: string;
       item_id?: string;
+      error?: { error_code?: string; error_message?: string } | null;
     };
 
     const syncCodes = new Set([
@@ -111,7 +112,38 @@ export async function POST(request: Request) {
       "DEFAULT_UPDATE",
     ]);
 
-    if (
+    if (body.webhook_type === "ITEM" && body.item_id) {
+      const db = await getDb();
+      if (body.webhook_code === "LOGIN_REPAIRED") {
+        await db.execute({
+          sql: "UPDATE plaid_items SET status = 'active', error_message = NULL WHERE item_id = ? AND is_demo = 0",
+          args: [body.item_id],
+        });
+      } else if (
+        body.webhook_code === "ERROR" ||
+        body.webhook_code === "PENDING_EXPIRATION" ||
+        body.webhook_code === "USER_PERMISSION_REVOKED"
+      ) {
+        const errCode = body.error?.error_code;
+        const needsReauth =
+          body.webhook_code === "PENDING_EXPIRATION" ||
+          body.webhook_code === "USER_PERMISSION_REVOKED" ||
+          errCode === "ITEM_LOGIN_REQUIRED" ||
+          errCode === "INVALID_ACCESS_TOKEN" ||
+          errCode === "ITEM_LOCKED";
+        const errMsg =
+          body.error?.error_message ||
+          (body.webhook_code === "PENDING_EXPIRATION"
+            ? "Bank access consent is expiring soon. Please reconnect."
+            : body.webhook_code === "USER_PERMISSION_REVOKED"
+              ? "Bank access permission was revoked. Please reconnect."
+              : "Bank connection requires attention.");
+        await db.execute({
+          sql: "UPDATE plaid_items SET status = ?, error_message = ? WHERE item_id = ? AND is_demo = 0",
+          args: [needsReauth ? "needs_reauth" : "error", errMsg, body.item_id],
+        });
+      }
+    } else if (
       (body.webhook_type === "TRANSACTIONS" && body.webhook_code && syncCodes.has(body.webhook_code)) ||
       body.webhook_type === "HOLDINGS" ||
       body.webhook_type === "INVESTMENTS_TRANSACTIONS" ||
@@ -124,7 +156,14 @@ export async function POST(request: Request) {
           args: [body.item_id],
         });
         if (res.rows.length > 0) {
-          await syncPlaidItem(String(res.rows[0].id));
+          const internalId = String(res.rows[0].id);
+          after(async () => {
+            try {
+              await syncPlaidItem(internalId);
+            } catch (syncErr) {
+              console.error("Background Plaid webhook sync error:", syncErr);
+            }
+          });
         }
       }
     }

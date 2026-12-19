@@ -21,9 +21,14 @@ function getEncryptionKey(): Buffer {
     return cachedKey;
   }
 
+  if (process.env.VERCEL) {
+    throw new Error(
+      "TOKEN_ENCRYPTION_KEY must be configured in Vercel environment variables before encrypting or decrypting bank tokens."
+    );
+  }
+
   // Fallback for local zero-config usage: persist a generated 32-byte key inside data directory
-  const baseDir = process.env.VERCEL ? "/tmp" : process.cwd();
-  const dataDir = path.join(baseDir, ".cently-data");
+  const dataDir = path.join(process.cwd(), ".cently-data");
   const keyPath = path.join(dataDir, ".key");
   try {
     if (fs.existsSync(keyPath)) {
@@ -38,8 +43,14 @@ function getEncryptionKey(): Buffer {
     fs.writeFileSync(keyPath, generated.toString("hex"), { mode: 0o600 });
     cachedKey = generated;
     return cachedKey;
-  } catch {
-    // Ephemeral fallback (e.g. read-only test environment)
+  } catch (err) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error(
+        `Failed to load or persist local encryption key (${err instanceof Error ? err.message : "unknown error"}). Set TOKEN_ENCRYPTION_KEY.`
+      );
+    }
+    // Ephemeral fallback for read-only local test environments only
+    console.warn("Using ephemeral local dev fallback encryption key; set TOKEN_ENCRYPTION_KEY for persistent encryption.");
     cachedKey = crypto.createHash("sha256").update("cently-local-dev-fallback-key").digest();
     return cachedKey;
   }

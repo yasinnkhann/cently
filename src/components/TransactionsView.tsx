@@ -37,7 +37,7 @@ import {
   type TagSummaryRecord,
   type TransactionRecord,
 } from "@/types/finance";
-import { formatShortDate, getLocalIsoDate } from "@/lib/format";
+import { escapeCsvCell, formatShortDate, getLocalIsoDate } from "@/lib/format";
 import { filterTransactions, getDatePresetRange } from "@/lib/transactionFilters";
 import { useMoney } from "@/components/PrivacyProvider";
 import { getEffectiveExpenseAmount } from "@/lib/analyticsCore";
@@ -83,10 +83,7 @@ const CUSTOM_COLOR_SWATCHES = [
 ];
 
 function csvEscape(value: string): string {
-  if (/[",\n]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`;
-  }
-  return value;
+  return escapeCsvCell(value);
 }
 
 export default function TransactionsView({
@@ -440,6 +437,14 @@ export default function TransactionsView({
         onNotify("Add at least 2 split lines or disable split mode.", "error");
         return;
       }
+      const hasInvalidLine = splitLines.some((l) => {
+        const amt = Number(l.amount);
+        return !Number.isFinite(amt) || amt <= 0;
+      });
+      if (hasInvalidLine) {
+        onNotify("Every split line must have a positive amount.", "error");
+        return;
+      }
       if (Math.abs(splitSum - txAbs) > 0.02) {
         onNotify(
           `Split amounts must sum to ${formatCurrency(txAbs)} (currently ${formatCurrency(splitSum)}).`,
@@ -449,7 +454,25 @@ export default function TransactionsView({
       }
     }
 
+    // Validate Shared IOU before committing any transaction or split mutations
+    const parsedOwed = Number(editIouOwed);
+    const allowIou =
+      editingTx.amount > 0 && !(editIsTransfer || editCategory === "Transfer") && !editIsExcluded;
+    const hasIouToSave = allowIou && editIouOwed.trim() !== "" && Number.isFinite(parsedOwed) && parsedOwed > 0;
+    if (allowIou && editIouOwed.trim() !== "" && (!Number.isFinite(parsedOwed) || parsedOwed < 0)) {
+      onNotify("Owed back amount must be a valid non-negative number.", "error");
+      return;
+    }
+    if (hasIouToSave && parsedOwed > editingTx.amount + 0.01) {
+      onNotify(
+        `Owed back amount cannot exceed transaction total (${formatCurrency(editingTx.amount)})`,
+        "error"
+      );
+      return;
+    }
+
     setSavingEdit(true);
+    let anyCommitted = false;
     try {
       const finalTags = Array.from(
         new Set([
@@ -474,8 +497,9 @@ export default function TransactionsView({
           applyRuleToMerchant: !splitMode && applyRule,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Update failed");
+      anyCommitted = true;
 
       // Persist or clear splits
       if (splitMode) {
@@ -490,22 +514,16 @@ export default function TransactionsView({
             })),
           }),
         });
-        const splitBody = await splitRes.json();
+        const splitBody = await splitRes.json().catch(() => ({}));
         if (!splitRes.ok) throw new Error(splitBody.error || "Failed to save splits");
       } else if (editingTx.splits && editingTx.splits.length > 0) {
-        await fetch(`/api/transactions/${editingTx.id}/splits`, { method: "DELETE" });
+        const delSplitRes = await fetch(`/api/transactions/${editingTx.id}/splits`, { method: "DELETE" });
+        const delSplitBody = await delSplitRes.json().catch(() => ({}));
+        if (!delSplitRes.ok) throw new Error(delSplitBody.error || "Failed to clear splits");
       }
 
       // Persist or clear Shared IOU ("Owed Back")
-      const parsedOwed = Number(editIouOwed);
-      const allowIou =
-        editingTx.amount > 0 && !(editIsTransfer || editCategory === "Transfer") && !editIsExcluded;
-      if (allowIou && Number.isFinite(parsedOwed) && parsedOwed > 0) {
-        if (parsedOwed > editingTx.amount + 0.01) {
-          throw new Error(
-            `Owed back amount cannot exceed transaction total (${formatCurrency(editingTx.amount)})`
-          );
-        }
+      if (hasIouToSave) {
         const iouRes = await fetch("/api/ious", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
@@ -515,12 +533,14 @@ export default function TransactionsView({
             personName: editIouPerson.trim() || null,
           }),
         });
-        const iouBody = await iouRes.json();
+        const iouBody = await iouRes.json().catch(() => ({}));
         if (!iouRes.ok) throw new Error(iouBody.error || "Failed to save Shared IOU");
       } else if (editingTx.iou) {
-        await fetch(`/api/ious?transactionId=${encodeURIComponent(editingTx.id)}`, {
+        const delIouRes = await fetch(`/api/ious?transactionId=${encodeURIComponent(editingTx.id)}`, {
           method: "DELETE",
         });
+        const delIouBody = await delIouRes.json().catch(() => ({}));
+        if (!delIouRes.ok) throw new Error(delIouBody.error || "Failed to remove Shared IOU");
       }
 
       setEditingTx(null);
@@ -534,6 +554,9 @@ export default function TransactionsView({
         "success"
       );
     } catch (err) {
+      if (anyCommitted) {
+        await onRefresh().catch(() => {});
+      }
       onNotify(err instanceof Error ? err.message : "Could not update transaction", "error");
     } finally {
       setSavingEdit(false);

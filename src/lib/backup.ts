@@ -1,6 +1,7 @@
-import type { Client } from "@libsql/client";
+import type { Client, InStatement } from "@libsql/client";
 import { getLocalIsoDate } from "@/lib/format";
 import { parseTagsJson } from "@/lib/analyticsCore";
+import { validateWebhookUrl } from "@/lib/security";
 
 export interface CentlyBackupPayload {
   version: 1;
@@ -155,6 +156,7 @@ export interface CentlyBackupPayload {
   manualInvestmentTransactions?: Array<{
     id: string;
     accountId: string;
+    plaidAccountId?: string | null;
     accountName: string;
     date: string;
     name: string;
@@ -171,6 +173,17 @@ export interface CentlyBackupPayload {
     plaidInvestmentTransactionId: string;
     taxYear: number;
   }>;
+  accountLiabilities?: Array<{
+    accountId: string;
+    plaidAccountId?: string | null;
+    kind: string;
+    apr: number | null;
+    minimumPayment: number | null;
+    nextDueDate: string | null;
+    lastStatementBalance: number | null;
+    originationPrincipal: number | null;
+    updatedAt: number;
+  }>;
   sharedIous?: Array<{
     id: string;
     transactionId: string;
@@ -182,6 +195,10 @@ export interface CentlyBackupPayload {
     personName: string | null;
     status: string;
     settledTxId: string | null;
+    settledPlaidTransactionId?: string | null;
+    settledDate?: string | null;
+    settledNormalizedMerchant?: string | null;
+    settledAmount?: number | null;
     notes: string | null;
     createdAt: number;
     updatedAt: number;
@@ -218,6 +235,7 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
     splitsRes,
     rothSettingsRes,
     invTxRes,
+    liabilitiesRes,
     iousRes,
   ] = await Promise.all([
     db.execute("SELECT category, monthly_limit, rollover, updated_at FROM budgets"),
@@ -265,7 +283,7 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
       FROM roth_settings WHERE id = 'default'
     `),
     db.execute(`
-      SELECT it.id, it.account_id, a.name AS account_name, it.plaid_investment_transaction_id,
+      SELECT it.id, it.account_id, a.plaid_account_id, a.name AS account_name, it.plaid_investment_transaction_id,
              it.date, it.name, it.ticker, it.type, it.subtype, it.quantity, it.price,
              it.amount, it.tax_year, it.source, it.created_at
       FROM investment_transactions it
@@ -273,11 +291,22 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
       ORDER BY it.date DESC
     `),
     db.execute(`
+      SELECT l.account_id, a.plaid_account_id, l.kind, l.apr, l.minimum_payment,
+             l.next_due_date, l.last_statement_balance, l.origination_principal, l.updated_at
+      FROM account_liabilities l
+      JOIN accounts a ON a.id = l.account_id
+    `),
+    db.execute(`
       SELECT s.id, s.transaction_id, t.plaid_transaction_id, t.date, t.normalized_merchant,
              t.amount, s.owed_amount, s.person_name, s.status, s.settled_tx_id,
+             st.plaid_transaction_id AS settled_plaid_transaction_id,
+             st.date AS settled_date,
+             st.normalized_merchant AS settled_normalized_merchant,
+             st.amount AS settled_amount,
              s.notes, s.created_at, s.updated_at
       FROM shared_ious s
       JOIN transactions t ON t.id = s.transaction_id
+      LEFT JOIN transactions st ON st.id = s.settled_tx_id
     `),
   ]);
 
@@ -373,6 +402,7 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
       manualInvestmentTransactions.push({
         id: String(r.id),
         accountId: String(r.account_id),
+        plaidAccountId: r.plaid_account_id ? String(r.plaid_account_id) : null,
         accountName: String(r.account_name),
         date: String(r.date),
         name: String(r.name),
@@ -516,14 +546,46 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
     rothSettings: rothRow
       ? {
           isCatchUp50: Number(rothRow.is_catch_up_50) === 1,
-          priorContributionsBasis: Number(rothRow.prior_contributions_basis) || 0,
-          expectedReturnPct: Number(rothRow.expected_return_pct) || 8,
-          yearsToRetirement: Number(rothRow.years_to_retirement) || 25,
+          priorContributionsBasis: Number.isFinite(Number(rothRow.prior_contributions_basis))
+            ? Number(rothRow.prior_contributions_basis)
+            : 0,
+          expectedReturnPct:
+            rothRow.expected_return_pct !== null &&
+            rothRow.expected_return_pct !== undefined &&
+            Number.isFinite(Number(rothRow.expected_return_pct))
+              ? Number(rothRow.expected_return_pct)
+              : 8,
+          yearsToRetirement:
+            rothRow.years_to_retirement !== null &&
+            rothRow.years_to_retirement !== undefined &&
+            Number.isFinite(Number(rothRow.years_to_retirement))
+              ? Number(rothRow.years_to_retirement)
+              : 25,
           updatedAt: Number(rothRow.updated_at),
         }
       : null,
     manualInvestmentTransactions,
     investmentTaxYearOverrides,
+    accountLiabilities: liabilitiesRes.rows.map((r) => ({
+      accountId: String(r.account_id),
+      plaidAccountId: r.plaid_account_id ? String(r.plaid_account_id) : null,
+      kind: String(r.kind),
+      apr: r.apr !== null && r.apr !== undefined ? Number(r.apr) : null,
+      minimumPayment:
+        r.minimum_payment !== null && r.minimum_payment !== undefined
+          ? Number(r.minimum_payment)
+          : null,
+      nextDueDate: r.next_due_date ? String(r.next_due_date) : null,
+      lastStatementBalance:
+        r.last_statement_balance !== null && r.last_statement_balance !== undefined
+          ? Number(r.last_statement_balance)
+          : null,
+      originationPrincipal:
+        r.origination_principal !== null && r.origination_principal !== undefined
+          ? Number(r.origination_principal)
+          : null,
+      updatedAt: Number(r.updated_at),
+    })),
     sharedIous: iousRes.rows.map((r) => ({
       id: String(r.id),
       transactionId: String(r.transaction_id),
@@ -535,6 +597,17 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
       personName: r.person_name ? String(r.person_name) : null,
       status: String(r.status),
       settledTxId: r.settled_tx_id ? String(r.settled_tx_id) : null,
+      settledPlaidTransactionId: r.settled_plaid_transaction_id
+        ? String(r.settled_plaid_transaction_id)
+        : null,
+      settledDate: r.settled_date ? String(r.settled_date) : null,
+      settledNormalizedMerchant: r.settled_normalized_merchant
+        ? String(r.settled_normalized_merchant)
+        : null,
+      settledAmount:
+        r.settled_amount !== null && r.settled_amount !== undefined
+          ? Number(r.settled_amount)
+          : null,
       notes: r.notes ? String(r.notes) : null,
       createdAt: Number(r.created_at),
       updatedAt: Number(r.updated_at),
@@ -566,9 +639,68 @@ export async function restoreCentlyBackup(
     manualTransactionsRestored: 0,
   };
 
+  // Validate external URLs before writing anything
+  let validatedWebhook: string | null = null;
+  if (data.notificationSettings?.webhookUrl?.trim()) {
+    const check = validateWebhookUrl(data.notificationSettings.webhookUrl);
+    if (!check.ok) {
+      throw new Error(`Invalid backup notificationSettings.webhookUrl: ${check.reason}`);
+    }
+    validatedWebhook = check.url;
+  }
+
+  // Preload current keys so the entire restore commits in one atomic write batch
+  // (also avoids libsql's sqlite3 transaction() detaching :memory: connections).
+  const [itemsRows, accRows, txRows] = await Promise.all([
+    db.execute("SELECT id, item_id FROM plaid_items"),
+    db.execute("SELECT id, plaid_account_id FROM accounts"),
+    db.execute("SELECT id, plaid_transaction_id, date, normalized_merchant, amount FROM transactions"),
+  ]);
+
+  const virtualItemByKey = new Map<string, string>();
+  for (const r of itemsRows.rows) {
+    virtualItemByKey.set(String(r.item_id), String(r.id));
+  }
+
+  const validAccIds = new Set<string>(accRows.rows.map((r) => String(r.id)));
+  const accByPlaidId = new Map<string, string>();
+  for (const r of accRows.rows) {
+    if (r.plaid_account_id) accByPlaidId.set(String(r.plaid_account_id), String(r.id));
+  }
+
+  const txById = new Set<string>();
+  const txByPlaidId = new Map<string, string>();
+  const txsBySig = new Map<string, Array<{ id: string; amount: number }>>();
+  const addTxIndex = (
+    id: string,
+    plaidTxId: string | null,
+    date: string,
+    normalizedMerchant: string,
+    amount: number
+  ) => {
+    txById.add(id);
+    if (plaidTxId) txByPlaidId.set(plaidTxId, id);
+    const sigKey = `${date}\0${normalizedMerchant}`;
+    const list = txsBySig.get(sigKey) ?? [];
+    list.push({ id, amount });
+    txsBySig.set(sigKey, list);
+  };
+  for (const r of txRows.rows) {
+    addTxIndex(
+      String(r.id),
+      r.plaid_transaction_id ? String(r.plaid_transaction_id) : null,
+      String(r.date),
+      String(r.normalized_merchant),
+      Number(r.amount)
+    );
+  }
+
+  const stmts: InStatement[] = [];
+  const manualTxStmtIndices: number[] = [];
+
   for (const c of data.customCategories ?? []) {
     if (!c?.name || !c?.color) continue;
-    await db.execute({
+    stmts.push({
       sql: `
         INSERT INTO custom_categories (name, color, created_at)
         VALUES (?, ?, ?)
@@ -581,7 +713,7 @@ export async function restoreCentlyBackup(
 
   for (const b of data.budgets ?? []) {
     if (!b?.category || !Number.isFinite(Number(b.monthlyLimit))) continue;
-    await db.execute({
+    stmts.push({
       sql: `
         INSERT INTO budgets (category, monthly_limit, rollover, updated_at)
         VALUES (?, ?, ?, ?)
@@ -597,7 +729,7 @@ export async function restoreCentlyBackup(
 
   for (const r of data.categoryRules ?? []) {
     if (!r?.id || !r?.pattern || !r?.category) continue;
-    await db.execute({
+    stmts.push({
       sql: `
         INSERT INTO category_rules (id, pattern, category, is_transfer, created_at)
         VALUES (?, ?, ?, ?, ?)
@@ -618,7 +750,7 @@ export async function restoreCentlyBackup(
 
   for (const a of data.manualAssets ?? []) {
     if (!a?.id || !a?.name) continue;
-    await db.execute({
+    stmts.push({
       sql: `
         INSERT INTO manual_assets (id, name, kind, subtype, balance, notes, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -645,7 +777,7 @@ export async function restoreCentlyBackup(
 
   for (const m of data.manualRecurring ?? []) {
     if (!m?.id || !m?.name || !m?.nextDueDate) continue;
-    await db.execute({
+    stmts.push({
       sql: `
         INSERT INTO manual_recurring (
           id, merchant_key, name, category, direction, amount, cadence, next_due_date,
@@ -688,7 +820,7 @@ export async function restoreCentlyBackup(
 
   for (const o of data.recurringOverrides ?? []) {
     if (!o?.merchantKey) continue;
-    await db.execute({
+    stmts.push({
       sql: `
         INSERT INTO recurring_overrides (
           merchant_key, status, custom_name, custom_amount, custom_cadence,
@@ -720,18 +852,82 @@ export async function restoreCentlyBackup(
     counts.recurringOverrides += 1;
   }
 
-  const accRows = await db.execute("SELECT id, plaid_account_id FROM accounts");
-  const validAccIds = new Set(accRows.rows.map((r) => String(r.id)));
-  const accByPlaidId = new Map<string, string>();
-  for (const r of accRows.rows) {
-    if (r.plaid_account_id) accByPlaidId.set(String(r.plaid_account_id), String(r.id));
+  const ensureVirtualItem = (isCsv: boolean): string => {
+    const itemKey = isCsv ? "csv_imports_item" : "manual_item";
+    const existing = virtualItemByKey.get(itemKey);
+    if (existing) return existing;
+
+    const itemName = isCsv ? "CSV Statement Imports" : "Manual & CSV Imports";
+    const defaultRowId = isCsv ? "item_csv_imports" : "item_manual_default";
+    stmts.push({
+      sql: `
+        INSERT OR IGNORE INTO plaid_items (id, item_id, institution_name, access_token_enc, status, is_demo, created_at)
+        VALUES (?, ?, ?, 'manual', 'active', 0, ?)
+      `,
+      args: [defaultRowId, itemKey, itemName, now],
+    });
+    virtualItemByKey.set(itemKey, defaultRowId);
+    return defaultRowId;
+  };
+
+  for (const mt of data.manualTransactions ?? []) {
+    if (!mt?.id || !mt?.date || !mt?.name) continue;
+    const itemRowId = ensureVirtualItem(mt.source === "csv");
+
+    const accId = mt.accountId || "acc_manual_default";
+    if (!validAccIds.has(accId)) {
+      stmts.push({
+        sql: `
+          INSERT OR IGNORE INTO accounts (id, item_id, name, type, current_balance, iso_currency_code, hidden, updated_at)
+          VALUES (?, ?, ?, ?, 0, ?, 0, ?)
+        `,
+        args: [accId, itemRowId, mt.accountName || "Manual Cash", mt.accountType || "depository", mt.isoCurrencyCode || "USD", now],
+      });
+      validAccIds.add(accId);
+    }
+
+    manualTxStmtIndices.push(stmts.length);
+    stmts.push({
+      sql: `
+        INSERT OR IGNORE INTO transactions (
+          id, account_id, date, name, merchant_name, normalized_merchant, amount,
+          iso_currency_code, category, pending, is_transfer, is_excluded,
+          user_category, offset_category, tags, notes, source, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+      args: [
+        String(mt.id),
+        accId,
+        String(mt.date),
+        String(mt.name),
+        mt.merchantName ?? null,
+        String(mt.normalizedMerchant),
+        Number(mt.amount),
+        String(mt.isoCurrencyCode || "USD"),
+        String(mt.category || "Other"),
+        mt.isTransfer ? 1 : 0,
+        mt.isExcluded ? 1 : 0,
+        mt.userCategory ?? null,
+        mt.offsetCategory ?? null,
+        mt.tags && mt.tags.length > 0 ? JSON.stringify(mt.tags) : null,
+        mt.notes ?? null,
+        String(mt.source || "manual"),
+        Number(mt.createdAt) || now,
+        Number(mt.updatedAt) || now,
+      ],
+    });
+    if (!txById.has(String(mt.id))) {
+      addTxIndex(String(mt.id), null, String(mt.date), String(mt.normalizedMerchant), Number(mt.amount));
+    }
   }
 
   for (const g of data.goals ?? []) {
     if (!g?.id || !g?.name) continue;
+    const explicitUnlink = g.linkedAccountId === null;
     const linkedAcc =
       g.linkedAccountId && validAccIds.has(g.linkedAccountId) ? g.linkedAccountId : null;
-    await db.execute({
+    stmts.push({
       sql: `
         INSERT INTO financial_goals (
           id, name, type, target_amount, current_amount, monthly_contribution,
@@ -745,7 +941,7 @@ export async function restoreCentlyBackup(
           current_amount = excluded.current_amount,
           monthly_contribution = excluded.monthly_contribution,
           target_date = excluded.target_date,
-          linked_account_id = COALESCE(excluded.linked_account_id, financial_goals.linked_account_id),
+          linked_account_id = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(excluded.linked_account_id, financial_goals.linked_account_id) END,
           color = excluded.color,
           notes = excluded.notes,
           updated_at = excluded.updated_at
@@ -763,6 +959,7 @@ export async function restoreCentlyBackup(
         g.notes ?? null,
         Number(g.createdAt) || now,
         Number(g.updatedAt) || now,
+        explicitUnlink ? 1 : 0,
       ],
     });
     counts.goals += 1;
@@ -770,7 +967,7 @@ export async function restoreCentlyBackup(
 
   for (const s of data.netWorthSnapshots ?? []) {
     if (!s?.date) continue;
-    await db.execute({
+    stmts.push({
       sql: `
         INSERT INTO net_worth_snapshots (
           date, liquid_cash, investments, manual_assets, credit_debt, loans,
@@ -807,7 +1004,10 @@ export async function restoreCentlyBackup(
 
   if (data.notificationSettings) {
     const ns = data.notificationSettings;
-    await db.execute({
+    const emailTo = ns.emailTo?.trim() || null;
+    const rawThreshold = Number(ns.largeTxThreshold);
+    const threshold = Number.isFinite(rawThreshold) ? Math.max(50, rawThreshold) : 500;
+    stmts.push({
       sql: `
         INSERT INTO notification_settings (
           id, webhook_url, email_to, notify_price_hikes, notify_bills_due,
@@ -825,72 +1025,16 @@ export async function restoreCentlyBackup(
           updated_at = excluded.updated_at
       `,
       args: [
-        ns.webhookUrl ?? null,
-        ns.emailTo ?? null,
+        validatedWebhook,
+        emailTo,
         ns.notifyPriceHikes ? 1 : 0,
         ns.notifyBillsDue ? 1 : 0,
         ns.notifyOverBudget ? 1 : 0,
         ns.notifyLargeTx ? 1 : 0,
-        Number(ns.largeTxThreshold) || 500,
+        Number(threshold.toFixed(2)),
         Number(ns.updatedAt) || now,
       ],
     });
-  }
-
-  // Restore manual / CSV ledger items first so overrides also apply if needed
-  for (const mt of data.manualTransactions ?? []) {
-    if (!mt?.id || !mt?.date || !mt?.name) continue;
-    const itemKey = mt.source === "csv" ? "csv_imports_item" : "manual_item";
-    const itemName = mt.source === "csv" ? "CSV Statements" : "Manual Accounts";
-    const itemRowId = mt.source === "csv" ? "item_csv_imports" : "item_manual";
-    await db.execute({
-      sql: `
-        INSERT OR IGNORE INTO plaid_items (id, item_id, institution_name, access_token_enc, status, is_demo, created_at)
-        VALUES (?, ?, ?, 'local', 'active', 0, ?)
-      `,
-      args: [itemRowId, itemKey, itemName, now],
-    });
-
-    const accId = mt.accountId || "acc_manual_default";
-    await db.execute({
-      sql: `
-        INSERT OR IGNORE INTO accounts (id, item_id, name, type, current_balance, iso_currency_code, hidden, updated_at)
-        VALUES (?, ?, ?, ?, 0, ?, 0, ?)
-      `,
-      args: [accId, itemRowId, mt.accountName || "Manual Cash", mt.accountType || "depository", mt.isoCurrencyCode || "USD", now],
-    });
-
-    const insRes = await db.execute({
-      sql: `
-        INSERT OR IGNORE INTO transactions (
-          id, account_id, date, name, merchant_name, normalized_merchant, amount,
-          iso_currency_code, category, pending, is_transfer, is_excluded,
-          user_category, offset_category, tags, notes, source, created_at, updated_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `,
-      args: [
-        String(mt.id),
-        accId,
-        String(mt.date),
-        String(mt.name),
-        mt.merchantName ?? null,
-        String(mt.normalizedMerchant),
-        Number(mt.amount),
-        String(mt.isoCurrencyCode || "USD"),
-        String(mt.category || "Other"),
-        mt.isTransfer ? 1 : 0,
-        mt.isExcluded ? 1 : 0,
-        mt.userCategory ?? null,
-        mt.offsetCategory ?? null,
-        mt.tags && mt.tags.length > 0 ? JSON.stringify(mt.tags) : null,
-        mt.notes ?? null,
-        String(mt.source || "manual"),
-        Number(mt.createdAt) || now,
-        Number(mt.updatedAt) || now,
-      ],
-    });
-    if (insRes.rowsAffected > 0) counts.manualTransactionsRestored += 1;
   }
 
   for (const ac of data.accountCustomizations ?? []) {
@@ -900,48 +1044,84 @@ export async function restoreCentlyBackup(
         ? accByPlaidId.get(ac.plaidAccountId)
         : undefined;
     if (!targetAccId) continue;
-    await db.execute({
+    stmts.push({
       sql: "UPDATE accounts SET custom_name = ?, apy = ?, hidden = ?, updated_at = ? WHERE id = ?",
       args: [ac.customName ?? null, ac.apy ?? null, ac.hidden ? 1 : 0, now, targetAccId],
     });
     counts.accountsUpdated += 1;
   }
 
+  for (const liab of data.accountLiabilities ?? []) {
+    const targetAccId = validAccIds.has(liab.accountId)
+      ? liab.accountId
+      : liab.plaidAccountId
+        ? accByPlaidId.get(liab.plaidAccountId)
+        : undefined;
+    if (!targetAccId) continue;
+    stmts.push({
+      sql: `
+        INSERT INTO account_liabilities (
+          account_id, kind, apr, minimum_payment, next_due_date,
+          last_statement_balance, origination_principal, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(account_id) DO UPDATE SET
+          kind = excluded.kind,
+          apr = excluded.apr,
+          minimum_payment = excluded.minimum_payment,
+          next_due_date = excluded.next_due_date,
+          last_statement_balance = excluded.last_statement_balance,
+          origination_principal = excluded.origination_principal,
+          updated_at = excluded.updated_at
+      `,
+      args: [
+        targetAccId,
+        String(liab.kind || "credit"),
+        liab.apr ?? null,
+        liab.minimumPayment ?? null,
+        liab.nextDueDate ?? null,
+        liab.lastStatementBalance ?? null,
+        liab.originationPrincipal ?? null,
+        Number(liab.updatedAt) || now,
+      ],
+    });
+  }
+
+  const findTxBySig = (
+    date: string,
+    normalizedMerchant: string,
+    amount: number,
+    excludeSet?: Set<string>
+  ): string | null => {
+    const candidates = txsBySig.get(`${date}\0${normalizedMerchant}`);
+    if (!candidates) return null;
+    const match = candidates.find(
+      (c) => Math.abs(c.amount - amount) < 0.01 && (!excludeSet || !excludeSet.has(c.id))
+    );
+    return match ? match.id : null;
+  };
+
   // Restore transaction user overrides & splits by ID, plaid_transaction_id, or date+merchant+amount
+  const matchedOverrideTxIds = new Set<string>();
   for (const ov of data.transactionOverrides ?? []) {
     let targetTxId: string | null = null;
-    const byId = await db.execute({
-      sql: "SELECT id FROM transactions WHERE id = ?",
-      args: [ov.id],
-    });
-    if (byId.rows[0]) {
-      targetTxId = String(byId.rows[0].id);
-    } else if (ov.plaidTransactionId) {
-      const byPlaid = await db.execute({
-        sql: "SELECT id FROM transactions WHERE plaid_transaction_id = ?",
-        args: [ov.plaidTransactionId],
-      });
-      if (byPlaid.rows[0]) targetTxId = String(byPlaid.rows[0].id);
-    }
-
-    if (!targetTxId) {
-      const bySig = await db.execute({
-        sql: `
-          SELECT id FROM transactions
-          WHERE date = ? AND normalized_merchant = ? AND ABS(amount - ?) < 0.01
-          LIMIT 1
-        `,
-        args: [ov.date, ov.normalizedMerchant, Number(ov.amount)],
-      });
-      if (bySig.rows[0]) targetTxId = String(bySig.rows[0].id);
+    if (txById.has(ov.id)) {
+      targetTxId = ov.id;
+    } else if (ov.plaidTransactionId && txByPlaidId.has(ov.plaidTransactionId)) {
+      targetTxId = txByPlaidId.get(ov.plaidTransactionId) ?? null;
+    } else {
+      targetTxId = findTxBySig(ov.date, ov.normalizedMerchant, Number(ov.amount), matchedOverrideTxIds);
     }
 
     if (!targetTxId) continue;
+    matchedOverrideTxIds.add(targetTxId);
 
-    await db.execute({
+    const nextUserCategory = ov.userCategory ?? null;
+    stmts.push({
       sql: `
         UPDATE transactions
-        SET user_category = ?,
+        SET category = CASE WHEN ? IS NOT NULL THEN ? ELSE category END,
+            user_category = CASE WHEN ? IS NOT NULL THEN ? ELSE user_category END,
             offset_category = ?,
             tags = ?,
             notes = ?,
@@ -951,7 +1131,10 @@ export async function restoreCentlyBackup(
         WHERE id = ?
       `,
       args: [
-        ov.userCategory ?? null,
+        nextUserCategory,
+        nextUserCategory,
+        nextUserCategory,
+        nextUserCategory,
         ov.offsetCategory ?? null,
         ov.tags && ov.tags.length > 0 ? JSON.stringify(ov.tags) : null,
         ov.notes ?? null,
@@ -963,14 +1146,14 @@ export async function restoreCentlyBackup(
     });
 
     if (ov.splits && ov.splits.length > 0) {
-      await db.execute({
+      stmts.push({
         sql: "DELETE FROM transaction_splits WHERE transaction_id = ?",
         args: [targetTxId],
       });
       for (const s of ov.splits) {
-        await db.execute({
+        stmts.push({
           sql: `
-            INSERT INTO transaction_splits (id, transaction_id, category, amount, notes, created_at)
+            INSERT OR REPLACE INTO transaction_splits (id, transaction_id, category, amount, notes, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
           `,
           args: [String(s.id), targetTxId, String(s.category), Number(s.amount), s.notes ?? null, now],
@@ -983,7 +1166,19 @@ export async function restoreCentlyBackup(
 
   if (data.rothSettings) {
     const rs = data.rothSettings;
-    await db.execute({
+    const expectedReturnPct =
+      rs.expectedReturnPct !== null &&
+      rs.expectedReturnPct !== undefined &&
+      Number.isFinite(Number(rs.expectedReturnPct))
+        ? Number(rs.expectedReturnPct)
+        : 8;
+    const yearsToRetirement =
+      rs.yearsToRetirement !== null &&
+      rs.yearsToRetirement !== undefined &&
+      Number.isFinite(Number(rs.yearsToRetirement))
+        ? Number(rs.yearsToRetirement)
+        : 25;
+    stmts.push({
       sql: `
         INSERT INTO roth_settings (
           id, is_catch_up_50, prior_contributions_basis, expected_return_pct, years_to_retirement, updated_at
@@ -998,9 +1193,9 @@ export async function restoreCentlyBackup(
       `,
       args: [
         rs.isCatchUp50 ? 1 : 0,
-        Number(rs.priorContributionsBasis) || 0,
-        Number(rs.expectedReturnPct) || 8,
-        Number(rs.yearsToRetirement) || 25,
+        Number.isFinite(Number(rs.priorContributionsBasis)) ? Number(rs.priorContributionsBasis) : 0,
+        expectedReturnPct,
+        yearsToRetirement,
         Number(rs.updatedAt) || now,
       ],
     });
@@ -1008,7 +1203,7 @@ export async function restoreCentlyBackup(
 
   for (const ov of data.investmentTaxYearOverrides ?? []) {
     if (!ov?.plaidInvestmentTransactionId || !Number.isFinite(Number(ov.taxYear))) continue;
-    await db.execute({
+    stmts.push({
       sql: "UPDATE investment_transactions SET tax_year = ? WHERE plaid_investment_transaction_id = ?",
       args: [Math.round(Number(ov.taxYear)), String(ov.plaidInvestmentTransactionId)],
     });
@@ -1016,9 +1211,13 @@ export async function restoreCentlyBackup(
 
   for (const mit of data.manualInvestmentTransactions ?? []) {
     if (!mit?.id || !mit?.date || !mit?.name) continue;
-    const accId = validAccIds.has(mit.accountId) ? mit.accountId : null;
+    const accId = validAccIds.has(mit.accountId)
+      ? mit.accountId
+      : mit.plaidAccountId
+        ? accByPlaidId.get(mit.plaidAccountId) ?? null
+        : null;
     if (!accId) continue;
-    await db.execute({
+    stmts.push({
       sql: `
         INSERT OR IGNORE INTO investment_transactions (
           id, account_id, plaid_investment_transaction_id, security_id, ticker, name,
@@ -1047,41 +1246,34 @@ export async function restoreCentlyBackup(
   for (const iou of data.sharedIous ?? []) {
     if (!iou?.id || !Number.isFinite(Number(iou.owedAmount))) continue;
     let targetTxId: string | null = null;
-    const byId = await db.execute({
-      sql: "SELECT id FROM transactions WHERE id = ?",
-      args: [iou.transactionId],
-    });
-    if (byId.rows[0]) {
-      targetTxId = String(byId.rows[0].id);
-    } else if (iou.plaidTransactionId) {
-      const byPlaid = await db.execute({
-        sql: "SELECT id FROM transactions WHERE plaid_transaction_id = ?",
-        args: [iou.plaidTransactionId],
-      });
-      if (byPlaid.rows[0]) targetTxId = String(byPlaid.rows[0].id);
+    if (txById.has(iou.transactionId)) {
+      targetTxId = iou.transactionId;
+    } else if (iou.plaidTransactionId && txByPlaidId.has(iou.plaidTransactionId)) {
+      targetTxId = txByPlaidId.get(iou.plaidTransactionId) ?? null;
     } else if (iou.date && iou.normalizedMerchant) {
-      const bySig = await db.execute({
-        sql: `
-          SELECT id FROM transactions
-          WHERE date = ? AND normalized_merchant = ? AND ABS(amount - ?) < 0.01
-          LIMIT 1
-        `,
-        args: [iou.date, iou.normalizedMerchant, Number(iou.amount)],
-      });
-      if (bySig.rows[0]) targetTxId = String(bySig.rows[0].id);
+      targetTxId = findTxBySig(iou.date, iou.normalizedMerchant, Number(iou.amount));
     }
     if (!targetTxId) continue;
 
     let validSettledId: string | null = null;
-    if (iou.settledTxId) {
-      const sCheck = await db.execute({
-        sql: "SELECT id FROM transactions WHERE id = ?",
-        args: [iou.settledTxId],
-      });
-      if (sCheck.rows[0]) validSettledId = String(sCheck.rows[0].id);
+    if (iou.settledTxId && txById.has(iou.settledTxId)) {
+      validSettledId = iou.settledTxId;
+    } else if (iou.settledPlaidTransactionId && txByPlaidId.has(iou.settledPlaidTransactionId)) {
+      validSettledId = txByPlaidId.get(iou.settledPlaidTransactionId) ?? null;
+    } else if (
+      iou.settledDate &&
+      iou.settledNormalizedMerchant &&
+      iou.settledAmount !== null &&
+      iou.settledAmount !== undefined
+    ) {
+      validSettledId = findTxBySig(
+        iou.settledDate,
+        iou.settledNormalizedMerchant,
+        Number(iou.settledAmount)
+      );
     }
 
-    await db.execute({
+    stmts.push({
       sql: `
         INSERT INTO shared_ious (
           id, transaction_id, owed_amount, person_name, status, settled_tx_id, notes, created_at, updated_at
@@ -1107,6 +1299,15 @@ export async function restoreCentlyBackup(
         Number(iou.updatedAt) || now,
       ],
     });
+  }
+
+  if (stmts.length > 0) {
+    const results = await db.batch(stmts, "write");
+    for (const idx of manualTxStmtIndices) {
+      if ((results[idx]?.rowsAffected ?? 0) > 0) {
+        counts.manualTransactionsRestored += 1;
+      }
+    }
   }
 
   return counts;

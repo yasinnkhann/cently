@@ -43,6 +43,12 @@ export function getLocalIsoDate(now = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+export function escapeCsvCell(value: string | number | null | undefined): string {
+  const s = String(value ?? "");
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
 export function formatRelativeTime(timestampMs: number | null): string {
   if (!timestampMs) return "Never";
   const diffSec = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000));

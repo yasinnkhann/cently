@@ -21,27 +21,41 @@ function isPublicPath(pathname: string): boolean {
   return false;
 }
 
+function isExternalCallbackPath(pathname: string): boolean {
+  // Plaid webhooks verify Plaid's ES256 JWT signature directly
+  if (pathname === "/api/plaid/webhook") return true;
+  // Vercel Schedules invoke private schedule routes internally
+  if (pathname.startsWith("/api/schedules/")) return true;
+  return false;
+}
+
 export async function middleware(request: NextRequest) {
-  if (!isAuthEnabled()) {
-    return NextResponse.next();
-  }
-
   const { pathname } = request.nextUrl;
-  if (isPublicPath(pathname)) {
-    return NextResponse.next();
-  }
 
-  if (pathname.startsWith("/api/")) {
+  // Enforce same-origin checks on browser-initiated mutating API requests even when
+  // auth is disabled (local dev) and on /api/auth/login + /api/auth/logout.
+  if (pathname.startsWith("/api/") && !isExternalCallbackPath(pathname)) {
+    const hostHeader = process.env.VERCEL
+      ? request.headers.get("x-forwarded-host") || request.headers.get("host")
+      : request.headers.get("host") || request.nextUrl.host;
     const originCheck = isSameOriginMutationRequest({
       method: request.method,
       originHeader: request.headers.get("origin"),
       refererHeader: request.headers.get("referer"),
-      hostHeader: request.headers.get("x-forwarded-host") || request.headers.get("host"),
+      hostHeader,
       secFetchSiteHeader: request.headers.get("sec-fetch-site"),
     });
     if (!originCheck.ok) {
       return NextResponse.json({ error: originCheck.reason || "Invalid origin" }, { status: 403 });
     }
+  }
+
+  if (!isAuthEnabled()) {
+    return NextResponse.next();
+  }
+
+  if (isPublicPath(pathname)) {
+    return NextResponse.next();
   }
 
   const token = request.cookies.get(AUTH_COOKIE_NAME)?.value;

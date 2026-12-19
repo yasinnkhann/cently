@@ -1,3 +1,4 @@
+import { escapeHtml, validateWebhookUrl } from "@/lib/security";
 import type { NotificationSettingsRecord, SmartAlertRecord } from "@/types/finance";
 
 export interface DispatchResult {
@@ -62,26 +63,33 @@ export async function dispatchAlertsDigest(
   const markdownBody = `${header}\n\n${lines.join("\n")}`;
 
   // 1. Webhook delivery (compatible with Discord, Slack, and generic JSON receivers)
-  const webhookUrl = settings.webhookUrl?.trim();
-  if (webhookUrl && /^https?:\/\//i.test(webhookUrl)) {
-    try {
-      const res = await fetch(webhookUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          content: markdownBody, // Discord
-          text: markdownBody.replace(/\*\*/g, "*"), // Slack
-          source: "cently",
-          alerts: activeAlerts,
-        }),
-      });
-      if (!res.ok) {
-        result.errors.push(`Webhook returned HTTP ${res.status}`);
-      } else {
-        result.sentWebhook = true;
+  const webhookRaw = settings.webhookUrl?.trim();
+  if (webhookRaw) {
+    const check = validateWebhookUrl(webhookRaw);
+    if (!check.ok) {
+      result.errors.push(`Blocked webhook URL: ${check.reason}`);
+    } else {
+      try {
+        const res = await fetch(check.url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          redirect: "error",
+          signal: AbortSignal.timeout(8000),
+          body: JSON.stringify({
+            content: markdownBody, // Discord
+            text: markdownBody.replace(/\*\*/g, "*"), // Slack
+            source: "cently",
+            alerts: activeAlerts,
+          }),
+        });
+        if (!res.ok) {
+          result.errors.push(`Webhook returned HTTP ${res.status}`);
+        } else {
+          result.sentWebhook = true;
+        }
+      } catch (err) {
+        result.errors.push(err instanceof Error ? err.message : "Webhook delivery failed");
       }
-    } catch (err) {
-      result.errors.push(err instanceof Error ? err.message : "Webhook delivery failed");
     }
   }
 
@@ -90,10 +98,11 @@ export async function dispatchAlertsDigest(
   const emailTo = settings.emailTo?.trim();
   if (resendKey && emailTo) {
     try {
+      const safeHeader = escapeHtml(header);
       const htmlList = activeAlerts
         .map(
           (a) =>
-            `<li style="margin-bottom:8px;"><strong>${a.title}</strong><br/><span style="color:#64748b;">${a.detail}</span></li>`
+            `<li style="margin-bottom:8px;"><strong>${escapeHtml(a.title)}</strong><br/><span style="color:#64748b;">${escapeHtml(a.detail)}</span></li>`
         )
         .join("");
       const res = await fetch("https://api.resend.com/emails", {
@@ -102,11 +111,12 @@ export async function dispatchAlertsDigest(
           "Content-Type": "application/json",
           Authorization: `Bearer ${resendKey}`,
         },
+        signal: AbortSignal.timeout(8000),
         body: JSON.stringify({
           from: process.env.RESEND_FROM?.trim() || "Cently Alerts <onboarding@resend.dev>",
           to: [emailTo],
           subject: header,
-          html: `<div style="font-family:sans-serif;max-width:560px;"><h2>${header}</h2><ul>${htmlList}</ul></div>`,
+          html: `<div style="font-family:sans-serif;max-width:560px;"><h2>${safeHeader}</h2><ul>${htmlList}</ul></div>`,
         }),
       });
       if (!res.ok) {

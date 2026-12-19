@@ -33,15 +33,17 @@ export function getRequestOrigin(request: Request): string {
   if (explicit) return explicit.replace(/\/+$/, "");
 
   const url = new URL(request.url);
-  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
-  if (forwardedHost) {
-    const isLocal =
-      forwardedHost.startsWith("localhost") ||
-      forwardedHost.startsWith("127.0.0.1") ||
-      forwardedHost.startsWith("[::1]");
-    const proto = forwardedProto || (isLocal ? "http" : "https");
-    return `${proto}://${forwardedHost}`;
+  if (process.env.VERCEL) {
+    const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+    const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+    if (forwardedHost) {
+      const isLocal =
+        forwardedHost.startsWith("localhost") ||
+        forwardedHost.startsWith("127.0.0.1") ||
+        forwardedHost.startsWith("[::1]");
+      const proto = forwardedProto || (isLocal ? "http" : "https");
+      return `${proto}://${forwardedHost}`;
+    }
   }
   return url.origin;
 }

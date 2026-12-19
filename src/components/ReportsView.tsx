@@ -38,7 +38,7 @@ import {
   type TransactionRecord,
 } from "@/types/finance";
 import { computeNeedsWantsSavings, computePeriodInvestmentFlows } from "@/lib/analyticsCore";
-import { formatShortDate } from "@/lib/format";
+import { escapeCsvCell, formatShortDate } from "@/lib/format";
 import { useMoney } from "@/components/PrivacyProvider";
 import WhatIfSimulator from "@/components/WhatIfSimulator";
 
@@ -126,11 +126,7 @@ export default function ReportsView({
 
   const handleDownloadTaxCsv = () => {
     if (!activeTaxPrep) return;
-    const esc = (v: string | number) => {
-      const s = String(v ?? "");
-      const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
-      return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-    };
+    const esc = escapeCsvCell;
     const lines = [
       ["Section", "Date / Year", "Tag / Item", "Category / Bucket", "Account", "Amount", "Notes"]
         .map(esc)

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { escapeLikePattern } from "@/lib/security";
 import { CATEGORIES } from "@/types/finance";
 
 export const dynamic = "force-dynamic";
@@ -75,12 +76,12 @@ export async function POST(request: Request) {
 
     let backfilled = 0;
     if (body.applyToExisting !== false) {
-      const likePat = `%${pattern}%`;
+      const likePat = `%${escapeLikePattern(pattern)}%`;
       const res = await db.execute({
         sql: `
           UPDATE transactions
           SET category = ?, user_category = ?, is_transfer = ?, updated_at = ?
-          WHERE lower(name) LIKE ? OR lower(COALESCE(merchant_name, '')) LIKE ? OR lower(normalized_merchant) LIKE ?
+          WHERE lower(name) LIKE ? ESCAPE '\\' OR lower(COALESCE(merchant_name, '')) LIKE ? ESCAPE '\\' OR lower(normalized_merchant) LIKE ? ESCAPE '\\'
         `,
         args: [
           isTransfer ? "Transfer" : category,

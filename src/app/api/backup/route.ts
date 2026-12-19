@@ -5,6 +5,8 @@ import { exportCentlyBackup, restoreCentlyBackup } from "@/lib/backup";
 
 export const dynamic = "force-dynamic";
 
+const MAX_BACKUP_BYTES = 10 * 1024 * 1024; // 10 MB safety limit
+
 export async function GET() {
   try {
     const db = await getDb();
@@ -27,7 +29,32 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
+    const declaredLen = Number(request.headers.get("content-length") || 0);
+    if (declaredLen > MAX_BACKUP_BYTES) {
+      return NextResponse.json(
+        { error: "Backup file is too large (max 10 MB)." },
+        { status: 413 }
+      );
+    }
+
+    const rawText = await request.text();
+    if (Buffer.byteLength(rawText, "utf8") > MAX_BACKUP_BYTES) {
+      return NextResponse.json(
+        { error: "Backup file is too large (max 10 MB)." },
+        { status: 413 }
+      );
+    }
+
+    let body: unknown;
+    try {
+      body = JSON.parse(rawText);
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid backup JSON file." },
+        { status: 400 }
+      );
+    }
+
     const db = await getDb();
     const result = await restoreCentlyBackup(db, body);
     return NextResponse.json({ ok: true, restored: result });

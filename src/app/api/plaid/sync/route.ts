@@ -24,10 +24,10 @@ export async function POST(request: Request) {
     const db = await getDb();
     const res = targetItemId
       ? await db.execute({
-          sql: "SELECT id FROM plaid_items WHERE id = ? AND is_demo = 0 AND access_token_enc != 'manual'",
+          sql: "SELECT id FROM plaid_items WHERE id = ? AND is_demo = 0 AND access_token_enc NOT IN ('manual', 'local') AND item_id NOT IN ('manual_item', 'csv_imports_item')",
           args: [targetItemId],
         })
-      : await db.execute("SELECT id FROM plaid_items WHERE is_demo = 0 AND access_token_enc != 'manual'");
+      : await db.execute("SELECT id FROM plaid_items WHERE is_demo = 0 AND access_token_enc NOT IN ('manual', 'local') AND item_id NOT IN ('manual_item', 'csv_imports_item')");
 
     if (res.rows.length === 0) {
       return NextResponse.json({

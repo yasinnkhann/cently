@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { categorizeTransaction, normalizeMerchant } from "@/lib/categorizer";
 import { normalizeTagsList, parseTagsJson } from "@/lib/analytics";
+import { escapeLikePattern } from "@/lib/security";
 import { CATEGORIES, type CategoryName, type TransactionRecord, type TransactionSplitRecord } from "@/types/finance";
 
 export const dynamic = "force-dynamic";
@@ -72,14 +73,14 @@ export async function GET(request: Request) {
       args.push(categoryFilter, categoryFilter, categoryFilter);
     }
     if (tagFilter !== "ALL" && tagFilter !== "all") {
-      where.push("lower(COALESCE(t.tags, '')) LIKE ?");
-      args.push(`%"${tagFilter}"%`);
+      where.push("lower(COALESCE(t.tags, '')) LIKE ? ESCAPE '\\'");
+      args.push(`%"${escapeLikePattern(tagFilter)}"%`);
     }
     if (search) {
       where.push(
-        "(lower(t.name) LIKE ? OR lower(COALESCE(t.merchant_name, '')) LIKE ? OR lower(COALESCE(t.user_category, t.category)) LIKE ? OR lower(COALESCE(t.notes, '')) LIKE ? OR lower(COALESCE(t.tags, '')) LIKE ?)"
+        "(lower(t.name) LIKE ? ESCAPE '\\' OR lower(COALESCE(t.merchant_name, '')) LIKE ? ESCAPE '\\' OR lower(COALESCE(t.user_category, t.category)) LIKE ? ESCAPE '\\' OR lower(COALESCE(t.notes, '')) LIKE ? ESCAPE '\\' OR lower(COALESCE(t.tags, '')) LIKE ? ESCAPE '\\')"
       );
-      const pat = `%${search}%`;
+      const pat = `%${escapeLikePattern(search)}%`;
       args.push(pat, pat, pat, pat, pat);
     }
 

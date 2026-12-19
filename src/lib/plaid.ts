@@ -241,7 +241,9 @@ async function upsertPlaidAccounts(internalItemId: string, plaidAccounts: Accoun
 
 async function loadCategoryRules(): Promise<CategoryRule[]> {
   const db = await getDb();
-  const res = await db.execute("SELECT id, pattern, category, is_transfer, created_at FROM category_rules");
+  const res = await db.execute(
+    "SELECT id, pattern, category, is_transfer, created_at FROM category_rules ORDER BY created_at DESC"
+  );
   return res.rows.map((r) => ({
     id: String(r.id),
     pattern: String(r.pattern),
@@ -249,6 +251,27 @@ async function loadCategoryRules(): Promise<CategoryRule[]> {
     isTransfer: Number(r.is_transfer) === 1,
     createdAt: Number(r.created_at),
   }));
+}
+
+const REAUTH_ERROR_CODES = new Set([
+  "ITEM_LOGIN_REQUIRED",
+  "PENDING_EXPIRATION",
+  "USER_PERMISSION_REVOKED",
+  "INVALID_ACCESS_TOKEN",
+  "ITEM_LOCKED",
+]);
+
+const EXPECTED_OPTIONAL_PRODUCT_ERRORS = new Set([
+  "PRODUCTS_NOT_SUPPORTED",
+  "PRODUCT_NOT_READY",
+  "INVALID_PRODUCT",
+  "NO_INVESTMENT_ACCOUNTS",
+  "NO_LIABILITY_ACCOUNTS",
+  "ADDITIONAL_CONSENT_REQUIRED",
+]);
+
+function extractPlaidErrorCode(err: unknown): string | undefined {
+  return (err as { response?: { data?: { error_code?: string } } })?.response?.data?.error_code;
 }
 
 export interface SyncItemResult {
@@ -275,7 +298,15 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
   }
 
   const row = itemRes.rows[0];
-  if (Number(row.is_demo) === 1) {
+  const tokenMarker = String(row.access_token_enc);
+  const rawItemId = String(row.item_id);
+  if (
+    Number(row.is_demo) === 1 ||
+    tokenMarker === "manual" ||
+    tokenMarker === "local" ||
+    rawItemId === "manual_item" ||
+    rawItemId === "csv_imports_item"
+  ) {
     return {
       itemId: internalItemId,
       institutionName: String(row.institution_name),
@@ -286,7 +317,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
     };
   }
 
-  const accessToken = decryptSecret(String(row.access_token_enc));
+  const accessToken = decryptSecret(tokenMarker);
   const initialCursor = row.cursor ? String(row.cursor) : null;
   const institutionName = String(row.institution_name);
   const client = getPlaidClient();
@@ -296,35 +327,55 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
     const accountsRes = await client.accountsGet({ access_token: accessToken });
     const accountIdMap = await upsertPlaidAccounts(internalItemId, accountsRes.data.accounts);
 
-    // 2. Pull incremental transaction updates using cursor pagination
+    // 2. Pull incremental transaction updates using cursor pagination (with mutation retry)
     let cursor = initialCursor;
-    let hasMore = true;
-    const added: Transaction[] = [];
-    const modified: Transaction[] = [];
-    const removed: RemovedTransaction[] = [];
+    let added: Transaction[] = [];
+    let modified: Transaction[] = [];
+    let removed: RemovedTransaction[] = [];
 
-    while (hasMore) {
-      const syncRes = await client.transactionsSync({
-        access_token: accessToken,
-        cursor: cursor ?? undefined,
-        count: 500,
-      });
-      const data = syncRes.data;
-      added.push(...data.added);
-      modified.push(...data.modified);
-      removed.push(...data.removed);
-      cursor = data.next_cursor;
-      hasMore = data.has_more;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      cursor = initialCursor;
+      added = [];
+      modified = [];
+      removed = [];
+      let hasMore = true;
+      try {
+        while (hasMore) {
+          const syncRes = await client.transactionsSync({
+            access_token: accessToken,
+            cursor: cursor ?? undefined,
+            count: 500,
+          });
+          const data = syncRes.data;
+          added.push(...data.added);
+          modified.push(...data.modified);
+          removed.push(...data.removed);
+          cursor = data.next_cursor;
+          hasMore = data.has_more;
+        }
+        break;
+      } catch (syncErr) {
+        if (extractPlaidErrorCode(syncErr) === "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION" && attempt < 3) {
+          continue;
+        }
+        throw syncErr;
+      }
     }
 
     const rules = await loadCategoryRules();
-    const expRes = await db.execute(`
-      SELECT id, date, merchant_name, name, normalized_merchant, amount, category, user_category, is_transfer, is_excluded
-      FROM transactions
-      WHERE amount > 0 AND is_transfer = 0 AND is_excluded = 0
-      ORDER BY date DESC
-      LIMIT 800
-    `);
+    const cutoffDt = new Date(`${getLocalIsoDate()}T12:00:00Z`);
+    cutoffDt.setUTCDate(cutoffDt.getUTCDate() - 90);
+    const refundCutoffDate = cutoffDt.toISOString().slice(0, 10);
+
+    const expRes = await db.execute({
+      sql: `
+        SELECT id, date, merchant_name, name, normalized_merchant, amount, category, user_category, is_transfer, is_excluded
+        FROM transactions
+        WHERE amount > 0 AND is_transfer = 0 AND is_excluded = 0 AND date >= ?
+        ORDER BY date DESC
+      `,
+      args: [refundCutoffDate],
+    });
     const recentExpenses: ExpenseMatchCandidate[] = expRes.rows.map((r) => ({
       id: String(r.id),
       date: String(r.date),
@@ -337,6 +388,37 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
       isTransfer: Number(r.is_transfer) === 1,
       isExcluded: Number(r.is_excluded) === 1,
     }));
+
+    // Pre-index positive non-transfer transactions from this batch so refunds appearing
+    // before their purchase in `added`/`modified` still match the same-batch expense.
+    for (const tx of [...added, ...modified]) {
+      if (tx.amount <= 0) continue;
+      const internalAccountId = accountIdMap.get(tx.account_id);
+      if (!internalAccountId) continue;
+      const merchant = normalizeMerchant(tx.name, tx.merchant_name);
+      const catResult = categorizeTransaction({
+        name: tx.name,
+        merchantName: tx.merchant_name,
+        amount: tx.amount,
+        plaidPrimary: tx.personal_finance_category?.primary ?? null,
+        plaidDetailed: tx.personal_finance_category?.detailed ?? null,
+        rules,
+      });
+      if (catResult.isTransfer) continue;
+      const txInternalId = `tx_${crypto.createHash("sha256").update(tx.transaction_id).digest("hex").slice(0, 16)}`;
+      recentExpenses.push({
+        id: txInternalId,
+        date: tx.date,
+        merchantName: tx.merchant_name || merchant.display,
+        name: tx.name,
+        normalizedMerchant: merchant.key,
+        amount: tx.amount,
+        category: catResult.category,
+        userCategory: null,
+        isTransfer: false,
+        isExcluded: false,
+      });
+    }
 
     const now = Date.now();
 
@@ -374,19 +456,49 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
             recentExpenses
           );
         }
-      } else if (tx.amount > 0 && !catResult.isTransfer) {
-        recentExpenses.push({
-          id: txInternalId,
-          date: tx.date,
-          merchantName: tx.merchant_name || merchant.display,
-          name: tx.name,
-          normalizedMerchant: merchant.key,
-          amount: tx.amount,
-          category: catResult.category,
-          userCategory: null,
-          isTransfer: false,
-          isExcluded: false,
+      }
+
+      // Preserve user metadata (category override, offset, tags, notes, splits, IOUs)
+      // when Plaid transitions a pending transaction to a new posted transaction_id.
+      let inheritedUserCategory: string | null = null;
+      let inheritedOffsetCategory: string | null = autoOffsetCategory;
+      let inheritedTags: string | null = null;
+      let inheritedNotes: string | null = null;
+      let inheritedIsTransfer: number = catResult.isTransfer ? 1 : 0;
+      let inheritedIsExcluded = 0;
+      let inheritedCategory: string = catResult.category;
+      let pendingRowIdToMigrate: string | null = null;
+
+      if (tx.pending_transaction_id) {
+        const pendingRes = await db.execute({
+          sql: `
+            SELECT id, category, user_category, offset_category, tags, notes, is_transfer, is_excluded
+            FROM transactions
+            WHERE plaid_transaction_id = ?
+          `,
+          args: [tx.pending_transaction_id],
         });
+        const pendingRow = pendingRes.rows[0];
+        if (pendingRow) {
+          pendingRowIdToMigrate = String(pendingRow.id);
+          if (pendingRow.user_category) {
+            inheritedUserCategory = String(pendingRow.user_category);
+            inheritedCategory = String(pendingRow.user_category);
+            inheritedIsTransfer = Number(pendingRow.is_transfer) === 1 ? 1 : 0;
+          }
+          if (pendingRow.offset_category) {
+            inheritedOffsetCategory = String(pendingRow.offset_category);
+          }
+          if (pendingRow.tags) {
+            inheritedTags = String(pendingRow.tags);
+          }
+          if (pendingRow.notes) {
+            inheritedNotes = String(pendingRow.notes);
+          }
+          if (Number(pendingRow.is_excluded) === 1) {
+            inheritedIsExcluded = 1;
+          }
+        }
       }
 
       await db.execute({
@@ -395,10 +507,10 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
             id, account_id, plaid_transaction_id, date, authorized_date,
             name, merchant_name, normalized_merchant, amount, iso_currency_code,
             category, plaid_primary_category, plaid_detailed_category,
-            pending, is_transfer, is_excluded, user_category, offset_category, notes, source,
+            pending, is_transfer, is_excluded, user_category, offset_category, tags, notes, source,
             created_at, updated_at
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, NULL, 'plaid', ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'plaid', ?, ?)
           ON CONFLICT(plaid_transaction_id) DO UPDATE SET
             date = excluded.date,
             authorized_date = excluded.authorized_date,
@@ -411,7 +523,11 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
             pending = excluded.pending,
             category = CASE WHEN transactions.user_category IS NOT NULL THEN transactions.user_category ELSE excluded.category END,
             is_transfer = CASE WHEN transactions.user_category IS NOT NULL THEN transactions.is_transfer ELSE excluded.is_transfer END,
+            is_excluded = CASE WHEN transactions.is_excluded = 1 THEN 1 ELSE excluded.is_excluded END,
+            user_category = COALESCE(transactions.user_category, excluded.user_category),
             offset_category = CASE WHEN transactions.user_category IS NOT NULL OR transactions.offset_category IS NOT NULL THEN transactions.offset_category ELSE excluded.offset_category END,
+            tags = COALESCE(transactions.tags, excluded.tags),
+            notes = COALESCE(transactions.notes, excluded.notes),
             updated_at = excluded.updated_at
         `,
         args: [
@@ -425,16 +541,42 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
           merchant.key,
           tx.amount,
           tx.iso_currency_code ?? tx.unofficial_currency_code ?? "USD",
-          catResult.category,
+          inheritedCategory,
           pfcPrimary,
           pfcDetailed,
           tx.pending ? 1 : 0,
-          catResult.isTransfer ? 1 : 0,
-          autoOffsetCategory,
+          inheritedIsTransfer,
+          inheritedIsExcluded,
+          inheritedUserCategory,
+          inheritedOffsetCategory,
+          inheritedTags,
+          inheritedNotes,
           now,
           now,
         ],
       });
+
+      if (pendingRowIdToMigrate && pendingRowIdToMigrate !== txInternalId) {
+        const postedRes = await db.execute({
+          sql: "SELECT id FROM transactions WHERE plaid_transaction_id = ?",
+          args: [tx.transaction_id],
+        });
+        const postedRowId = postedRes.rows[0] ? String(postedRes.rows[0].id) : txInternalId;
+        if (postedRowId !== pendingRowIdToMigrate) {
+          await db.execute({
+            sql: "UPDATE transaction_splits SET transaction_id = ? WHERE transaction_id = ?",
+            args: [postedRowId, pendingRowIdToMigrate],
+          });
+          await db.execute({
+            sql: "UPDATE shared_ious SET transaction_id = ? WHERE transaction_id = ? AND NOT EXISTS (SELECT 1 FROM shared_ious WHERE transaction_id = ?)",
+            args: [postedRowId, pendingRowIdToMigrate, postedRowId],
+          });
+          await db.execute({
+            sql: "UPDATE shared_ious SET settled_tx_id = ? WHERE settled_tx_id = ?",
+            args: [postedRowId, pendingRowIdToMigrate],
+          });
+        }
+      }
     };
 
     for (const tx of added) {
@@ -529,8 +671,11 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
             });
           }
         }
-      } catch {
-        // Item may not have Investments enabled — ignore gracefully
+      } catch (err) {
+        const code = extractPlaidErrorCode(err);
+        if (!code || !EXPECTED_OPTIONAL_PRODUCT_ERRORS.has(code)) {
+          console.warn(`Plaid holdings sync warning for ${institutionName}:`, code || err);
+        }
       }
 
       // 3b. Optional Plaid Investment Transactions sync (contributions, buys, sells, dividends)
@@ -543,7 +688,15 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
         let offset = 0;
         let totalAvailable = Infinity;
         const pageSize = 250;
-        const maxRows = 1000;
+        const maxRows = 5000;
+        const seenInvTxByAcc = new Map<string, Set<string>>();
+        let truncated = false;
+
+        for (const a of accountsRes.data.accounts) {
+          if (a.type !== "investment") continue;
+          const internalAccId = accountIdMap.get(a.account_id);
+          if (internalAccId) seenInvTxByAcc.set(internalAccId, new Set<string>());
+        }
 
         while (offset < totalAvailable && offset < maxRows) {
           const invTxRes = await client.investmentsTransactionsGet({
@@ -563,6 +716,10 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
           for (const itx of batch) {
             const internalAccId = accountIdMap.get(itx.account_id);
             if (!internalAccId) continue;
+            const accSeen = seenInvTxByAcc.get(internalAccId) ?? new Set<string>();
+            accSeen.add(itx.investment_transaction_id);
+            seenInvTxByAcc.set(internalAccId, accSeen);
+
             const sec = itx.security_id ? txSecMap.get(itx.security_id) : undefined;
             const rowId = `itx_${crypto
               .createHash("sha256")
@@ -615,8 +772,35 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
           if (batch.length < pageSize) break;
           offset += batch.length;
         }
-      } catch {
-        // Institution may support Holdings without Investment Transactions, or extraction still pending
+
+        if (totalAvailable > maxRows) {
+          truncated = true;
+          console.warn(
+            `Plaid investment transactions truncated at ${maxRows} of ${totalAvailable} rows for ${institutionName}.`
+          );
+        }
+
+        if (!truncated) {
+          for (const [internalAccId, seenIds] of seenInvTxByAcc.entries()) {
+            if (seenIds.size === 0) {
+              await db.execute({
+                sql: "DELETE FROM investment_transactions WHERE account_id = ? AND source = 'plaid' AND date >= ? AND date <= ?",
+                args: [internalAccId, startDate, endDate],
+              });
+            } else {
+              const placeholders = Array.from(seenIds).map(() => "?").join(", ");
+              await db.execute({
+                sql: `DELETE FROM investment_transactions WHERE account_id = ? AND source = 'plaid' AND date >= ? AND date <= ? AND plaid_investment_transaction_id NOT IN (${placeholders})`,
+                args: [internalAccId, startDate, endDate, ...seenIds],
+              });
+            }
+          }
+        }
+      } catch (err) {
+        const code = extractPlaidErrorCode(err);
+        if (!code || !EXPECTED_OPTIONAL_PRODUCT_ERRORS.has(code)) {
+          console.warn(`Plaid investment transactions sync warning for ${institutionName}:`, code || err);
+        }
       }
     }
 
@@ -719,8 +903,11 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
             ],
           });
         }
-      } catch {
-        // Item may not have Liabilities enabled — ignore gracefully
+      } catch (err) {
+        const code = extractPlaidErrorCode(err);
+        if (!code || !EXPECTED_OPTIONAL_PRODUCT_ERRORS.has(code)) {
+          console.warn(`Plaid liabilities sync warning for ${institutionName}:`, code || err);
+        }
       }
     }
 
@@ -745,7 +932,7 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
     const plaidErr = err as { response?: { data?: { error_code?: string; error_message?: string } }; message?: string };
     const errorCode = plaidErr.response?.data?.error_code;
     const errorMessage = plaidErr.response?.data?.error_message || plaidErr.message || "Plaid sync failed";
-    const status = errorCode === "ITEM_LOGIN_REQUIRED" ? "needs_reauth" : "error";
+    const status = errorCode && REAUTH_ERROR_CODES.has(errorCode) ? "needs_reauth" : "error";
 
     await db.execute({
       sql: "UPDATE plaid_items SET status = ?, error_message = ? WHERE id = ?",

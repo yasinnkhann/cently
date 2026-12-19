@@ -64,7 +64,7 @@ export const POST = handleSchedule(async (metadata) => {
     args: [
       metadata.executionId,
       metadata.name,
-      errors.length > 0 ? "partial" : "ok",
+      errors.length > 0 || dispatch.errors.length > 0 ? "partial" : "ok",
       summary,
       Date.now(),
     ],
