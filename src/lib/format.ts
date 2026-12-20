@@ -87,6 +87,9 @@ export function cleanTransactionDisplay(rawName: string, merchantName?: string |
     .replace(/\s+/g, " ")
     .trim();
 
+  // Collapse duplicated leading/adjacent words like "Cabi Cabi Payroll" -> "Cabi Payroll"
+  s = s.replace(/\b([A-Za-z][A-Za-z0-9&']{2,})\s+\1\b/gi, "$1");
+
   if (!s) return base;
   if (s === s.toUpperCase() && s.length > 4) {
     s = s
@@ -95,4 +98,47 @@ export function cleanTransactionDisplay(rawName: string, merchantName?: string |
       .replace(/\b(Llc|Inc|Corp|Usa)\b/g, (m) => m.toUpperCase());
   }
   return s;
+}
+
+/**
+ * Formats an account name with its last-4 mask without duplicating digits
+ * when the bank name already includes them (e.g. "Platinum Savings ...0199").
+ */
+export function formatAccountDisplayName(name: string, mask?: string | null): string {
+  const cleanName = name.trim();
+  const cleanMask = mask?.trim();
+  if (!cleanMask) return cleanName;
+  const escaped = cleanMask.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (new RegExp(`(?:\\.{2,}|••|x+|\\*+|-|\\s)${escaped}$`, "i").test(cleanName)) {
+    return cleanName.replace(new RegExp(`\\s*(?:\\.{2,}|••|\\*+)${escaped}$`, "i"), ` ••${cleanMask}`);
+  }
+  if (cleanName.endsWith(cleanMask) && cleanName.length > cleanMask.length) {
+    return cleanName;
+  }
+  return `${cleanName} ••${cleanMask}`;
+}
+
+export function formatAccountMaskSuffix(name: string, mask?: string | null): string | null {
+  const cleanMask = mask?.trim();
+  if (!cleanMask) return null;
+  const escaped = cleanMask.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (new RegExp(`(?:\\.{2,}|••|x+|\\*+|-|\\s)${escaped}$`, "i").test(name.trim())) {
+    return null;
+  }
+  if (name.trim().endsWith(cleanMask) && name.trim().length > cleanMask.length) {
+    return null;
+  }
+  return `••${cleanMask}`;
+}
+
+export function formatSecurityTypeLabel(rawType?: string | null): string {
+  const t = (rawType ?? "").trim().toLowerCase();
+  if (!t) return "";
+  if (t === "etf") return "ETF";
+  if (t === "mutual fund" || t === "mutual_fund") return "Mutual Fund";
+  if (t === "cash") return "Cash & Money Market";
+  if (t === "equity") return "Stock";
+  if (t === "fixed income" || t === "fixed_income") return "Bond / Fixed Income";
+  if (t === "cryptocurrency" || t === "crypto") return "Crypto";
+  return t.replace(/(^|[\s_-])[a-z]/g, (m) => m.toUpperCase()).replace(/_/g, " ");
 }

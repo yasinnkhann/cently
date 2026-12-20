@@ -37,7 +37,14 @@ import {
   type TagSummaryRecord,
   type TransactionRecord,
 } from "@/types/finance";
-import { escapeCsvCell, cleanTransactionDisplay, formatShortDate, getLocalIsoDate } from "@/lib/format";
+import {
+  escapeCsvCell,
+  cleanTransactionDisplay,
+  formatAccountDisplayName,
+  formatAccountMaskSuffix,
+  formatShortDate,
+  getLocalIsoDate,
+} from "@/lib/format";
 import { fetchJson } from "@/lib/http";
 import { filterTransactions, getDatePresetRange } from "@/lib/transactionFilters";
 import { useMoney } from "@/components/PrivacyProvider";
@@ -1010,12 +1017,12 @@ export default function TransactionsView({
               <select
                 value={accountFilter}
                 onChange={(e) => setAccountFilter(e.target.value)}
-                className="px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 outline-none cursor-pointer max-w-[170px]"
+                className="px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 outline-none cursor-pointer max-w-[200px]"
               >
                 <option value="ALL">All Accounts</option>
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.name}
+                    {formatAccountDisplayName(a.name, a.mask)}
                   </option>
                 ))}
               </select>
@@ -1774,11 +1781,11 @@ export default function TransactionsView({
                       className="accent-emerald-500 cursor-pointer"
                     />
                   </th>
-                  <th className="py-3 px-3 font-medium">Date</th>
-                  <th className="py-3 px-4 font-medium">Merchant / Description</th>
-                  <th className="py-3 px-4 font-medium">Category</th>
-                  <th className="py-3 px-4 font-medium">Account</th>
-                  <th className="py-3 px-4 font-medium text-right">Amount</th>
+                  <th className="py-3 px-2.5 lg:px-3 font-medium">Date</th>
+                  <th className="py-3 px-2.5 lg:px-4 font-medium">Merchant / Description</th>
+                  <th className="py-3 px-2.5 lg:px-4 font-medium">Category</th>
+                  <th className="py-3 px-2.5 lg:px-4 font-medium hidden lg:table-cell">Account</th>
+                  <th className="py-3 px-2.5 lg:px-4 font-medium text-right">Amount</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/70 text-xs">
@@ -1815,7 +1822,7 @@ export default function TransactionsView({
                           className="accent-emerald-500 cursor-pointer"
                         />
                       </td>
-                      <td className="py-3 px-3 font-mono text-slate-500 whitespace-nowrap">
+                      <td className="py-3 px-2.5 lg:px-3 font-mono text-slate-500 whitespace-nowrap">
                         {formatShortDate(tx.date)}
                         {tx.pending ? (
                           <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">
@@ -1823,7 +1830,7 @@ export default function TransactionsView({
                           </span>
                         ) : null}
                       </td>
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-2.5 lg:px-4">
                         <div className="flex items-center gap-2">
                           <span
                             className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
@@ -1844,17 +1851,20 @@ export default function TransactionsView({
                           </span>
                           <div className="min-w-0">
                             <div
-                              className="font-medium text-slate-900 truncate max-w-[260px] sm:max-w-md"
+                              className="font-medium text-slate-900 truncate max-w-[200px] lg:max-w-md"
                               title={tx.name}
                             >
                               {cleanTransactionDisplay(tx.name, tx.merchantName)}
+                            </div>
+                            <div className="lg:hidden text-[10px] text-slate-500 truncate max-w-[200px]">
+                              {formatAccountDisplayName(tx.accountName, tx.accountMask)}
                             </div>
                             {tx.merchantName &&
                             tx.merchantName.trim().toLowerCase() !== tx.name.trim().toLowerCase() &&
                             cleanTransactionDisplay(tx.name, null).toLowerCase() !==
                               cleanTransactionDisplay(tx.name, tx.merchantName).toLowerCase() ? (
                               <div
-                                className="text-[10px] text-slate-500 truncate max-w-[260px] sm:max-w-md"
+                                className="text-[10px] text-slate-500 truncate max-w-[200px] lg:max-w-md"
                                 title={tx.name}
                               >
                                 {cleanTransactionDisplay(tx.name, null)}
@@ -1889,7 +1899,7 @@ export default function TransactionsView({
                           </div>
                         </div>
                       </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
+                      <td className="py-3 px-2.5 lg:px-4 whitespace-nowrap">
                         {tx.offsetCategory && isIncome ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-teal-50 border border-teal-300 text-teal-700">
                             <RotateCcw className="w-3 h-3" />
@@ -1926,12 +1936,16 @@ export default function TransactionsView({
                           </span>
                         ) : null}
                       </td>
-                      <td className="py-3 px-4 text-slate-500 whitespace-nowrap">
+                      <td className="py-3 px-2.5 lg:px-4 text-slate-500 whitespace-nowrap hidden lg:table-cell">
                         {tx.accountName}
-                        {tx.accountMask ? <span className="text-slate-600 ml-1">••{tx.accountMask}</span> : null}
+                        {formatAccountMaskSuffix(tx.accountName, tx.accountMask) ? (
+                          <span className="text-slate-600 ml-1">
+                            {formatAccountMaskSuffix(tx.accountName, tx.accountMask)}
+                          </span>
+                        ) : null}
                       </td>
                       <td
-                        className={`py-3 px-4 text-right font-mono font-semibold whitespace-nowrap ${
+                        className={`py-3 px-2.5 lg:px-4 text-right font-mono font-semibold whitespace-nowrap ${
                           dimmed
                             ? "text-slate-500 line-through decoration-slate-400"
                             : isIncome

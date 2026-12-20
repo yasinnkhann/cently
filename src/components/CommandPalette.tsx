@@ -549,7 +549,7 @@ export function HeaderSearchBar({
       </div>
 
       {focused ? (
-        <div className="absolute left-0 right-0 top-full mt-2 z-40 rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
+        <div className="absolute left-1/2 -translate-x-1/2 top-full mt-2 z-40 w-[min(440px,92vw)] rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
           <SearchResultsList
             items={filtered}
             selectedIdx={selectedIdx}

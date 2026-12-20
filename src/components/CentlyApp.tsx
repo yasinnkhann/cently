@@ -880,10 +880,12 @@ export default function CentlyApp({
                 type="button"
                 onClick={() => void handleSyncAll()}
                 disabled={syncingAll}
-                className="px-3 py-2 rounded-lg bg-white shadow-2xs hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                title={syncingAll ? "Syncing..." : "Sync Banks"}
+                aria-label={syncingAll ? "Syncing banks" : "Sync Banks"}
+                className="px-2.5 lg:px-3 py-2 rounded-lg bg-white shadow-2xs hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${syncingAll ? "animate-spin" : ""}`} />
-                <span>{syncingAll ? "Syncing..." : "Sync Banks"}</span>
+                <span className="hidden lg:inline">{syncingAll ? "Syncing..." : "Sync Banks"}</span>
               </button>
             ) : null}
 
@@ -1880,6 +1882,8 @@ export default function CentlyApp({
               netWorthHistory={data.netWorthHistory}
               cashYield={data.cashYield}
               creditHealth={data.creditHealth}
+              goals={data.goals}
+              recurringExpenses={data.recurringExpenses}
               onOpenSettings={() => setSettingsOpen(true)}
               onRefresh={() => refreshData()}
               onNotify={notify}

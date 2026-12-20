@@ -1,5 +1,6 @@
 import { projectRecurringEventsForMonth } from "@/lib/recurring";
 import { computeEmergencyRunway, computeNeedsWantsSavings } from "@/lib/analyticsCore";
+import { debtNamesMatch, findMatchingRecurringPayment } from "@/lib/futureForecast";
 import { formatShortDate } from "@/lib/format";
 import type {
   AccountLiabilityRecord,
@@ -8,6 +9,7 @@ import type {
   DebtPayoffAccountResult,
   DebtPayoffPlan,
   EmergencyFundSummary,
+  FinancialGoalRecord,
   ManualAssetRecord,
   MonthlySummary,
   NeedsWantsSavingsSummary,
@@ -221,7 +223,21 @@ interface SimDebtItem {
   name: string;
   balance: number;
   apr: number;
+  aprIsEstimated?: boolean;
   minimumPayment: number;
+  paymentSource: "synced" | "goal" | "recurring" | "estimated";
+}
+
+function parseAprFromNotes(...notesList: Array<string | null | undefined>): number | null {
+  for (const raw of notesList) {
+    if (!raw) continue;
+    const match = raw.match(/\b(\d{1,2}(?:\.\d{1,2})?)\s*%\s*(?:apr|interest|rate)\b/i);
+    if (match) {
+      const val = Number(match[1]);
+      if (Number.isFinite(val) && val >= 0 && val <= 60) return val;
+    }
+  }
+  return null;
 }
 
 function runPayoffSimulation(
@@ -312,7 +328,9 @@ function runPayoffSimulation(
       name: d.name,
       balance: Number(d.balance.toFixed(2)),
       apr: Number(d.apr.toFixed(2)),
+      ...(d.aprIsEstimated ? { aprIsEstimated: true } : {}),
       minimumPayment: Number(d.minimumPayment.toFixed(2)),
+      paymentSource: d.paymentSource,
       payoffMonth: d.payoffMonth,
       totalInterest: Number(d.interestPaid.toFixed(2)),
       ...(d.remaining > 0.005 ? { neverPaidOff: true } : {}),
@@ -328,10 +346,14 @@ export function computeDebtPayoffPlan(input: {
   accounts: AccountRecord[];
   liabilities: AccountLiabilityRecord[];
   manualAssets?: ManualAssetRecord[];
+  goals?: FinancialGoalRecord[];
+  recurringExpenses?: RecurringStream[];
   strategy: "avalanche" | "snowball";
   extraMonthly: number;
 }): DebtPayoffPlan | null {
   const liabByAcc = new Map(input.liabilities.map((l) => [l.accountId, l]));
+  const debtGoals = (input.goals ?? []).filter((g) => g.type === "debt_payoff");
+  const recurringExpenses = input.recurringExpenses ?? [];
   const items: SimDebtItem[] = [];
 
   for (const acc of input.accounts) {
@@ -341,29 +363,86 @@ export function computeDebtPayoffPlan(input: {
     if (balance < 1) continue;
 
     const liab = liabByAcc.get(acc.id);
-    const apr = liab?.apr ?? (acc.type === "credit" ? 21.99 : 6.5);
-    const minPay =
-      liab?.minimumPayment && liab.minimumPayment > 0
-        ? liab.minimumPayment
-        : Math.max(25, Number((balance * 0.025).toFixed(2)));
+    const hasSyncedApr = liab?.apr !== null && liab?.apr !== undefined && Number.isFinite(liab.apr);
+    const apr = hasSyncedApr ? liab!.apr! : acc.type === "credit" ? 21.99 : 6.5;
+
+    let minPay: number;
+    let paymentSource: SimDebtItem["paymentSource"];
+    if (liab?.minimumPayment && liab.minimumPayment > 0) {
+      minPay = liab.minimumPayment;
+      paymentSource = "synced";
+    } else if (acc.type === "loan") {
+      const matchedGoal = debtGoals.find(
+        (g) => g.monthlyContribution > 0 && (g.linkedAccountId === acc.id || debtNamesMatch(g.name, acc.name))
+      );
+      const matchedRec = !matchedGoal ? findMatchingRecurringPayment(acc.name, recurringExpenses) : null;
+      if (matchedGoal) {
+        minPay = matchedGoal.monthlyContribution;
+        paymentSource = "goal";
+      } else if (matchedRec && matchedRec.monthlyEquivalent > 0) {
+        minPay = matchedRec.monthlyEquivalent;
+        paymentSource = "recurring";
+      } else {
+        minPay = Math.max(25, Number((balance * 0.025).toFixed(2)));
+        paymentSource = "estimated";
+      }
+    } else {
+      minPay = Math.max(25, Number((balance * 0.025).toFixed(2)));
+      paymentSource = "estimated";
+    }
 
     items.push({
       accountId: acc.id,
       name: acc.mask ? `${acc.name} ••${acc.mask}` : acc.name,
       balance,
       apr,
+      aprIsEstimated: !hasSyncedApr,
       minimumPayment: minPay,
+      paymentSource,
     });
   }
 
   for (const ma of input.manualAssets ?? []) {
     if (ma.kind !== "liability" || ma.balance < 1) continue;
+    const matchedGoal = debtGoals.find(
+      (g) => g.monthlyContribution > 0 && debtNamesMatch(g.name, ma.name)
+    );
+    const matchedRec = findMatchingRecurringPayment(ma.name, recurringExpenses);
+    const parsedApr = parseAprFromNotes(ma.notes, matchedGoal?.notes);
+    const isIsa = /\b(isa|income\s+share)\b/i.test(ma.name);
+
+    const apr =
+      parsedApr !== null
+        ? parsedApr
+        : isIsa
+          ? 0
+          : ma.subtype === "auto_loan"
+            ? 6.0
+            : ma.subtype === "student_loan"
+              ? 5.5
+              : 6.5;
+
+    let minPay: number;
+    let paymentSource: SimDebtItem["paymentSource"];
+    if (matchedGoal) {
+      minPay = matchedGoal.monthlyContribution;
+      paymentSource = "goal";
+    } else if (matchedRec && matchedRec.monthlyEquivalent > 0) {
+      minPay = matchedRec.monthlyEquivalent;
+      paymentSource = "recurring";
+    } else {
+      minPay = Math.max(35, Number((ma.balance * 0.015).toFixed(2)));
+      paymentSource = "estimated";
+    }
+
     items.push({
       accountId: ma.id,
       name: ma.name,
       balance: ma.balance,
-      apr: ma.subtype === "auto_loan" ? 6.0 : ma.subtype === "student_loan" ? 5.5 : 6.5,
-      minimumPayment: Math.max(35, Number((ma.balance * 0.015).toFixed(2))),
+      apr,
+      aprIsEstimated: parsedApr === null && !isIsa,
+      minimumPayment: minPay,
+      paymentSource,
     });
   }
 
@@ -381,6 +460,9 @@ export function computeDebtPayoffPlan(input: {
 
   const baseline = runPayoffSimulation(items, input.strategy, 0);
   const simulated = runPayoffSimulation(items, input.strategy, extra);
+  const interestSaved = baseline.neverPaidOff
+    ? 0
+    : Number(Math.max(0, baseline.totalInterest - simulated.totalInterest).toFixed(2));
 
   return {
     strategy: input.strategy,
@@ -392,7 +474,8 @@ export function computeDebtPayoffPlan(input: {
     baselineMonthsToDebtFree: baseline.months,
     totalInterest: simulated.totalInterest,
     baselineInterest: baseline.totalInterest,
-    interestSaved: Number(Math.max(0, baseline.totalInterest - simulated.totalInterest).toFixed(2)),
+    ...(baseline.neverPaidOff ? { baselineNeverPaidOff: true } : {}),
+    interestSaved,
     monthsSaved: Math.max(0, baseline.months - simulated.months),
     ...(simulated.neverPaidOff ? { neverPaidOff: true } : {}),
     accounts: simulated.results,
@@ -545,12 +628,26 @@ export function simulateWhatIfScenario(input: WhatIfScenarioInput): WhatIfScenar
     days: 30,
   });
 
-  // Next active paycheck date & amount within the next 30 days (for "Buy Now vs Wait" preview)
+  // Next real paycheck (ignore tiny interest/dividend/micro-deposit streams) within next 30 days
   const end30Iso = addDaysIso(input.todayIso, 30);
-  const nextPaycheckStream =
-    input.recurringIncome
-      .filter((s) => s.status === "active" && s.nextExpectedDate > input.todayIso && s.nextExpectedDate <= end30Iso)
-      .sort((a, b) => a.nextExpectedDate.localeCompare(b.nextExpectedDate))[0] ?? null;
+  const nonPaycheckRx = /\b(interest|dividend|rebate|cashback|reward|round[- ]?up|sweep|verify|micro)\b/i;
+  const paycheckCandidates = input.recurringIncome
+    .filter(
+      (s) =>
+        s.status === "active" &&
+        s.nextExpectedDate > input.todayIso &&
+        s.nextExpectedDate <= end30Iso &&
+        s.lastAmount >= 100 &&
+        !nonPaycheckRx.test(s.merchantName)
+    )
+    .sort((a, b) => a.nextExpectedDate.localeCompare(b.nextExpectedDate));
+  const preferredPayroll = paycheckCandidates.find(
+    (s) =>
+      /\b(payroll|salary|direct\s*dep|wages|paycheck|gusto|adp|paychex|workday)\b/i.test(
+        s.merchantName
+      ) || s.lastAmount >= 250
+  );
+  const nextPaycheckStream = preferredPayroll ?? paycheckCandidates[0] ?? null;
   const nextPaycheckDate = nextPaycheckStream?.nextExpectedDate ?? null;
   const nextPaycheckAmount = nextPaycheckStream ? Number(nextPaycheckStream.lastAmount.toFixed(2)) : null;
 
@@ -757,10 +854,11 @@ export function simulateWhatIfScenario(input: WhatIfScenarioInput): WhatIfScenar
     (beforeCheckingSafeToSpend - checkingSafeToSpendOneTimeDeduction).toFixed(2)
   );
 
-  // Recovery months from net leftover cash surplus (Income - All Spending)
+  // Recovery months from net leftover cash surplus (Income - All Spending) over up to 6 completed months,
+  // matching Cash Flow & Loan Payoff Outlook so both surfaces report the same monthly surplus.
   const recentCompleted = input.monthlyHistory
     .filter((m) => m.month < input.todayIso.slice(0, 7) && (m.income > 0 || m.spending > 0))
-    .slice(-3);
+    .slice(-6);
   const avgHistNet =
     recentCompleted.length > 0
       ? recentCompleted.reduce((s, m) => s + m.net, 0) / recentCompleted.length

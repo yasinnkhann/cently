@@ -358,6 +358,11 @@ export default function BudgetsView({
                   / {formatCurrency(totalBudgeted, { decimals: 0 })}
                 </span>
               </div>
+              {totalSpending > spentOnBudgeted + 0.5 ? (
+                <div className="text-[10px] text-slate-500 font-sans">
+                  +{formatCurrency(totalSpending - spentOnBudgeted, { decimals: 0 })} unbudgeted
+                </div>
+              ) : null}
             </div>
             <div>
               <div className="text-[10px] uppercase text-slate-500">

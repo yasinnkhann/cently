@@ -325,7 +325,8 @@ export function detectRecurringStreams(
     }
     let detectedSteps = 1;
     let detectedNextDate = advanceDateByCadence(anchorForProjection, detectedCadence, detectedSteps);
-    while (parseDateUtc(detectedNextDate) < refMs - 2 * MS_PER_DAY && detectedSteps < 60) {
+    const minNextMs = direction === "income" ? refMs : refMs - 2 * MS_PER_DAY;
+    while (parseDateUtc(detectedNextDate) < minNextMs && detectedSteps < 60) {
       detectedSteps += 1;
       detectedNextDate = advanceDateByCadence(anchorForProjection, detectedCadence, detectedSteps);
     }

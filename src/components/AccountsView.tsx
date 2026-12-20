@@ -31,6 +31,7 @@ import type {
   AccountRecord,
   CashYieldSummary,
   CreditHealthSummary,
+  FinancialGoalRecord,
   InvestmentHoldingRecord,
   InvestmentInsightsSummary,
   InvestmentTransactionRecord,
@@ -41,6 +42,7 @@ import type {
   NetWorthSummary,
   PlaidItemRecord,
   PlaidStatusInfo,
+  RecurringStream,
   RothSettingsRecord,
 } from "@/types/finance";
 import PlaidLinkButton from "@/components/PlaidLinkButton";
@@ -49,7 +51,12 @@ import InvestmentRothSection from "@/components/InvestmentRothSection";
 import { NetWorthHistoryChart } from "@/components/Charts";
 import { classifyTaxBucket } from "@/lib/analyticsCore";
 import { computeDebtPayoffPlan } from "@/lib/cashflowPlanner";
-import { formatRelativeTime, formatShortDate } from "@/lib/format";
+import {
+  formatAccountMaskSuffix,
+  formatRelativeTime,
+  formatSecurityTypeLabel,
+  formatShortDate,
+} from "@/lib/format";
 import { useMoney } from "@/components/PrivacyProvider";
 import ModalOverlay from "@/components/ModalOverlay";
 
@@ -67,6 +74,8 @@ interface AccountsViewProps {
   netWorthHistory: NetWorthSnapshotRecord[];
   cashYield?: CashYieldSummary;
   creditHealth?: CreditHealthSummary;
+  goals?: FinancialGoalRecord[];
+  recurringExpenses?: RecurringStream[];
   onOpenSettings?: () => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
@@ -114,6 +123,8 @@ export default function AccountsView({
   netWorthHistory,
   cashYield,
   creditHealth,
+  goals = [],
+  recurringExpenses = [],
   onOpenSettings,
   onRefresh,
   onNotify,
@@ -135,16 +146,48 @@ export default function AccountsView({
     "all" | "tax_free" | "tax_deferred" | "taxable"
   >("all");
   const accById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
+  const holdingsWithCoreCash = useMemo(() => {
+    const sumByAcc = new Map<string, number>();
+    for (const h of holdings) {
+      sumByAcc.set(h.accountId, (sumByAcc.get(h.accountId) ?? 0) + h.value);
+    }
+    const impliedRows: InvestmentHoldingRecord[] = [];
+    for (const acc of accounts) {
+      if (acc.hidden || acc.type !== "investment") continue;
+      const implied = acc.currentBalance - (sumByAcc.get(acc.id) ?? 0);
+      if (implied > 0.01) {
+        const rounded = Number(implied.toFixed(2));
+        impliedRows.push({
+          id: `implied-core-${acc.id}`,
+          accountId: acc.id,
+          accountName: acc.name,
+          accountSubtype: acc.subtype,
+          securityId: `core-${acc.id}`,
+          ticker: "CASH",
+          name: "Core Settlement Cash",
+          type: "cash",
+          quantity: rounded,
+          price: 1,
+          value: rounded,
+          costBasis: rounded,
+          gainLoss: null,
+          isoCurrencyCode: acc.isoCurrencyCode || "USD",
+          updatedAt: acc.updatedAt,
+        });
+      }
+    }
+    return [...holdings, ...impliedRows];
+  }, [holdings, accounts]);
   const filteredHoldings = useMemo(() => {
-    if (holdingsBucketFilter === "all") return holdings;
-    return holdings.filter((h) => {
+    if (holdingsBucketFilter === "all") return holdingsWithCoreCash;
+    return holdingsWithCoreCash.filter((h) => {
       const acc = accById.get(h.accountId);
       const bucket = acc
         ? classifyTaxBucket(acc)
         : classifyTaxBucket({ name: h.accountName, subtype: h.accountSubtype ?? null });
       return bucket === holdingsBucketFilter;
     });
-  }, [holdings, holdingsBucketFilter, accById]);
+  }, [holdingsWithCoreCash, holdingsBucketFilter, accById]);
   const totalHoldingsValue = filteredHoldings.reduce((s, h) => s + h.value, 0);
 
   const [payoffStrategy, setPayoffStrategy] = useState<"avalanche" | "snowball">("avalanche");
@@ -155,10 +198,12 @@ export default function AccountsView({
         accounts,
         liabilities,
         manualAssets,
+        goals,
+        recurringExpenses,
         strategy: payoffStrategy,
         extraMonthly: Math.max(0, Number(extraMonthlyStr) || 0),
       }),
-    [accounts, liabilities, manualAssets, payoffStrategy, extraMonthlyStr]
+    [accounts, liabilities, manualAssets, goals, recurringExpenses, payoffStrategy, extraMonthlyStr]
   );
 
   // Manual Asset / Liability modal state
@@ -782,8 +827,10 @@ export default function AccountsView({
                               ) : (
                                 <div className="font-medium text-slate-900 flex flex-wrap items-center gap-1.5">
                                   <span>{acc.name}</span>
-                                  {acc.mask ? (
-                                    <span className="text-slate-500 font-mono">••{acc.mask}</span>
+                                  {formatAccountMaskSuffix(acc.name, acc.mask) ? (
+                                    <span className="text-slate-500 font-mono">
+                                      {formatAccountMaskSuffix(acc.name, acc.mask)}
+                                    </span>
                                   ) : null}
                                   {acc.customName && acc.originalName && acc.customName !== acc.originalName ? (
                                     <span
@@ -802,13 +849,16 @@ export default function AccountsView({
                                     >
                                       {acc.apy.toFixed(2)}% APY (~{formatCurrency(acc.currentBalance * (acc.apy / 100), { decimals: 0 })}/yr)
                                     </button>
-                                  ) : acc.type === "depository" &&
-                                    acc.subtype === "savings" &&
-                                    acc.currentBalance >= 5000 ? (
+                                  ) : acc.type === "depository" && acc.currentBalance > 0 ? (
                                     <button
                                       type="button"
                                       onClick={() => openRenameAccount(acc)}
-                                      className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 cursor-pointer hover:bg-amber-100"
+                                      className={`text-[10px] px-1.5 py-0.5 rounded border cursor-pointer ${
+                                        (acc.subtype === "savings" || acc.subtype === "money market") &&
+                                        acc.currentBalance >= 5000
+                                          ? "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"
+                                          : "bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200"
+                                      }`}
                                       title="Set APY to track annual interest"
                                     >
                                       + Set APY
@@ -849,7 +899,9 @@ export default function AccountsView({
                             <div className="text-right font-mono mr-1">
                               <div
                                 className={`text-sm font-bold ${
-                                  isCredit ? "text-rose-700" : "text-slate-900"
+                                  isCredit && Math.abs(acc.currentBalance) >= 0.01
+                                    ? "text-rose-700"
+                                    : "text-slate-900"
                                 }`}
                               >
                                 {formatCurrency(acc.currentBalance)}
@@ -917,7 +969,7 @@ export default function AccountsView({
       />
 
       {/* Investment Holdings (Plaid Investments) */}
-      {holdings.length > 0 ? (
+      {holdingsWithCoreCash.length > 0 ? (
         <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -1028,7 +1080,9 @@ export default function AccountsView({
                           {h.name}
                         </div>
                         {h.type ? (
-                          <div className="text-[10px] text-slate-500 capitalize">{h.type}</div>
+                          <div className="text-[10px] text-slate-500">
+                            {formatSecurityTypeLabel(h.type)}
+                          </div>
                         ) : null}
                       </td>
                       <td className="py-2.5 px-3 text-slate-500">{h.accountName}</td>
@@ -1215,12 +1269,24 @@ export default function AccountsView({
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-slate-900 truncate">
                     {card.name}
-                    {card.mask ? (
-                      <span className="text-slate-500 font-mono font-normal ml-1">••{card.mask}</span>
+                    {formatAccountMaskSuffix(card.name, card.mask) ? (
+                      <span className="text-slate-500 font-mono font-normal ml-1">
+                        {formatAccountMaskSuffix(card.name, card.mask)}
+                      </span>
                     ) : null}
                   </span>
                   <span className="font-mono font-bold text-slate-900">
                     {formatCurrency(card.balance)}
+                    {card.lastStatementBalance &&
+                    card.lastStatementBalance > 0 &&
+                    card.balance <= 0.01 ? (
+                      <span
+                        title={`Last statement (${formatCurrency(card.lastStatementBalance)}) already paid`}
+                        className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-sans font-medium"
+                      >
+                        Paid
+                      </span>
+                    ) : null}
                     {card.utilizationPct !== null ? (
                       <span
                         className={`ml-1.5 text-[10px] px-1.5 py-0.5 rounded ${
@@ -1326,29 +1392,41 @@ export default function AccountsView({
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
               <div className="text-[10px] font-sans uppercase text-slate-500">Debt-Free In</div>
               <div className="text-base font-bold text-slate-900 mt-0.5">
-                {debtPlan.monthsToDebtFree >= 360 ? "30+ yrs" : `${debtPlan.monthsToDebtFree} mo`}
+                {debtPlan.neverPaidOff
+                  ? "Never (min < int)"
+                  : debtPlan.monthsToDebtFree >= 360
+                    ? "30+ yrs"
+                    : `${debtPlan.monthsToDebtFree} mo`}
               </div>
               <div className="text-[10px] font-sans text-emerald-700 mt-0.5">
-                {debtPlan.monthsSaved > 0
-                  ? `${debtPlan.monthsSaved} mo faster vs mins`
-                  : "Minimum payments only"}
+                {debtPlan.baselineNeverPaidOff && !debtPlan.neverPaidOff
+                  ? "Min alone won't pay off"
+                  : debtPlan.monthsSaved > 0
+                    ? `${debtPlan.monthsSaved} mo faster vs mins`
+                    : "Minimum payments only"}
               </div>
             </div>
 
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
               <div className="text-[10px] font-sans uppercase text-slate-500">Est. Total Interest</div>
               <div className="text-base font-bold text-amber-700 mt-0.5">
-                {formatCurrency(debtPlan.totalInterest, { decimals: 0 })}
+                {debtPlan.neverPaidOff
+                  ? "Grows"
+                  : formatCurrency(debtPlan.totalInterest, { decimals: 0 })}
               </div>
               <div className="text-[10px] font-sans text-slate-500 mt-0.5">
-                vs {formatCurrency(debtPlan.baselineInterest, { decimals: 0 })} baseline
+                {debtPlan.baselineNeverPaidOff
+                  ? "Baseline: never amortizes"
+                  : `vs ${formatCurrency(debtPlan.baselineInterest, { decimals: 0 })} baseline`}
               </div>
             </div>
 
             <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
               <div className="text-[10px] font-sans uppercase text-emerald-700">Interest Saved</div>
               <div className="text-base font-bold text-emerald-700 mt-0.5">
-                {formatCurrency(debtPlan.interestSaved, { decimals: 0 })}
+                {debtPlan.baselineNeverPaidOff && !debtPlan.neverPaidOff
+                  ? "Avoids trap"
+                  : formatCurrency(debtPlan.interestSaved, { decimals: 0 })}
               </div>
               <div className="text-[10px] font-sans text-emerald-700 mt-0.5">
                 With +{formatCurrency(debtPlan.extraMonthly, { decimals: 0 })}/mo extra
@@ -1366,7 +1444,14 @@ export default function AccountsView({
                   <div className="min-w-0">
                     <div className="font-semibold text-slate-900 truncate">{acc.name}</div>
                     <div className="text-[10px] text-slate-500 font-mono">
-                      {acc.apr.toFixed(2)}% APR • Min {formatCurrency(acc.minimumPayment, { decimals: 0 })}/mo
+                      {acc.aprIsEstimated ? "~" : ""}
+                      {acc.apr.toFixed(2)}% APR{acc.aprIsEstimated ? " (est.)" : ""} •{" "}
+                      {acc.paymentSource === "goal"
+                        ? "Plan "
+                        : acc.paymentSource === "recurring"
+                          ? "Bill "
+                          : "Min "}
+                      {formatCurrency(acc.minimumPayment, { decimals: 0 })}/mo
                     </div>
                   </div>
                 </div>
@@ -1374,8 +1459,16 @@ export default function AccountsView({
                   <div className="font-semibold text-slate-900">
                     {formatCurrency(acc.balance, { decimals: 0 })}
                   </div>
-                  <div className="text-[10px] text-emerald-700">
-                    {acc.payoffMonth >= 360 ? "30+ yrs" : `Paid in ${acc.payoffMonth} mo`}
+                  <div
+                    className={`text-[10px] ${
+                      acc.neverPaidOff ? "text-rose-600 font-medium" : "text-emerald-700"
+                    }`}
+                  >
+                    {acc.neverPaidOff
+                      ? "Min < interest"
+                      : acc.payoffMonth >= 360
+                        ? "30+ yrs"
+                        : `Paid in ${acc.payoffMonth} mo`}
                   </div>
                 </div>
               </div>

@@ -1,4 +1,5 @@
 import { getLocalIsoDate } from "@/lib/format";
+import { debtNamesMatch } from "@/lib/futureForecast";
 import {
   getCategoryColor,
   type AccountRecord,
@@ -747,35 +748,42 @@ export function computeSafeToSpend(input: {
   categoryBreakdown: CategoryBreakdown[];
   goals: FinancialGoalRecord[];
 }): SafeToSpendSummary {
+  const upcomingBillTotals30d = input.upcomingBills
+    .filter((b) => Math.max(0, b.daysUntilNext) <= 30)
+    .map((b) => {
+      const startOffset = Math.max(0, b.daysUntilNext);
+      let hits = 1;
+      if (b.cadence === "weekly") {
+        hits = Math.floor((30 - startOffset) / 7) + 1;
+      } else if (b.cadence === "biweekly") {
+        hits = Math.floor((30 - startOffset) / 14) + 1;
+      }
+      return { stream: b, total: b.lastAmount * hits };
+    });
+
   const upcomingBills30d = Number(
-    input.upcomingBills
-      .reduce((sum, b) => {
-        const startOffset = Math.max(0, b.daysUntilNext);
-        if (startOffset > 30) return sum;
-        let hits = 1;
-        if (b.cadence === "weekly") {
-          hits = Math.floor((30 - startOffset) / 7) + 1;
-        } else if (b.cadence === "biweekly") {
-          hits = Math.floor((30 - startOffset) / 14) + 1;
-        }
-        return sum + b.lastAmount * hits;
-      }, 0)
-      .toFixed(2)
+    upcomingBillTotals30d.reduce((sum, item) => sum + item.total, 0).toFixed(2)
   );
   const creditAccIds = new Set(
     (input.accounts ?? []).filter((a) => a.type === "credit").map((a) => a.id)
   );
   const monthlyGoalSavings = Number(
     input.goals
-      .filter((g) => {
-        if (g.remainingAmount <= 0 || g.monthlyContribution <= 0) return false;
+      .reduce((sum, g) => {
+        if (g.remainingAmount <= 0 || g.monthlyContribution <= 0) return sum;
         // Credit card debt balances are already subtracted in creditCardDebt
         if (g.type === "debt_payoff" && g.linkedAccountId && creditAccIds.has(g.linkedAccountId)) {
-          return false;
+          return sum;
         }
-        return true;
-      })
-      .reduce((sum, g) => sum + g.monthlyContribution, 0)
+        // Avoid double-counting debt_payoff goals whose monthly payment is already in upcomingBills30d
+        if (g.type === "debt_payoff") {
+          const matchedBillTotal = upcomingBillTotals30d
+            .filter(({ stream }) => debtNamesMatch(g.name, stream.merchantName))
+            .reduce((s, item) => s + item.total, 0);
+          return sum + Math.max(0, g.monthlyContribution - matchedBillTotal);
+        }
+        return sum + g.monthlyContribution;
+      }, 0)
       .toFixed(2)
   );
   const remainingBudgets = Number(
@@ -1409,7 +1417,7 @@ export function computeSmartAlerts(input: {
         title: `Checking is $${Math.round(
           input.creditHealth.statementShortfall
         ).toLocaleString()} short for upcoming card statements`,
-        detail: `Card statements/balances ($${Math.round(
+        detail: `Unpaid card statements/balances ($${Math.round(
           input.creditHealth.totalStatementsDue
         ).toLocaleString()}) exceed available checking ($${Math.round(
           input.creditHealth.checkingAvailable
@@ -1828,8 +1836,10 @@ export function computeInvestmentInsights(input: {
   ]);
 
   let totalCostBasisSum = 0;
+  let totalGainLossValueSum = 0;
   let hasAnyCostBasis = false;
   let totalHoldingsValue = 0;
+  const impliedCoreCashByAcc = new Map<string, number>();
 
   for (const acc of visibleInvAccounts) {
     const kind = classifyTaxBucket(acc);
@@ -1837,20 +1847,33 @@ export function computeInvestmentInsights(input: {
     const accHoldings = holdingsByAcc.get(acc.id) ?? [];
 
     let accBasis = 0;
+    let accGainVal = 0;
     let accHasBasis = false;
     let accHoldingsVal = 0;
     for (const h of accHoldings) {
       accHoldingsVal += h.value;
-      if (h.costBasis !== null && Number.isFinite(h.costBasis)) {
+      // Cash/money-market sweep holdings (e.g. SPAXX) are par $1 cash — never treat $0/null basis as gain.
+      if (
+        !isCashEquivalentHolding(h) &&
+        h.costBasis !== null &&
+        Number.isFinite(h.costBasis) &&
+        h.costBasis > 0
+      ) {
         accBasis += h.costBasis;
+        accGainVal += h.value;
         accHasBasis = true;
       }
     }
 
-    const accGainLoss = accHasBasis ? Number((accHoldingsVal - accBasis).toFixed(2)) : null;
+    if (acc.currentBalance > accHoldingsVal + 0.01) {
+      impliedCoreCashByAcc.set(acc.id, Number((acc.currentBalance - accHoldingsVal).toFixed(2)));
+    }
+
+    const accGainLoss = accHasBasis ? Number((accGainVal - accBasis).toFixed(2)) : null;
     if (accHasBasis) {
       hasAnyCostBasis = true;
       totalCostBasisSum += accBasis;
+      totalGainLossValueSum += accGainVal;
       bucket.costBasis = Number(((bucket.costBasis ?? 0) + accBasis).toFixed(2));
       bucket.gainLoss = Number(((bucket.gainLoss ?? 0) + (accGainLoss ?? 0)).toFixed(2));
     }
@@ -1876,7 +1899,7 @@ export function computeInvestmentInsights(input: {
     }))
     .sort((a, b) => b.balance - a.balance);
 
-  // Asset Mix & Uninvested Roth Cash across holdings belonging to visible accounts
+  // Asset Mix & Uninvested Roth Cash across holdings belonging to visible accounts (+ implied core cash)
   const visibleAccIds = new Set(visibleInvAccounts.map((a) => a.id));
   const rothAccIds = new Set(
     visibleInvAccounts.filter((a) => classifyTaxBucket(a) === "tax_free").map((a) => a.id)
@@ -1905,6 +1928,27 @@ export function computeInvestmentInsights(input: {
         ticker: h.ticker,
         name: h.name,
         value: Number(h.value.toFixed(2)),
+      });
+    }
+  }
+
+  for (const acc of visibleInvAccounts) {
+    const impliedCash = impliedCoreCashByAcc.get(acc.id) ?? 0;
+    if (impliedCash <= 0.01) continue;
+    totalHoldingsValue += impliedCash;
+    const prev = assetClassAgg.get("Cash & Money Market") ?? { value: 0, count: 0 };
+    prev.value += impliedCash;
+    prev.count += 1;
+    assetClassAgg.set("Cash & Money Market", prev);
+    if (rothAccIds.has(acc.id)) {
+      rothUninvestedCash += impliedCash;
+      rothUninvestedItems.push({
+        holdingId: `implied-core-${acc.id}`,
+        accountId: acc.id,
+        accountName: acc.name,
+        ticker: "CASH",
+        name: "Core Settlement Cash",
+        value: impliedCash,
       });
     }
   }
@@ -2041,7 +2085,7 @@ export function computeInvestmentInsights(input: {
   });
 
   const totalGainLoss = hasAnyCostBasis
-    ? Number((totalHoldingsValue - totalCostBasisSum).toFixed(2))
+    ? Number((totalGainLossValueSum - totalCostBasisSum).toFixed(2))
     : null;
 
   return {
@@ -2151,7 +2195,11 @@ export function computeCreditHealth(input: {
 
     totalCreditBalance += bal;
     if (lim) totalCreditLimit += lim;
-    const stmtDue = liab?.lastStatementBalance ?? bal;
+    // Cap reported statement balance by current balance so already-paid statements don't trigger false shortfalls.
+    const stmtDue =
+      liab?.lastStatementBalance !== null && liab?.lastStatementBalance !== undefined
+        ? Math.min(bal, Math.max(0, liab.lastStatementBalance))
+        : bal;
     if (stmtDue > 0) totalStatementsDue += stmtDue;
     trailingAnnualFeesTotal += annualFees12m;
 
@@ -2166,6 +2214,7 @@ export function computeCreditHealth(input: {
       payDownTo30,
       payDownTo10,
       lastStatementBalance: liab?.lastStatementBalance ?? null,
+      effectiveStatementDue: Number(stmtDue.toFixed(2)),
       minimumPayment: liab?.minimumPayment ?? null,
       nextDueDate: liab?.nextDueDate ?? null,
       apr: liab?.apr ?? null,

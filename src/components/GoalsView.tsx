@@ -135,7 +135,10 @@ export default function GoalsView({
       });
       if (!res.ok) throw new Error("Failed to add contribution");
       await onRefresh();
-      onNotify(`Added +${formatCurrency(amount, { decimals: 0 })} to ${goal.name}`, "success");
+      onNotify(
+        `Added +${formatCurrency(amount, { decimals: Number.isInteger(amount) ? 0 : 2 })} to ${goal.name}`,
+        "success"
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Failed to update goal", "error");
     } finally {
@@ -181,7 +184,11 @@ export default function GoalsView({
         <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
           <div className="text-[11px] uppercase tracking-wider text-slate-500">Overall Completion</div>
           <div className="text-2xl font-bold font-mono text-sky-600 mt-1">
-            {totalTarget > 0 ? `${Math.min(100, Math.round((totalSaved / totalTarget) * 100))}%` : "0%"}
+            {totalTarget > 0
+              ? `${Math.min(100, (totalSaved / totalTarget) * 100)
+                  .toFixed(1)
+                  .replace(/\.0$/, "")}%`
+              : "0%"}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
             {completedCount} of {goals.length} goal{goals.length === 1 ? "" : "s"} completed
@@ -364,7 +371,23 @@ export default function GoalsView({
                 {!g.linkedAccountId && !isComplete ? (
                   <div className="pt-3 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] text-slate-500">Quick log progress:</span>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {g.type === "debt_payoff" &&
+                      g.monthlyContribution > 0 &&
+                      ![100, 250, 500].includes(g.monthlyContribution) ? (
+                        <button
+                          key="one-pmt"
+                          type="button"
+                          disabled={addingId === g.id}
+                          onClick={() => void handleQuickContribute(g, g.monthlyContribution)}
+                          className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 font-mono text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                        >
+                          +{formatCurrency(g.monthlyContribution, {
+                            decimals: Number.isInteger(g.monthlyContribution) ? 0 : 2,
+                          })}{" "}
+                          <span className="font-sans text-[10px]">(1 pmt)</span>
+                        </button>
+                      ) : null}
                       {[100, 250, 500].map((amt) => (
                         <button
                           key={amt}

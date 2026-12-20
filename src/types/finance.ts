@@ -340,7 +340,9 @@ export interface DebtPayoffAccountResult {
   name: string;
   balance: number;
   apr: number;
+  aprIsEstimated?: boolean;
   minimumPayment: number;
+  paymentSource?: "synced" | "goal" | "recurring" | "estimated";
   payoffMonth: number;
   totalInterest: number;
   neverPaidOff?: boolean;
@@ -356,6 +358,7 @@ export interface DebtPayoffPlan {
   baselineMonthsToDebtFree: number;
   totalInterest: number;
   baselineInterest: number;
+  baselineNeverPaidOff?: boolean;
   interestSaved: number;
   monthsSaved: number;
   neverPaidOff?: boolean;
@@ -727,6 +730,7 @@ export interface CreditCardHealthItem {
   payDownTo30: number;
   payDownTo10: number;
   lastStatementBalance: number | null;
+  effectiveStatementDue?: number;
   minimumPayment: number | null;
   nextDueDate: string | null;
   apr: number | null;

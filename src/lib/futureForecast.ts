@@ -56,7 +56,7 @@ function debtTokens(raw: string): string[] {
     .filter((t) => t.length >= 2 && !IGNORED_MATCH_TOKENS.has(t));
 }
 
-function namesLikelyMatch(a: string, b: string): boolean {
+export function debtNamesMatch(a: string, b: string): boolean {
   const al = a.toLowerCase().trim();
   const bl = b.toLowerCase().trim();
   if (!al || !bl) return false;
@@ -71,7 +71,9 @@ function namesLikelyMatch(a: string, b: string): boolean {
   return shared.length / minLen >= 0.6 || (minLen === 1 && shared[0].length >= 3);
 }
 
-function findMatchingRecurringPayment(
+const namesLikelyMatch = debtNamesMatch;
+
+export function findMatchingRecurringPayment(
   debtName: string,
   recurringExpenses: RecurringStream[]
 ): RecurringStream | null {

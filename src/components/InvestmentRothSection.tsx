@@ -19,7 +19,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { classifyTaxBucket, projectCompoundGrowth } from "@/lib/analyticsCore";
-import { formatShortDate, getLocalIsoDate } from "@/lib/format";
+import { formatSecurityTypeLabel, formatShortDate, getLocalIsoDate } from "@/lib/format";
 import { fetchJson } from "@/lib/http";
 import { useMoney } from "@/components/PrivacyProvider";
 import type {
@@ -67,9 +67,23 @@ export function formatInvestmentTxLabel(tx: Pick<InvestmentTransactionRecord, "n
   let raw = tx.name.trim();
   let actionPrefix: string | null = null;
 
+  // Handle core money-market sweep noise cleanly
+  const isCorePurchase = /^purchase\s+into\s+core\s+account\b/i.test(raw);
+  const isCoreRedeem = /^redemption\s+from\s+core\s+account\b/i.test(raw);
+  if (isCorePurchase || isCoreRedeem) {
+    const labelTicker = tx.ticker || (/\bspaxx\b/i.test(raw) ? "SPAXX" : "");
+    return `Core Cash Sweep${labelTicker ? ` (${labelTicker})` : ""} · ${isCorePurchase ? "In" : "Out"}`;
+  }
+
+  // Handle ACH verification micro-deposits
+  if (/\bschwacctverify\b|\bacctverify\b/i.test(raw)) {
+    return "Bank Verification Micro-Deposit";
+  }
+
   // Strip noisy brokerage suffixes and prospectus boilerplate
   raw = raw
     .replace(/\s*\(Cash\)\s*$/i, "")
+    .replace(/\s+MORNING\s+TRADE\s*$/i, "")
     .replace(/\s+PROSPECTUS\s+UNDER\s+SEPARATE\s+COVER\b/gi, "")
     .replace(/\s*\([A-Z]{1,6}\)\s*$/g, "")
     .trim();
@@ -115,11 +129,14 @@ export function formatInvestmentTxLabel(tx: Pick<InvestmentTransactionRecord, "n
   if (raw === raw.toUpperCase() && raw.length > 5) {
     raw = raw
       .toLowerCase()
-      .replace(/\b\w/g, (ch) => ch.toUpperCase())
+      .replace(/(^|[\s\-/(&])[a-z]/g, (ch) => ch.toUpperCase())
       .replace(/\bIrs\b/g, "IRS")
       .replace(/\bIra\b/g, "IRA")
       .replace(/\bEtf\b/g, "ETF")
-      .replace(/\bAch\b/g, "ACH");
+      .replace(/\bAch\b/g, "ACH")
+      .replace(/\bAtm\b/g, "ATM")
+      .replace(/\bSpaxx\b/g, "SPAXX")
+      .replace(/\bFxaix\b/g, "FXAIX");
   }
 
   const label = raw || tx.name;
@@ -1305,8 +1322,8 @@ export default function InvestmentRothSection({
                             </span>
                           </td>
                           <td className="py-1.5 px-2 whitespace-nowrap">
-                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] capitalize">
-                              {tx.subtype || tx.type}
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px]">
+                              {formatSecurityTypeLabel(tx.subtype || tx.type)}
                             </span>
                           </td>
                           <td

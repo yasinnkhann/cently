@@ -375,8 +375,8 @@ export default function WhatIfSimulator({
                   <li key={r}>• {redactText(r)}</li>
                 ))}
                 {result.recoveryMonths !== null && result.avgMonthlyNetSurplus > 25 ? (
-                  <li title="Time for your unspent monthly cash (income minus all spending) to rebuild this amount">
-                    • Rebuilt in ~{result.recoveryMonths} mo from your {formatMoney(result.avgMonthlyNetSurplus, { decimals: 0 })}/mo leftover
+                  <li title="Time for your unspent monthly cash (6-mo avg income minus all spending) to rebuild this amount">
+                    • Rebuilt in ~{result.recoveryMonths} mo from your {formatMoney(result.avgMonthlyNetSurplus, { decimals: 0 })}/mo leftover (6-mo avg)
                   </li>
                 ) : null}
                 {result.nextPaycheckDate && result.nextPaycheckAmount ? (

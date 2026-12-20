@@ -305,7 +305,15 @@ export default function SettingsDrawer({
                         </span>
                         <span className="text-slate-600 truncate">
                           {run.summary
-                            ? `${run.summary.syncedItems ?? 0} bank(s) • +${run.summary.totalAdded ?? 0} tx • ${run.summary.alertsDispatched ?? 0} alerts`
+                            ? (() => {
+                                const alertCount = run.summary.alertsDispatched ?? 0;
+                                const sentAny = Boolean(run.summary.sentWebhook || run.summary.sentEmail);
+                                const alertLabel =
+                                  run.summary.sentWebhook !== undefined || run.summary.sentEmail !== undefined
+                                    ? `${alertCount} alert${alertCount === 1 ? "" : "s"} ${sentAny ? "sent" : "checked"}`
+                                    : `${alertCount} alert${alertCount === 1 ? "" : "s"} active`;
+                                return `${run.summary.syncedItems ?? 0} bank(s) • +${run.summary.totalAdded ?? 0} tx • ${alertLabel}`;
+                              })()
                             : run.scheduleName}
                         </span>
                       </div>

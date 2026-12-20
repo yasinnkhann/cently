@@ -670,7 +670,7 @@ export default function RecurringView({
                         : "bg-slate-50 border-slate-200/70 hover:border-slate-200"
                 }`}
               >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-1">
                   <span
                     className={`text-[11px] font-mono ${
                       isToday ? "text-emerald-600 font-bold" : "text-slate-500"
@@ -679,7 +679,12 @@ export default function RecurringView({
                     {day}
                   </span>
                   {dayEvents.length > 0 ? (
-                    <span className="text-[9px] font-mono text-slate-500">{dayEvents.length}</span>
+                    <span
+                      title={`${dayEvents.length} scheduled item${dayEvents.length === 1 ? "" : "s"}`}
+                      className="text-[9px] font-mono px-1 rounded bg-slate-100 text-slate-500"
+                    >
+                      {dayEvents.length}
+                    </span>
                   ) : null}
                 </div>
 
@@ -936,7 +941,7 @@ export default function RecurringView({
                         <span>History</span>
                       </button>
 
-                      {item.cancelUrl ? (
+                      {item.cancelUrl && (item.cancelUrlIsDirect || item.category !== "Loans & Debt") ? (
                         <a
                           href={item.cancelUrl}
                           target="_blank"
@@ -1172,36 +1177,8 @@ export default function RecurringView({
                   className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] text-slate-500 mb-1">
-                  Payments Remaining (optional)
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max="600"
-                  step="1"
-                  value={addPaymentsLeft}
-                  onChange={(e) => setAddPaymentsLeft(e.target.value)}
-                  placeholder="e.g. 10"
-                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 font-mono outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] text-slate-500 mb-1">
-                  Or Final Payment Date
-                </label>
-                <input
-                  type="date"
-                  value={addEndDate}
-                  onChange={(e) => setAddEndDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
-                />
-              </div>
-            </div>
 
-            {addDirection === "expense" ? (
+              {addDirection === "expense" ? (
                 <div>
                   <label className="block text-[11px] text-slate-500 mb-1">Category</label>
                   <select

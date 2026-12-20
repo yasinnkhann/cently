@@ -23,6 +23,7 @@ import {
   computeSpendingAnomalies,
   computeTagSummaries,
   computeTaxPrepSummaries,
+  isCashEquivalentHolding,
   normalizeTagsList,
   parseTagsJson,
 } from "@/lib/analyticsCore";
@@ -365,7 +366,14 @@ export async function loadDashboardPayload(
 
   const holdings: InvestmentHoldingRecord[] = holdingsRes.rows.map((r) => {
     const value = Number(r.value);
-    const costBasis = r.cost_basis !== null ? Number(r.cost_basis) : null;
+    const rawBasis = r.cost_basis !== null ? Number(r.cost_basis) : null;
+    const isCash = isCashEquivalentHolding({
+      type: r.type ? String(r.type) : null,
+      ticker: r.ticker ? String(r.ticker) : null,
+      name: String(r.name),
+      value,
+    });
+    const validBasis = !isCash && rawBasis !== null && Number.isFinite(rawBasis) && rawBasis > 0 ? rawBasis : null;
     return {
       id: String(r.id),
       accountId: String(r.account_id),
@@ -378,8 +386,8 @@ export async function loadDashboardPayload(
       quantity: Number(r.quantity),
       price: Number(r.price),
       value,
-      costBasis,
-      gainLoss: costBasis !== null ? Number((value - costBasis).toFixed(2)) : null,
+      costBasis: isCash ? value : rawBasis,
+      gainLoss: validBasis !== null ? Number((value - validBasis).toFixed(2)) : null,
       isoCurrencyCode: String(r.iso_currency_code),
       updatedAt: Number(r.updated_at),
     };
