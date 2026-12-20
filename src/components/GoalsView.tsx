@@ -462,8 +462,8 @@ export default function GoalsView({
                 </label>
                 <input
                   type="number"
-                  min="1"
-                  step="1"
+                  min="0.01"
+                  step="0.01"
                   required
                   value={targetAmount}
                   onChange={(e) => setTargetAmount(e.target.value)}
@@ -478,7 +478,7 @@ export default function GoalsView({
                 <input
                   type="number"
                   min="0"
-                  step="1"
+                  step="0.01"
                   disabled={Boolean(linkedAccountId)}
                   value={currentAmount}
                   onChange={(e) => setCurrentAmount(e.target.value)}
@@ -494,7 +494,7 @@ export default function GoalsView({
                 <input
                   type="number"
                   min="0"
-                  step="10"
+                  step="0.01"
                   value={monthlyContribution}
                   onChange={(e) => setMonthlyContribution(e.target.value)}
                   placeholder="500"

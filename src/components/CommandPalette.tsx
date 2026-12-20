@@ -490,9 +490,9 @@ export function HeaderSearchBar({
   };
 
   return (
-    <div ref={containerRef} className="relative flex-1 max-w-md mx-auto">
+    <div ref={containerRef} className="relative flex-1 min-w-0 w-full max-w-md mx-auto">
       <div
-        className={`flex items-center gap-2 px-3 py-2 rounded-xl border transition-all ${
+        className={`flex items-center gap-2 px-3 py-2 rounded-xl border transition-all min-w-0 ${
           focused
             ? "bg-white border-emerald-400 ring-2 ring-emerald-500/15 shadow-xs"
             : "bg-slate-100/80 hover:bg-slate-100 border-slate-200/80"
@@ -542,7 +542,7 @@ export function HeaderSearchBar({
             <X className="w-3.5 h-3.5" />
           </button>
         ) : (
-          <kbd className="hidden md:inline-flex px-1.5 py-0.5 rounded-md bg-white/90 border border-slate-200 text-[10px] font-mono text-slate-400 shrink-0">
+          <kbd className="hidden lg:inline-flex px-1.5 py-0.5 rounded-md bg-white/90 border border-slate-200 text-[10px] font-mono text-slate-400 shrink-0">
             ⌘K
           </kbd>
         )}

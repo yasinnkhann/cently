@@ -798,7 +798,7 @@ export default function CentlyApp({
           </div>
 
           {/* Centered Search Bar with Live Dropdown */}
-          <div className="hidden sm:flex flex-1 justify-center min-w-0 px-2">
+          <div className="hidden md:flex flex-1 justify-center min-w-0 px-2">
             <HeaderSearchBar
               inputRef={desktopSearchRef}
               data={data}
