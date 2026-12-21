@@ -56,6 +56,11 @@ export default function PlaidLinkButton({
               publicToken,
               institutionId: metadata.institution?.institution_id ?? null,
               institutionName: metadata.institution?.name ?? "Connected Bank",
+              accounts: (metadata.accounts ?? []).map((a) => ({
+                mask: a.mask ?? null,
+                type: a.type ?? null,
+                subtype: a.subtype ?? null,
+              })),
             }),
             fallbackError: "Failed to connect bank",
           });

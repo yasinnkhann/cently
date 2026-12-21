@@ -47,10 +47,21 @@ export default function OAuthReturnPage() {
                 publicToken,
                 institutionId: metadata.institution?.institution_id ?? null,
                 institutionName: metadata.institution?.name ?? "Connected Bank",
+                accounts: (metadata.accounts ?? []).map((a) => ({
+                  mask: a.mask ?? null,
+                  type: a.type ?? null,
+                  subtype: a.subtype ?? null,
+                })),
               }),
             });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || (updateItemId ? "Reconnect sync failed" : "Exchange failed"));
+        if (!res.ok) {
+          if (res.status === 409) {
+            sessionStorage.removeItem("cently_plaid_link_token");
+            sessionStorage.removeItem("cently_plaid_update_item_id");
+          }
+          throw new Error(data.error || (updateItemId ? "Reconnect sync failed" : "Exchange failed"));
+        }
         sessionStorage.removeItem("cently_plaid_link_token");
         sessionStorage.removeItem("cently_plaid_update_item_id");
         router.replace("/");
