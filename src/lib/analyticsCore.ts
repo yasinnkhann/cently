@@ -3,8 +3,10 @@ import { debtNamesMatch } from "@/lib/futureForecast";
 import {
   getCategoryColor,
   type AccountRecord,
+  type AllocationOverrideRecord,
   type AnnualReportSummary,
   type AssetClassSlice,
+  type BudgetBucket,
   type BudgetRecord,
   type CashYieldAccountItem,
   type CashYieldSummary,
@@ -958,7 +960,39 @@ export const NEED_CATEGORY_SET = new Set<string>([
   "Fees & Interest",
 ]);
 
-export function classifyBudgetBucket(category: string): "needs" | "savings" | "wants" {
+function buildAllocationOverrideMaps(overrides?: AllocationOverrideRecord[]): {
+  categoryMap: Map<string, AllocationOverrideRecord>;
+  merchantMap: Map<string, AllocationOverrideRecord>;
+} {
+  const categoryMap = new Map<string, AllocationOverrideRecord>();
+  const merchantMap = new Map<string, AllocationOverrideRecord>();
+  if (!overrides || overrides.length === 0) return { categoryMap, merchantMap };
+  for (const ov of overrides) {
+    const key = ov.targetKey.trim().toLowerCase();
+    if (!key) continue;
+    if (ov.scope === "merchant") {
+      merchantMap.set(key, ov);
+    } else {
+      categoryMap.set(key, ov);
+    }
+  }
+  return { categoryMap, merchantMap };
+}
+
+export function classifyBudgetBucket(
+  category: string,
+  overrides?: AllocationOverrideRecord[],
+  normalizedMerchant?: string | null
+): BudgetBucket {
+  if (overrides && overrides.length > 0) {
+    const { categoryMap, merchantMap } = buildAllocationOverrideMaps(overrides);
+    if (normalizedMerchant) {
+      const mOv = merchantMap.get(normalizedMerchant.trim().toLowerCase());
+      if (mOv) return mOv.bucket;
+    }
+    const cOv = categoryMap.get(category.trim().toLowerCase());
+    if (cOv) return cOv.bucket;
+  }
   if (NEED_CATEGORY_SET.has(category)) return "needs";
   if (category === "Investments") return "savings";
   return "wants";
@@ -966,31 +1000,121 @@ export function classifyBudgetBucket(category: string): "needs" | "savings" | "w
 
 /**
  * Computes classic 50 / 30 / 20 breakdown (Needs <=50%, Wants <=30%, Savings & Investing >=20%)
- * cleanly across a single month or full annual totals.
+ * cleanly across a single month or full annual totals, respecting optional category & merchant overrides.
  */
 export function computeNeedsWantsSavings(input: {
   income: number;
   categoryTotals: Array<{ category: CategoryName; spent: number }>;
   periodInvestmentFlows?: { rothAmount: number; brokerageAmount: number };
+  allocationOverrides?: AllocationOverrideRecord[];
+  transactions?: TransactionRecord[];
+  periodPrefix?: string;
 }): NeedsWantsSavingsSummary {
+  const overrides = input.allocationOverrides ?? [];
+  const { categoryMap, merchantMap } = buildAllocationOverrideMaps(overrides);
+
   let needsAmount = 0;
   let wantsAmount = 0;
   let investedAmount = 0;
   const needsCategories: Array<{ category: CategoryName; spent: number }> = [];
   const wantsCategories: Array<{ category: CategoryName; spent: number }> = [];
 
-  for (const row of input.categoryTotals) {
-    const amt = Math.max(0, Number(row.spent) || 0);
-    if (amt <= 0) continue;
-    const bucket = classifyBudgetBucket(row.category);
-    if (bucket === "needs") {
-      needsAmount += amt;
-      needsCategories.push({ category: row.category, spent: Number(amt.toFixed(2)) });
-    } else if (bucket === "savings") {
-      investedAmount += amt;
-    } else {
-      wantsAmount += amt;
-      wantsCategories.push({ category: row.category, spent: Number(amt.toFixed(2)) });
+  if (merchantMap.size > 0 && input.transactions && input.periodPrefix) {
+    const needsByLabel = new Map<string, number>();
+    const wantsByLabel = new Map<string, number>();
+    let investedRaw = 0;
+
+    const addSigned = (bucket: BudgetBucket, label: string, delta: number) => {
+      if (delta === 0) return;
+      if (bucket === "needs") {
+        needsByLabel.set(label, (needsByLabel.get(label) ?? 0) + delta);
+      } else if (bucket === "savings") {
+        investedRaw += delta;
+      } else {
+        wantsByLabel.set(label, (wantsByLabel.get(label) ?? 0) + delta);
+      }
+    };
+
+    const resolveBucket = (cat: string, merchantKey?: string | null): { bucket: BudgetBucket; label: string } => {
+      if (merchantKey) {
+        const mOv = merchantMap.get(merchantKey.trim().toLowerCase());
+        if (mOv) {
+          return { bucket: mOv.bucket, label: mOv.displayLabel?.trim() || merchantKey };
+        }
+      }
+      const cOv = categoryMap.get(cat.trim().toLowerCase());
+      if (cOv) return { bucket: cOv.bucket, label: cat };
+      if (NEED_CATEGORY_SET.has(cat)) return { bucket: "needs", label: cat };
+      if (cat === "Investments") return { bucket: "savings", label: cat };
+      return { bucket: "wants", label: cat };
+    };
+
+    for (const tx of input.transactions) {
+      if (tx.isTransfer || tx.isExcluded) continue;
+      if (!tx.date.startsWith(input.periodPrefix)) continue;
+
+      if (tx.amount < 0) {
+        if (tx.offsetCategory) {
+          const { bucket, label } = resolveBucket(tx.offsetCategory, tx.normalizedMerchant);
+          const resolvedLabel =
+            merchantMap.get(tx.normalizedMerchant.trim().toLowerCase())?.displayLabel?.trim() ||
+            (label === tx.normalizedMerchant ? tx.merchantName || tx.name : label);
+          addSigned(bucket, resolvedLabel, -Math.abs(tx.amount));
+        }
+        continue;
+      }
+      if (tx.amount <= 0) continue;
+
+      const scale = getExpenseSplitScale(tx);
+      if (tx.splits && tx.splits.length > 0) {
+        for (const s of tx.splits) {
+          const { bucket, label } = resolveBucket(s.category, null);
+          addSigned(bucket, label, Math.abs(s.amount) * scale);
+        }
+      } else {
+        const cat = (tx.userCategory ?? tx.category) as CategoryName;
+        const mOv = merchantMap.get(tx.normalizedMerchant.trim().toLowerCase());
+        if (mOv) {
+          const label = mOv.displayLabel?.trim() || tx.merchantName || tx.name;
+          addSigned(mOv.bucket, label, getEffectiveExpenseAmount(tx));
+        } else {
+          const { bucket, label } = resolveBucket(cat, null);
+          addSigned(bucket, label, getEffectiveExpenseAmount(tx));
+        }
+      }
+    }
+
+    for (const [label, raw] of needsByLabel) {
+      const clamped = Number(Math.max(0, raw).toFixed(2));
+      if (clamped > 0) {
+        needsAmount += clamped;
+        needsCategories.push({ category: label, spent: clamped });
+      }
+    }
+    for (const [label, raw] of wantsByLabel) {
+      const clamped = Number(Math.max(0, raw).toFixed(2));
+      if (clamped > 0) {
+        wantsAmount += clamped;
+        wantsCategories.push({ category: label, spent: clamped });
+      }
+    }
+    investedAmount = Math.max(0, investedRaw);
+  } else {
+    for (const row of input.categoryTotals) {
+      const amt = Math.max(0, Number(row.spent) || 0);
+      if (amt <= 0) continue;
+      const bucket =
+        categoryMap.get(row.category.trim().toLowerCase())?.bucket ??
+        classifyBudgetBucket(row.category);
+      if (bucket === "needs") {
+        needsAmount += amt;
+        needsCategories.push({ category: row.category, spent: Number(amt.toFixed(2)) });
+      } else if (bucket === "savings") {
+        investedAmount += amt;
+      } else {
+        wantsAmount += amt;
+        wantsCategories.push({ category: row.category, spent: Number(amt.toFixed(2)) });
+      }
     }
   }
 
@@ -1042,8 +1166,10 @@ export function computeEmergencyRunway(input: {
   transactions: TransactionRecord[];
   todayYm: string;
   targetMonths?: number;
+  allocationOverrides?: AllocationOverrideRecord[];
 }): EmergencyFundSummary {
   const targetMonths = input.targetMonths ?? 6;
+  const overrides = input.allocationOverrides ?? [];
   const completedWithSpend = input.monthlyHistory.filter(
     (m) => m.month < input.todayYm && m.spending >= NON_EMERGENCY_HISTORY_SKIP_MIN_SPEND
   );
@@ -1064,7 +1190,10 @@ export function computeEmergencyRunway(input: {
       if (!sampledMonthsSet.has(ym)) continue;
 
       if (tx.amount < 0) {
-        if (tx.offsetCategory && classifyBudgetBucket(tx.offsetCategory) === "needs") {
+        if (
+          tx.offsetCategory &&
+          classifyBudgetBucket(tx.offsetCategory, overrides, tx.normalizedMerchant) === "needs"
+        ) {
           totalSampledNeeds -= Math.abs(tx.amount);
         }
         continue;
@@ -1073,13 +1202,13 @@ export function computeEmergencyRunway(input: {
       const scale = getExpenseSplitScale(tx);
       if (tx.splits && tx.splits.length > 0) {
         for (const s of tx.splits) {
-          if (classifyBudgetBucket(s.category) === "needs") {
+          if (classifyBudgetBucket(s.category, overrides, null) === "needs") {
             totalSampledNeeds += Math.abs(s.amount) * scale;
           }
         }
       } else {
         const cat = (tx.userCategory ?? tx.category) as CategoryName;
-        if (classifyBudgetBucket(cat) === "needs") {
+        if (classifyBudgetBucket(cat, overrides, tx.normalizedMerchant) === "needs") {
           totalSampledNeeds += getEffectiveExpenseAmount(tx);
         }
       }

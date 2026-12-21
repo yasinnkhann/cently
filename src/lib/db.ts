@@ -138,6 +138,15 @@ async function initSchema(db: Client): Promise<void> {
       updated_at INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS allocation_overrides (
+      scope TEXT NOT NULL,
+      target_key TEXT NOT NULL,
+      display_label TEXT,
+      bucket TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (scope, target_key)
+    );
+
     CREATE TABLE IF NOT EXISTS recurring_overrides (
       merchant_key TEXT PRIMARY KEY,
       status TEXT NOT NULL DEFAULT 'active',

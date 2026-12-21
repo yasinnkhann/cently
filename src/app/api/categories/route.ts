@@ -110,6 +110,10 @@ export async function DELETE(request: Request) {
           args: [now, name],
         },
         { sql: "DELETE FROM budgets WHERE lower(category) = lower(?)", args: [name] },
+        {
+          sql: "DELETE FROM allocation_overrides WHERE scope = 'category' AND lower(target_key) = lower(?)",
+          args: [name],
+        },
         { sql: "DELETE FROM category_rules WHERE lower(category) = lower(?)", args: [name] },
         { sql: "DELETE FROM custom_categories WHERE lower(name) = lower(?)", args: [name] },
       ],

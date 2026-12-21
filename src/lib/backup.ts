@@ -12,6 +12,13 @@ export interface CentlyBackupPayload {
     rollover: boolean;
     updatedAt: number;
   }>;
+  allocationOverrides?: Array<{
+    scope: "category" | "merchant";
+    targetKey: string;
+    displayLabel: string | null;
+    bucket: "needs" | "wants" | "savings";
+    updatedAt: number;
+  }>;
   categoryRules: Array<{
     id: string;
     pattern: string;
@@ -207,6 +214,7 @@ export interface CentlyBackupPayload {
 
 export interface RestoreBackupResult {
   budgets: number;
+  allocationOverrides?: number;
   categoryRules: number;
   customCategories: number;
   manualAssets: number;
@@ -222,6 +230,7 @@ export interface RestoreBackupResult {
 export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayload> {
   const [
     budgetsRes,
+    allocationOverridesRes,
     rulesRes,
     customCatsRes,
     manualAssetsRes,
@@ -239,6 +248,7 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
     iousRes,
   ] = await Promise.all([
     db.execute("SELECT category, monthly_limit, rollover, updated_at FROM budgets"),
+    db.execute("SELECT scope, target_key, display_label, bucket, updated_at FROM allocation_overrides ORDER BY scope ASC, target_key ASC"),
     db.execute("SELECT id, pattern, category, is_transfer, created_at FROM category_rules"),
     db.execute("SELECT name, color, created_at FROM custom_categories"),
     db.execute("SELECT id, name, kind, subtype, balance, notes, updated_at FROM manual_assets"),
@@ -436,6 +446,16 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
       rollover: Number(r.rollover) === 1,
       updatedAt: Number(r.updated_at),
     })),
+    allocationOverrides: allocationOverridesRes.rows.map((r) => ({
+      scope: String(r.scope) === "merchant" ? "merchant" : "category",
+      targetKey: String(r.target_key),
+      displayLabel: r.display_label ? String(r.display_label) : null,
+      bucket:
+        String(r.bucket) === "needs" || String(r.bucket) === "savings"
+          ? (String(r.bucket) as "needs" | "savings")
+          : "wants",
+      updatedAt: Number(r.updated_at),
+    })),
     categoryRules: rulesRes.rows.map((r) => ({
       id: String(r.id),
       pattern: String(r.pattern),
@@ -627,6 +647,7 @@ export async function restoreCentlyBackup(
 
   const counts: RestoreBackupResult = {
     budgets: 0,
+    allocationOverrides: 0,
     categoryRules: 0,
     customCategories: 0,
     manualAssets: 0,
@@ -725,6 +746,38 @@ export async function restoreCentlyBackup(
       args: [String(b.category), Number(b.monthlyLimit), b.rollover ? 1 : 0, Number(b.updatedAt) || now],
     });
     counts.budgets += 1;
+  }
+
+  for (const ao of data.allocationOverrides ?? []) {
+    const scope = String(ao?.scope || "").trim().toLowerCase();
+    const targetKey = String(ao?.targetKey || "").trim().toLowerCase();
+    const bucket = String(ao?.bucket || "").trim().toLowerCase();
+    if (
+      (scope !== "category" && scope !== "merchant") ||
+      !targetKey ||
+      targetKey.length > 120 ||
+      (bucket !== "needs" && bucket !== "wants" && bucket !== "savings")
+    ) {
+      continue;
+    }
+    stmts.push({
+      sql: `
+        INSERT INTO allocation_overrides (scope, target_key, display_label, bucket, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(scope, target_key) DO UPDATE SET
+          display_label = excluded.display_label,
+          bucket = excluded.bucket,
+          updated_at = excluded.updated_at
+      `,
+      args: [
+        scope,
+        targetKey,
+        ao.displayLabel ? String(ao.displayLabel).trim().slice(0, 120) : null,
+        bucket,
+        Number(ao.updatedAt) || now,
+      ],
+    });
+    counts.allocationOverrides = (counts.allocationOverrides ?? 0) + 1;
   }
 
   for (const r of data.categoryRules ?? []) {

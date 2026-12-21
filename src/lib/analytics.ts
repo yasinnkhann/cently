@@ -31,6 +31,8 @@ import {
   CATEGORIES,
   type AccountLiabilityRecord,
   type AccountRecord,
+  type AllocationOverrideRecord,
+  type BudgetBucket,
   type BudgetRecord,
   type CategoryRule,
   type CustomCategoryRecord,
@@ -110,6 +112,7 @@ export async function loadDashboardPayload(
     accountsRes,
     txRes,
     budgetsRes,
+    allocationOverridesRes,
     rulesRes,
     overridesRes,
     customCatsRes,
@@ -153,6 +156,7 @@ export async function loadDashboardPayload(
       ORDER BY t.date DESC, t.created_at DESC
     `),
     db.execute("SELECT category, monthly_limit, rollover, updated_at FROM budgets ORDER BY category ASC"),
+    db.execute("SELECT scope, target_key, display_label, bucket, updated_at FROM allocation_overrides ORDER BY scope ASC, target_key ASC"),
     db.execute("SELECT id, pattern, category, is_transfer, created_at FROM category_rules ORDER BY created_at DESC"),
     db.execute("SELECT merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, end_date, payments_remaining FROM recurring_overrides"),
     db.execute("SELECT name, color, created_at FROM custom_categories ORDER BY name ASC"),
@@ -337,6 +341,17 @@ export async function loadDashboardPayload(
     category: String(r.category),
     monthlyLimit: Number(r.monthly_limit),
     rollover: Number(r.rollover) === 1,
+    updatedAt: Number(r.updated_at),
+  }));
+
+  const allocationOverrides: AllocationOverrideRecord[] = allocationOverridesRes.rows.map((r) => ({
+    scope: String(r.scope) === "merchant" ? "merchant" : "category",
+    targetKey: String(r.target_key),
+    displayLabel: r.display_label ? String(r.display_label) : null,
+    bucket:
+      String(r.bucket) === "needs" || String(r.bucket) === "savings"
+        ? (String(r.bucket) as BudgetBucket)
+        : "wants",
     updatedAt: Number(r.updated_at),
   }));
 
@@ -613,6 +628,7 @@ export async function loadDashboardPayload(
     monthlyHistory: analytics.monthlyHistory,
     transactions,
     todayYm: todayIso.slice(0, 7),
+    allocationOverrides,
   });
   const monthInvFlows = computePeriodInvestmentFlows({
     periodPrefix: analytics.selectedMonth,
@@ -624,6 +640,9 @@ export async function loadDashboardPayload(
     income: analytics.currentMonth.income,
     categoryTotals: analytics.categoryBreakdown,
     periodInvestmentFlows: monthInvFlows,
+    allocationOverrides,
+    transactions,
+    periodPrefix: analytics.selectedMonth,
   });
   const investmentInsights = computeInvestmentInsights({
     accounts,
@@ -749,6 +768,7 @@ export async function loadDashboardPayload(
     annualRecurringTotal: recurring.annualRecurringTotal,
     priceHikes: recurring.priceHikes,
     budgets,
+    allocationOverrides,
     rules,
     customCategories,
     allCategories,

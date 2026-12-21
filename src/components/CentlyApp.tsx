@@ -281,6 +281,9 @@ export default function CentlyApp({
           income: analytics.currentMonth.income,
           categoryTotals: analytics.categoryBreakdown,
           periodInvestmentFlows: monthInvFlows,
+          allocationOverrides: prev.allocationOverrides,
+          transactions: prev.transactions,
+          periodPrefix: analytics.selectedMonth,
         });
         return {
           ...prev,
@@ -1839,6 +1842,8 @@ export default function CentlyApp({
               accounts={data.accounts}
               investmentTransactions={data.investmentTransactions}
               customCategories={data.customCategories}
+              expenseCategories={data.expenseCategories}
+              allocationOverrides={data.allocationOverrides ?? []}
               emergencyRunway={data.emergencyRunway}
               selectedMonthLabel={currentMonth.label}
               monthNeedsWantsSavings={data.needsWantsSavings}

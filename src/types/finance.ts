@@ -156,6 +156,16 @@ export interface CategoryRule {
   createdAt: number;
 }
 
+export type BudgetBucket = "needs" | "wants" | "savings";
+
+export interface AllocationOverrideRecord {
+  scope: "category" | "merchant";
+  targetKey: string; // lowercased category name or normalized merchant key
+  displayLabel: string | null;
+  bucket: BudgetBucket;
+  updatedAt: number;
+}
+
 export interface BudgetRecord {
   category: CategoryName;
   monthlyLimit: number;
@@ -949,6 +959,7 @@ export interface DashboardPayload {
   annualRecurringTotal: number;
   priceHikes: RecurringStream[];
   budgets: BudgetRecord[];
+  allocationOverrides?: AllocationOverrideRecord[];
   rules: CategoryRule[];
   customCategories: CustomCategoryRecord[];
   allCategories: CategoryName[];
