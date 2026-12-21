@@ -152,9 +152,18 @@ export async function createPlaidLinkToken(options?: {
     access_token: options?.accessToken,
     redirect_uri: redirectUri,
     webhook: webhookUrl,
-    transactions: {
-      days_requested: 730, // Pull up to 24 months of history on first connect
-    },
+    ...(options?.accessToken
+      ? {
+          update: {
+            account_selection_enabled: true,
+            reauthorization_enabled: true,
+          },
+        }
+      : {
+          transactions: {
+            days_requested: 730, // Pull up to 24 months of history on first connect
+          },
+        }),
   });
 
   return {
@@ -357,6 +366,12 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
   try {
     // 1. Refresh accounts & live balances
     const accountsRes = await client.accountsGet({ access_token: accessToken });
+    const returnedSummary = accountsRes.data.accounts
+      .map((a) => `${a.type}/${a.subtype ?? "-"}:${a.mask ?? "nomask"}`)
+      .join(", ");
+    console.info(
+      `[plaid] accountsGet ${institutionName}: ${accountsRes.data.accounts.length} account(s) [${returnedSummary}]`
+    );
     const accountIdMap = await upsertPlaidAccounts(internalItemId, accountsRes.data.accounts);
 
     // 2. Pull incremental transaction updates using cursor pagination (with mutation retry)

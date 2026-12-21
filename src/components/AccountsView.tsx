@@ -692,17 +692,33 @@ export default function AccountsView({
                             onError={(msg) => onNotify(msg, "error")}
                           />
                         ) : (
-                          <button
-                            type="button"
-                            disabled={syncingItemId === item.id}
-                            onClick={() => void handleSyncItem(item.id)}
-                            className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                          >
-                            <RefreshCw
-                              className={`w-3.5 h-3.5 ${syncingItemId === item.id ? "animate-spin" : ""}`}
+                          <>
+                            <PlaidLinkButton
+                              configured={plaidStatus.configured}
+                              updateItemId={item.id}
+                              label="Manage Accounts"
+                              variant="secondary"
+                              onSuccess={(s) => {
+                                void onRefresh();
+                                onNotify(
+                                  `Updated ${s.institutionName} (+${s.added} transactions)`,
+                                  "success"
+                                );
+                              }}
+                              onError={(msg) => onNotify(msg, "error")}
                             />
-                            <span>Sync</span>
-                          </button>
+                            <button
+                              type="button"
+                              disabled={syncingItemId === item.id}
+                              onClick={() => void handleSyncItem(item.id)}
+                              className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            >
+                              <RefreshCw
+                                className={`w-3.5 h-3.5 ${syncingItemId === item.id ? "animate-spin" : ""}`}
+                              />
+                              <span>Sync</span>
+                            </button>
+                          </>
                         )
                       ) : null}
 
