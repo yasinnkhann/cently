@@ -33,6 +33,7 @@ import { findMatchingTransactionsForMerchantKey } from "@/lib/rulePreview";
 import { formatShortDate } from "@/lib/format";
 import { fetchJson } from "@/lib/http";
 import { useMoney } from "@/components/PrivacyProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import ModalOverlay from "@/components/ModalOverlay";
 
 interface BudgetsViewProps {
@@ -77,6 +78,7 @@ export default function BudgetsView({
   onNotify,
 }: BudgetsViewProps) {
   const { formatMoney: formatCurrency } = useMoney();
+  const confirm = useConfirm();
   const [editingCat, setEditingCat] = useState<CategoryName | null>(null);
   const [inspectCat, setInspectCat] = useState<CategoryName | null>(initialInspectCategory);
   const [limitInput, setLimitInput] = useState("");
@@ -509,8 +511,15 @@ export default function BudgetsView({
                         type="button"
                         disabled={saving}
                         onClick={() => {
-                          if (!window.confirm(`Remove the ${category} budget?`)) return;
-                          void handleSaveBudget(category, "0", false);
+                          void (async () => {
+                            const ok = await confirm({
+                              title: "Remove budget",
+                              message: `Remove the ${category} budget?`,
+                              confirmLabel: "Remove",
+                            });
+                            if (!ok) return;
+                            await handleSaveBudget(category, "0", false);
+                          })();
                         }}
                         className="p-1.5 rounded-lg bg-rose-100 text-rose-700 cursor-pointer disabled:opacity-50"
                         title="Remove budget"

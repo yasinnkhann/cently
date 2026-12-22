@@ -826,6 +826,7 @@ export default function CentlyApp({
                 setRecurringHighlightKey(merchantKey);
                 navigateTab("recurring");
               }}
+              onNotify={notify}
             />
           </div>
 
@@ -1987,6 +1988,7 @@ export default function CentlyApp({
           setRecurringHighlightKey(merchantKey);
           navigateTab("recurring");
         }}
+        onNotify={notify}
       />
 
       {/* Mobile Sticky Bottom PWA Nav Bar */}

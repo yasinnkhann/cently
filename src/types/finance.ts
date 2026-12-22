@@ -668,6 +668,7 @@ export interface AccountLiabilityRecord {
   nextDueDate: string | null;
   lastStatementBalance: number | null;
   originationPrincipal: number | null;
+  userOverridden?: boolean;
   updatedAt: number;
 }
 

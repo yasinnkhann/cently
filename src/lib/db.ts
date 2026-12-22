@@ -256,6 +256,7 @@ async function initSchema(db: Client): Promise<void> {
       next_due_date TEXT,
       last_statement_balance REAL,
       origination_principal REAL,
+      user_overridden INTEGER NOT NULL DEFAULT 0,
       updated_at INTEGER NOT NULL
     );
 
@@ -390,5 +391,10 @@ async function initSchema(db: Client): Promise<void> {
   }
   if (!manualRecCols.rows.some((r) => String(r.name) === "payments_remaining")) {
     await db.execute("ALTER TABLE manual_recurring ADD COLUMN payments_remaining INTEGER");
+  }
+
+  const liabCols = await db.execute("PRAGMA table_info(account_liabilities)");
+  if (!liabCols.rows.some((r) => String(r.name) === "user_overridden")) {
+    await db.execute("ALTER TABLE account_liabilities ADD COLUMN user_overridden INTEGER NOT NULL DEFAULT 0");
   }
 }

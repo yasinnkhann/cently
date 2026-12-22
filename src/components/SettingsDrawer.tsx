@@ -20,6 +20,7 @@ import {
 import { formatRelativeTime } from "@/lib/format";
 import { fetchJson } from "@/lib/http";
 import ModalOverlay from "@/components/ModalOverlay";
+import { useConfirm } from "@/components/ConfirmProvider";
 import type {
   NotificationSettingsRecord,
   PlaidStatusInfo,
@@ -43,6 +44,7 @@ export default function SettingsDrawer({
   onRefresh,
   onNotify,
 }: SettingsDrawerProps) {
+  const confirm = useConfirm();
   const [downloadingBackup, setDownloadingBackup] = useState(false);
   const [restoringBackup, setRestoringBackup] = useState(false);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -148,11 +150,14 @@ export default function SettingsDrawer({
       if (parsed?.version !== 1) {
         throw new Error("Unrecognized backup file (expected Cently backup v1 JSON).");
       }
-      if (
-        !window.confirm(
-          "Restore budgets, category rules, custom categories, account nicknames/APYs, tags, splits, goals & manual items from this backup?"
-        )
-      ) {
+      const ok = await confirm({
+        title: "Restore backup",
+        message:
+          "Restore budgets, allocation rules, category rules, custom categories, account nicknames/APYs, tags, splits, goals, planned events & manual items from this backup?",
+        confirmLabel: "Restore",
+        tone: "default",
+      });
+      if (!ok) {
         return;
       }
 

@@ -36,6 +36,7 @@ import { projectRecurringEventsForMonth } from "@/lib/recurring";
 import { buildLiabilityDueStreams, computeCashRunway } from "@/lib/cashflowPlanner";
 import { CashRunwayChart } from "@/components/Charts";
 import { useMoney } from "@/components/PrivacyProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import ModalOverlay from "@/components/ModalOverlay";
 
 interface RecurringViewProps {
@@ -86,6 +87,7 @@ export default function RecurringView({
   onNotify,
 }: RecurringViewProps) {
   const { formatMoney: formatCurrency } = useMoney();
+  const confirm = useConfirm();
   const [showInactive, setShowInactive] = useState(false);
   const [updatingKey, setUpdatingKey] = useState<string | null>(null);
   const [runwayMode, setRunwayMode] = useState<"checking" | "all">("checking");
@@ -237,13 +239,12 @@ export default function RecurringView({
 
   const handleDeleteManual = async (item: RecurringStream) => {
     if (!item.manualId) return;
-    if (
-      !window.confirm(
-        `Delete manual recurring ${item.direction === "income" ? "income" : "bill"} "${item.merchantName}"?`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirm({
+      title: `Delete manual ${item.direction === "income" ? "income" : "bill"}`,
+      message: `Delete manual recurring ${item.direction === "income" ? "income" : "bill"} "${item.merchantName}"?`,
+      confirmLabel: "Delete",
+    });
+    if (!ok) return;
     try {
       const res = await fetch(`/api/recurring/manual/${item.manualId}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Delete failed");

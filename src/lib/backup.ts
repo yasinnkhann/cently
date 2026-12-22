@@ -49,6 +49,8 @@ export interface CentlyBackupPayload {
     amount: number;
     cadence: string;
     nextDueDate: string;
+    endDate?: string | null;
+    paymentsRemaining?: number | null;
     accountName: string;
     cancelUrl: string | null;
     status: string;
@@ -65,6 +67,20 @@ export interface CentlyBackupPayload {
     customNextDueDate: string | null;
     customCategory: string | null;
     acknowledgedHikeAmount?: number | null;
+    endDate?: string | null;
+    paymentsRemaining?: number | null;
+    updatedAt: number;
+  }>;
+  plannedEvents?: Array<{
+    id: string;
+    name: string;
+    kind: string;
+    cadence: string;
+    amount: number;
+    effectiveDate: string;
+    endDate: string | null;
+    notes: string | null;
+    createdAt: number;
     updatedAt: number;
   }>;
   goals: Array<{
@@ -189,6 +205,7 @@ export interface CentlyBackupPayload {
     nextDueDate: string | null;
     lastStatementBalance: number | null;
     originationPrincipal: number | null;
+    userOverridden?: boolean;
     updatedAt: number;
   }>;
   sharedIous?: Array<{
@@ -215,6 +232,7 @@ export interface CentlyBackupPayload {
 export interface RestoreBackupResult {
   budgets: number;
   allocationOverrides?: number;
+  plannedEvents?: number;
   categoryRules: number;
   customCategories: number;
   manualAssets: number;
@@ -246,6 +264,7 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
     invTxRes,
     liabilitiesRes,
     iousRes,
+    plannedEventsRes,
   ] = await Promise.all([
     db.execute("SELECT category, monthly_limit, rollover, updated_at FROM budgets"),
     db.execute("SELECT scope, target_key, display_label, bucket, updated_at FROM allocation_overrides ORDER BY scope ASC, target_key ASC"),
@@ -254,12 +273,13 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
     db.execute("SELECT id, name, kind, subtype, balance, notes, updated_at FROM manual_assets"),
     db.execute(`
       SELECT id, merchant_key, name, category, direction, amount, cadence, next_due_date,
-             account_name, cancel_url, status, notes, created_at, updated_at
+             end_date, payments_remaining, account_name, cancel_url, status, notes, created_at, updated_at
       FROM manual_recurring
     `),
     db.execute(`
       SELECT merchant_key, status, custom_name, custom_amount, custom_cadence,
-             custom_next_due_date, custom_category, acknowledged_hike_amount, updated_at
+             custom_next_due_date, custom_category, acknowledged_hike_amount,
+             end_date, payments_remaining, updated_at
       FROM recurring_overrides
     `),
     db.execute(`
@@ -302,7 +322,7 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
     `),
     db.execute(`
       SELECT l.account_id, a.plaid_account_id, l.kind, l.apr, l.minimum_payment,
-             l.next_due_date, l.last_statement_balance, l.origination_principal, l.updated_at
+             l.next_due_date, l.last_statement_balance, l.origination_principal, l.user_overridden, l.updated_at
       FROM account_liabilities l
       JOIN accounts a ON a.id = l.account_id
     `),
@@ -317,6 +337,10 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
       FROM shared_ious s
       JOIN transactions t ON t.id = s.transaction_id
       LEFT JOIN transactions st ON st.id = s.settled_tx_id
+    `),
+    db.execute(`
+      SELECT id, name, kind, cadence, amount, effective_date, end_date, notes, created_at, updated_at
+      FROM planned_events
     `),
   ]);
 
@@ -486,6 +510,11 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
       amount: Number(r.amount),
       cadence: String(r.cadence),
       nextDueDate: String(r.next_due_date),
+      endDate: r.end_date ? String(r.end_date) : null,
+      paymentsRemaining:
+        r.payments_remaining !== null && r.payments_remaining !== undefined
+          ? Number(r.payments_remaining)
+          : null,
       accountName: String(r.account_name),
       cancelUrl: r.cancel_url ? String(r.cancel_url) : null,
       status: String(r.status),
@@ -505,6 +534,23 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
         r.acknowledged_hike_amount !== null && r.acknowledged_hike_amount !== undefined
           ? Number(r.acknowledged_hike_amount)
           : null,
+      endDate: r.end_date ? String(r.end_date) : null,
+      paymentsRemaining:
+        r.payments_remaining !== null && r.payments_remaining !== undefined
+          ? Number(r.payments_remaining)
+          : null,
+      updatedAt: Number(r.updated_at),
+    })),
+    plannedEvents: plannedEventsRes.rows.map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      kind: String(r.kind) === "income" ? "income" : "expense",
+      cadence: String(r.cadence) === "monthly" ? "monthly" : "one_time",
+      amount: Number(r.amount),
+      effectiveDate: String(r.effective_date),
+      endDate: r.end_date ? String(r.end_date) : null,
+      notes: r.notes ? String(r.notes) : null,
+      createdAt: Number(r.created_at),
       updatedAt: Number(r.updated_at),
     })),
     goals: goalsRes.rows.map((r) => ({
@@ -604,6 +650,7 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
         r.origination_principal !== null && r.origination_principal !== undefined
           ? Number(r.origination_principal)
           : null,
+      userOverridden: Number(r.user_overridden) === 1,
       updatedAt: Number(r.updated_at),
     })),
     sharedIous: iousRes.rows.map((r) => ({
@@ -648,6 +695,7 @@ export async function restoreCentlyBackup(
   const counts: RestoreBackupResult = {
     budgets: 0,
     allocationOverrides: 0,
+    plannedEvents: 0,
     categoryRules: 0,
     customCategories: 0,
     manualAssets: 0,
@@ -834,9 +882,9 @@ export async function restoreCentlyBackup(
       sql: `
         INSERT INTO manual_recurring (
           id, merchant_key, name, category, direction, amount, cadence, next_due_date,
-          account_name, cancel_url, status, notes, created_at, updated_at
+          end_date, payments_remaining, account_name, cancel_url, status, notes, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           merchant_key = excluded.merchant_key,
           name = excluded.name,
@@ -845,6 +893,8 @@ export async function restoreCentlyBackup(
           amount = excluded.amount,
           cadence = excluded.cadence,
           next_due_date = excluded.next_due_date,
+          end_date = excluded.end_date,
+          payments_remaining = excluded.payments_remaining,
           account_name = excluded.account_name,
           cancel_url = excluded.cancel_url,
           status = excluded.status,
@@ -860,6 +910,10 @@ export async function restoreCentlyBackup(
         Number(m.amount) || 0,
         String(m.cadence || "monthly"),
         String(m.nextDueDate),
+        m.endDate ?? null,
+        m.paymentsRemaining !== null && m.paymentsRemaining !== undefined
+          ? Math.max(0, Math.round(Number(m.paymentsRemaining)))
+          : null,
         String(m.accountName || "Manual"),
         m.cancelUrl ?? null,
         String(m.status || "active"),
@@ -877,9 +931,10 @@ export async function restoreCentlyBackup(
       sql: `
         INSERT INTO recurring_overrides (
           merchant_key, status, custom_name, custom_amount, custom_cadence,
-          custom_next_due_date, custom_category, acknowledged_hike_amount, updated_at
+          custom_next_due_date, custom_category, acknowledged_hike_amount,
+          end_date, payments_remaining, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(merchant_key) DO UPDATE SET
           status = excluded.status,
           custom_name = excluded.custom_name,
@@ -888,6 +943,8 @@ export async function restoreCentlyBackup(
           custom_next_due_date = excluded.custom_next_due_date,
           custom_category = excluded.custom_category,
           acknowledged_hike_amount = excluded.acknowledged_hike_amount,
+          end_date = excluded.end_date,
+          payments_remaining = excluded.payments_remaining,
           updated_at = excluded.updated_at
       `,
       args: [
@@ -899,10 +956,48 @@ export async function restoreCentlyBackup(
         o.customNextDueDate ?? null,
         o.customCategory ?? null,
         o.acknowledgedHikeAmount ?? null,
+        o.endDate ?? null,
+        o.paymentsRemaining !== null && o.paymentsRemaining !== undefined
+          ? Math.max(0, Math.round(Number(o.paymentsRemaining)))
+          : null,
         Number(o.updatedAt) || now,
       ],
     });
     counts.recurringOverrides += 1;
+  }
+
+  for (const pe of data.plannedEvents ?? []) {
+    if (!pe?.id || !pe?.name || !pe?.effectiveDate || !Number.isFinite(Number(pe.amount))) continue;
+    stmts.push({
+      sql: `
+        INSERT INTO planned_events (
+          id, name, kind, cadence, amount, effective_date, end_date, notes, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          name = excluded.name,
+          kind = excluded.kind,
+          cadence = excluded.cadence,
+          amount = excluded.amount,
+          effective_date = excluded.effective_date,
+          end_date = excluded.end_date,
+          notes = excluded.notes,
+          updated_at = excluded.updated_at
+      `,
+      args: [
+        String(pe.id),
+        String(pe.name),
+        String(pe.kind) === "income" ? "income" : "expense",
+        String(pe.cadence) === "monthly" ? "monthly" : "one_time",
+        Number(pe.amount),
+        String(pe.effectiveDate),
+        pe.endDate ?? null,
+        pe.notes ?? null,
+        Number(pe.createdAt) || now,
+        Number(pe.updatedAt) || now,
+      ],
+    });
+    counts.plannedEvents = (counts.plannedEvents ?? 0) + 1;
   }
 
   const ensureVirtualItem = (isCsv: boolean): string => {
@@ -1115,9 +1210,9 @@ export async function restoreCentlyBackup(
       sql: `
         INSERT INTO account_liabilities (
           account_id, kind, apr, minimum_payment, next_due_date,
-          last_statement_balance, origination_principal, updated_at
+          last_statement_balance, origination_principal, user_overridden, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id) DO UPDATE SET
           kind = excluded.kind,
           apr = excluded.apr,
@@ -1125,6 +1220,7 @@ export async function restoreCentlyBackup(
           next_due_date = excluded.next_due_date,
           last_statement_balance = excluded.last_statement_balance,
           origination_principal = excluded.origination_principal,
+          user_overridden = excluded.user_overridden,
           updated_at = excluded.updated_at
       `,
       args: [
@@ -1135,6 +1231,7 @@ export async function restoreCentlyBackup(
         liab.nextDueDate ?? null,
         liab.lastStatementBalance ?? null,
         liab.originationPrincipal ?? null,
+        liab.userOverridden ? 1 : 0,
         Number(liab.updatedAt) || now,
       ],
     });

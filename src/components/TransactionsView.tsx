@@ -48,6 +48,7 @@ import {
 import { fetchJson } from "@/lib/http";
 import { filterTransactions, getDatePresetRange } from "@/lib/transactionFilters";
 import { useMoney } from "@/components/PrivacyProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import ModalOverlay from "@/components/ModalOverlay";
 import { getEffectiveExpenseAmount } from "@/lib/analyticsCore";
 import {
@@ -121,6 +122,7 @@ export default function TransactionsView({
   onNotify,
 }: TransactionsViewProps) {
   const { formatMoney: formatCurrency } = useMoney();
+  const confirm = useConfirm();
   const tableTopRef = useRef<HTMLDivElement | null>(null);
   const [search, setSearch] = useState(initialSearchFilter);
   const [scope, setScope] = useState<"month" | "all">(
@@ -648,7 +650,12 @@ export default function TransactionsView({
   }, [rulesManagerOpen, rules, transactions]);
 
   const handleDeleteTx = async (id: string) => {
-    if (typeof window !== "undefined" && !window.confirm("Delete this transaction? This cannot be undone.")) {
+    const ok = await confirm({
+      title: "Delete transaction",
+      message: "Delete this transaction? This cannot be undone.",
+      confirmLabel: "Delete",
+    });
+    if (!ok) {
       return;
     }
     try {
@@ -804,7 +811,12 @@ export default function TransactionsView({
   };
 
   const handleDeleteCategory = async (name: string) => {
-    if (!window.confirm(`Delete custom category "${name}"? Transactions using it will move to Other.`)) {
+    const ok = await confirm({
+      title: "Delete custom category",
+      message: `Delete custom category "${name}"? Transactions using it will move to Other.`,
+      confirmLabel: "Delete",
+    });
+    if (!ok) {
       return;
     }
     try {

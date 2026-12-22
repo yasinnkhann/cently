@@ -22,6 +22,7 @@ import { classifyTaxBucket, projectCompoundGrowth } from "@/lib/analyticsCore";
 import { formatSecurityTypeLabel, formatShortDate, getLocalIsoDate } from "@/lib/format";
 import { fetchJson } from "@/lib/http";
 import { useMoney } from "@/components/PrivacyProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import type {
   AccountRecord,
   InvestmentHoldingRecord,
@@ -155,6 +156,7 @@ export default function InvestmentRothSection({
   onNotify,
 }: InvestmentRothSectionProps) {
   const { formatMoney } = useMoney();
+  const confirm = useConfirm();
 
   const visibleInvAccounts = useMemo(
     () => accounts.filter((a) => !a.hidden && a.type === "investment"),
@@ -424,11 +426,12 @@ export default function InvestmentRothSection({
   };
 
   const handleDeleteManualTx = async (txId: string, label?: string) => {
-    if (
-      !window.confirm(
-        `Delete this manual investment entry${label ? ` ("${label}")` : ""}?`
-      )
-    ) {
+    const ok = await confirm({
+      title: "Delete investment entry",
+      message: `Delete this manual investment entry${label ? ` ("${label}")` : ""}?`,
+      confirmLabel: "Delete",
+    });
+    if (!ok) {
       return;
     }
     setUpdatingTxId(txId);

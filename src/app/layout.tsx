@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import { PrivacyProvider } from "@/components/PrivacyProvider";
+import { ConfirmProvider } from "@/components/ConfirmProvider";
 import "./globals.css";
 
 const inter = Inter({
@@ -49,7 +50,9 @@ export default function RootLayout({
         suppressHydrationWarning
         className="bg-[#f6f8fc] text-slate-900 antialiased selection:bg-emerald-500/20 selection:text-emerald-900"
       >
-        <PrivacyProvider>{children}</PrivacyProvider>
+        <PrivacyProvider>
+          <ConfirmProvider>{children}</ConfirmProvider>
+        </PrivacyProvider>
       </body>
     </html>
   );

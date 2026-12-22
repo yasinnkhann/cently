@@ -58,6 +58,7 @@ import { projectFutureCashFlow } from "@/lib/futureForecast";
 import { escapeCsvCell, formatShortDate, getLocalIsoDate } from "@/lib/format";
 import { fetchJson } from "@/lib/http";
 import { useMoney } from "@/components/PrivacyProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { FutureCashFlowChart } from "@/components/Charts";
 import ModalOverlay from "@/components/ModalOverlay";
 import WhatIfSimulator from "@/components/WhatIfSimulator";
@@ -124,6 +125,7 @@ export default function ReportsView({
   onInspectMerchant,
 }: ReportsViewProps) {
   const { formatMoney: formatCurrency } = useMoney();
+  const confirm = useConfirm();
   const [selectedYear, setSelectedYear] = useState<string>(
     annualReports[0]?.year ?? String(new Date().getFullYear())
   );
@@ -207,7 +209,12 @@ export default function ReportsView({
   };
 
   const handleDeletePlannedEvent = async (ev: PlannedEventRecord) => {
-    if (!window.confirm(`Remove "${ev.name}" from your future forecast?`)) return;
+    const ok = await confirm({
+      title: "Remove planned event",
+      message: `Remove "${ev.name}" from your future forecast?`,
+      confirmLabel: "Remove",
+    });
+    if (!ok) return;
     try {
       const res = await fetch(`/api/planned-events/${ev.id}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Delete failed");

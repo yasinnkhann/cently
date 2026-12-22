@@ -59,6 +59,7 @@ import {
   formatShortDate,
 } from "@/lib/format";
 import { useMoney } from "@/components/PrivacyProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import ModalOverlay from "@/components/ModalOverlay";
 
 interface AccountsViewProps {
@@ -133,6 +134,7 @@ export default function AccountsView({
   onNotify,
 }: AccountsViewProps) {
   const { formatMoney: formatCurrency } = useMoney();
+  const confirm = useConfirm();
   const [activeSection, setActiveSection] = useState<"balances" | "investments" | "credit_debt">(
     "balances"
   );
@@ -322,6 +324,74 @@ export default function AccountsView({
   const [assetNotes, setAssetNotes] = useState("");
   const [savingAsset, setSavingAsset] = useState(false);
 
+  // Synced card / loan liability override modal
+  const [editingLiabAcc, setEditingLiabAcc] = useState<AccountRecord | null>(null);
+  const [liabAprInput, setLiabAprInput] = useState("");
+  const [liabMinInput, setLiabMinInput] = useState("");
+  const [liabDueInput, setLiabDueInput] = useState("");
+  const [liabStmtInput, setLiabStmtInput] = useState("");
+  const [savingLiab, setSavingLiab] = useState(false);
+
+  const openEditLiability = (acc: AccountRecord) => {
+    const existing = liabilityByAcc.get(acc.id);
+    setEditingLiabAcc(acc);
+    setLiabAprInput(existing?.apr !== null && existing?.apr !== undefined ? String(existing.apr) : "");
+    setLiabMinInput(
+      existing?.minimumPayment !== null && existing?.minimumPayment !== undefined
+        ? String(existing.minimumPayment)
+        : ""
+    );
+    setLiabDueInput(existing?.nextDueDate ?? "");
+    setLiabStmtInput(
+      existing?.lastStatementBalance !== null && existing?.lastStatementBalance !== undefined
+        ? String(existing.lastStatementBalance)
+        : ""
+    );
+  };
+
+  const handleSaveLiability = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingLiabAcc) return;
+    setSavingLiab(true);
+    try {
+      await fetchJson(`/api/accounts/${editingLiabAcc.id}/liability`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          apr: liabAprInput.trim() === "" ? null : Number(liabAprInput),
+          minimumPayment: liabMinInput.trim() === "" ? null : Number(liabMinInput),
+          nextDueDate: liabDueInput.trim() || null,
+          lastStatementBalance: liabStmtInput.trim() === "" ? null : Number(liabStmtInput),
+        }),
+        fallbackError: "Failed to save loan/card terms",
+      });
+      setEditingLiabAcc(null);
+      await onRefresh();
+      onNotify(`Updated terms for ${editingLiabAcc.name}`, "success");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to save terms", "error");
+    } finally {
+      setSavingLiab(false);
+    }
+  };
+
+  const handleResetLiability = async (acc: AccountRecord) => {
+    setSavingLiab(true);
+    try {
+      await fetchJson(`/api/accounts/${acc.id}/liability`, {
+        method: "DELETE",
+        fallbackError: "Failed to reset terms",
+      });
+      setEditingLiabAcc(null);
+      await onRefresh();
+      onNotify(`Reset ${acc.name} terms to bank sync on next refresh`, "info");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to reset terms", "error");
+    } finally {
+      setSavingLiab(false);
+    }
+  };
+
   const openAddAsset = (kind: ManualAssetKind = "asset") => {
     setEditingAsset(null);
     setAssetKind(kind);
@@ -379,7 +449,12 @@ export default function AccountsView({
   };
 
   const handleDeleteManualAsset = async (asset: ManualAssetRecord) => {
-    if (!window.confirm(`Remove "${asset.name}" from Net Worth?`)) return;
+    const ok = await confirm({
+      title: `Remove ${asset.kind === "liability" ? "liability" : "asset"}`,
+      message: `Remove "${asset.name}" from Net Worth?`,
+      confirmLabel: "Remove",
+    });
+    if (!ok) return;
     try {
       const res = await fetch(`/api/manual-assets/${asset.id}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Delete failed");
@@ -519,7 +594,12 @@ export default function AccountsView({
   };
 
   const handleDisconnect = async (item: PlaidItemRecord) => {
-    if (!window.confirm(`Disconnect "${item.institutionName}" and remove its synced accounts & transactions?`)) {
+    const ok = await confirm({
+      title: `Disconnect ${item.institutionName}`,
+      message: `Disconnect "${item.institutionName}" and remove its synced accounts & transactions?`,
+      confirmLabel: "Disconnect",
+    });
+    if (!ok) {
       return;
     }
     setDeletingItemId(item.id);
@@ -1519,21 +1599,21 @@ export default function AccountsView({
                       </span>
                     ) : null}
                   </span>
-                  <span className="font-mono font-bold text-slate-900">
+                  <span className="font-mono font-bold text-slate-900 inline-flex items-center gap-1">
                     {formatCurrency(card.balance)}
                     {card.lastStatementBalance &&
                     card.lastStatementBalance > 0 &&
                     card.balance <= 0.01 ? (
                       <span
                         title={`Last statement (${formatCurrency(card.lastStatementBalance)}) already paid`}
-                        className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-sans font-medium"
+                        className="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-sans font-medium"
                       >
                         Paid
                       </span>
                     ) : null}
                     {card.utilizationPct !== null ? (
                       <span
-                        className={`ml-1.5 text-[10px] px-1.5 py-0.5 rounded ${
+                        className={`ml-1 text-[10px] px-1.5 py-0.5 rounded ${
                           card.utilizationPct <= 10
                             ? "bg-emerald-50 text-emerald-700"
                             : card.utilizationPct <= 30
@@ -1544,6 +1624,21 @@ export default function AccountsView({
                         {card.utilizationPct}%
                       </span>
                     ) : null}
+                    {(() => {
+                      const fullAcc = accById.get(card.accountId);
+                      if (!fullAcc) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => openEditLiability(fullAcc)}
+                          className="ml-0.5 p-1 rounded-md text-slate-400 hover:text-slate-900 hover:bg-slate-200/70 cursor-pointer"
+                          title="Edit APR, minimum payment, due date & statement balance"
+                          aria-label={`Edit terms for ${card.name}`}
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      );
+                    })()}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500 font-mono">
@@ -1706,21 +1801,38 @@ export default function AccountsView({
                     </div>
                   </div>
                 </div>
-                <div className="text-right font-mono">
-                  <div className="font-semibold text-slate-900">
-                    {formatCurrency(acc.balance, { decimals: 0 })}
+                <div className="flex items-center gap-2">
+                  <div className="text-right font-mono">
+                    <div className="font-semibold text-slate-900">
+                      {formatCurrency(acc.balance, { decimals: 0 })}
+                    </div>
+                    <div
+                      className={`text-[10px] ${
+                        acc.neverPaidOff ? "text-rose-600 font-medium" : "text-emerald-700"
+                      }`}
+                    >
+                      {acc.neverPaidOff
+                        ? "Min < interest"
+                        : acc.payoffMonth >= 360
+                          ? "30+ yrs"
+                          : `Paid in ${acc.payoffMonth} mo`}
+                    </div>
                   </div>
-                  <div
-                    className={`text-[10px] ${
-                      acc.neverPaidOff ? "text-rose-600 font-medium" : "text-emerald-700"
-                    }`}
-                  >
-                    {acc.neverPaidOff
-                      ? "Min < interest"
-                      : acc.payoffMonth >= 360
-                        ? "30+ yrs"
-                        : `Paid in ${acc.payoffMonth} mo`}
-                  </div>
+                  {(() => {
+                    const syncedAcc = accById.get(acc.accountId);
+                    if (!syncedAcc) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => openEditLiability(syncedAcc)}
+                        className="p-1.5 rounded-md text-slate-400 hover:text-slate-900 hover:bg-slate-200/70 cursor-pointer"
+                        title="Edit APR, minimum payment & due date"
+                        aria-label={`Edit terms for ${acc.name}`}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    );
+                  })()}
                 </div>
               </div>
             ))}
@@ -1728,6 +1840,117 @@ export default function AccountsView({
         </div>
       ) : null}
       </>
+      ) : null}
+
+      {/* Edit Synced Card / Loan Terms Modal */}
+      {editingLiabAcc ? (
+        <ModalOverlay onClose={() => setEditingLiabAcc(null)} ariaLabel="Edit card or loan terms">
+          <form
+            onSubmit={(e) => void handleSaveLiability(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-white border border-slate-300 shadow-2xl p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Edit Terms — {editingLiabAcc.name}
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Manual overrides stay pinned across Plaid syncs until you reset them.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingLiabAcc(null)}
+                className="p-1 rounded text-slate-500 hover:text-slate-900 cursor-pointer"
+                aria-label="Close edit terms dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">APR (%)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.01"
+                  value={liabAprInput}
+                  onChange={(e) => setLiabAprInput(e.target.value)}
+                  placeholder="e.g. 24.99"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 font-mono outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">Min Payment ($/mo)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={liabMinInput}
+                  onChange={(e) => setLiabMinInput(e.target.value)}
+                  placeholder="e.g. 40"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 font-mono outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">Next Due Date</label>
+                <input
+                  type="date"
+                  value={liabDueInput}
+                  onChange={(e) => setLiabDueInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 font-mono outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">Statement Balance ($)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={liabStmtInput}
+                  onChange={(e) => setLiabStmtInput(e.target.value)}
+                  placeholder="e.g. 1250"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 font-mono outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              {liabilityByAcc.get(editingLiabAcc.id)?.userOverridden ? (
+                <button
+                  type="button"
+                  disabled={savingLiab}
+                  onClick={() => void handleResetLiability(editingLiabAcc)}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset to bank sync</span>
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingLiabAcc(null)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingLiab}
+                  className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {savingLiab ? "Saving…" : "Save Terms"}
+                </button>
+              </div>
+            </div>
+          </form>
+        </ModalOverlay>
       ) : null}
 
       {/* Add / Edit Manual Asset Modal */}
@@ -1829,7 +2052,9 @@ export default function AccountsView({
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-500 mb-1">Notes (optional)</label>
+              <label className="block text-[11px] text-slate-500 mb-1">
+                {assetKind === "liability" ? 'Notes (optional — e.g. "0% APR" or "6.5% APR")' : "Notes (optional)"}
+              </label>
               <input
                 type="text"
                 value={assetNotes}

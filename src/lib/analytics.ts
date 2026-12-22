@@ -190,7 +190,7 @@ export async function loadDashboardPayload(
     `),
     db.execute(`
       SELECT account_id, kind, apr, minimum_payment, next_due_date,
-             last_statement_balance, origination_principal, updated_at
+             last_statement_balance, origination_principal, user_overridden, updated_at
       FROM account_liabilities
     `),
     db.execute(`
@@ -456,6 +456,7 @@ export async function loadDashboardPayload(
     nextDueDate: r.next_due_date ? String(r.next_due_date) : null,
     lastStatementBalance: r.last_statement_balance !== null ? Number(r.last_statement_balance) : null,
     originationPrincipal: r.origination_principal !== null ? Number(r.origination_principal) : null,
+    userOverridden: Number(r.user_overridden) === 1,
     updatedAt: Number(r.updated_at),
   }));
 

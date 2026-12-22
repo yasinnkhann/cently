@@ -62,6 +62,7 @@ export interface GlobalSearchProps {
     openReview?: boolean;
   }) => void;
   onJumpRecurring: (merchantKey: string) => void;
+  onNotify?: (msg: string, type?: "success" | "error" | "info") => void;
 }
 
 function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
@@ -78,6 +79,7 @@ function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
     onInspectBudget,
     onJumpTransactions,
     onJumpRecurring,
+    onNotify,
   } = props;
   const { formatMoney } = useMoney();
 
@@ -132,7 +134,10 @@ function useSearchIndex(props: GlobalSearchProps): CommandItem[] {
               URL.revokeObjectURL(url);
             } catch (err) {
               console.error("Backup download failed:", err);
-              window.alert(err instanceof Error ? err.message : "Could not download backup.");
+              onNotify?.(
+                err instanceof Error ? err.message : "Could not download backup.",
+                "error"
+              );
             }
           })();
         },

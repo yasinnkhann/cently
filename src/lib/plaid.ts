@@ -937,10 +937,10 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
               )
               VALUES (?, 'credit', ?, ?, ?, ?, NULL, ?)
               ON CONFLICT(account_id) DO UPDATE SET
-                apr = excluded.apr,
-                minimum_payment = excluded.minimum_payment,
-                next_due_date = excluded.next_due_date,
-                last_statement_balance = excluded.last_statement_balance,
+                apr = CASE WHEN account_liabilities.user_overridden = 1 THEN account_liabilities.apr ELSE excluded.apr END,
+                minimum_payment = CASE WHEN account_liabilities.user_overridden = 1 THEN account_liabilities.minimum_payment ELSE excluded.minimum_payment END,
+                next_due_date = CASE WHEN account_liabilities.user_overridden = 1 THEN account_liabilities.next_due_date ELSE excluded.next_due_date END,
+                last_statement_balance = CASE WHEN account_liabilities.user_overridden = 1 THEN account_liabilities.last_statement_balance ELSE excluded.last_statement_balance END,
                 updated_at = excluded.updated_at
             `,
             args: [
@@ -966,9 +966,9 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
               )
               VALUES (?, 'student', ?, ?, ?, NULL, ?, ?)
               ON CONFLICT(account_id) DO UPDATE SET
-                apr = excluded.apr,
-                minimum_payment = excluded.minimum_payment,
-                next_due_date = excluded.next_due_date,
+                apr = CASE WHEN account_liabilities.user_overridden = 1 THEN account_liabilities.apr ELSE excluded.apr END,
+                minimum_payment = CASE WHEN account_liabilities.user_overridden = 1 THEN account_liabilities.minimum_payment ELSE excluded.minimum_payment END,
+                next_due_date = CASE WHEN account_liabilities.user_overridden = 1 THEN account_liabilities.next_due_date ELSE excluded.next_due_date END,
                 origination_principal = excluded.origination_principal,
                 updated_at = excluded.updated_at
             `,
@@ -995,9 +995,9 @@ export async function syncPlaidItem(internalItemId: string): Promise<SyncItemRes
               )
               VALUES (?, 'mortgage', ?, ?, ?, NULL, ?, ?)
               ON CONFLICT(account_id) DO UPDATE SET
-                apr = excluded.apr,
-                minimum_payment = excluded.minimum_payment,
-                next_due_date = excluded.next_due_date,
+                apr = CASE WHEN account_liabilities.user_overridden = 1 THEN account_liabilities.apr ELSE excluded.apr END,
+                minimum_payment = CASE WHEN account_liabilities.user_overridden = 1 THEN account_liabilities.minimum_payment ELSE excluded.minimum_payment END,
+                next_due_date = CASE WHEN account_liabilities.user_overridden = 1 THEN account_liabilities.next_due_date ELSE excluded.next_due_date END,
                 origination_principal = excluded.origination_principal,
                 updated_at = excluded.updated_at
             `,

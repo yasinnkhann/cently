@@ -17,6 +17,7 @@ import type { AccountRecord, FinancialGoalRecord, GoalType } from "@/types/finan
 import { formatShortDate } from "@/lib/format";
 import { fetchJson } from "@/lib/http";
 import { useMoney } from "@/components/PrivacyProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import ModalOverlay from "@/components/ModalOverlay";
 
 interface GoalsViewProps {
@@ -44,6 +45,7 @@ export default function GoalsView({
   onNotify,
 }: GoalsViewProps) {
   const { formatMoney: formatCurrency } = useMoney();
+  const confirm = useConfirm();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<FinancialGoalRecord | null>(null);
   const [name, setName] = useState("");
@@ -147,7 +149,12 @@ export default function GoalsView({
   };
 
   const handleDelete = async (goal: FinancialGoalRecord) => {
-    if (!window.confirm(`Delete goal "${goal.name}"?`)) return;
+    const ok = await confirm({
+      title: "Delete goal",
+      message: `Delete goal "${goal.name}"?`,
+      confirmLabel: "Delete",
+    });
+    if (!ok) return;
     try {
       const res = await fetch(`/api/goals/${goal.id}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Failed to delete goal");
