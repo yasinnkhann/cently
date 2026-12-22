@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  ArrowUpRight,
   Briefcase,
   Building2,
   Car,
@@ -49,7 +50,7 @@ import PlaidLinkButton from "@/components/PlaidLinkButton";
 import { fetchJson } from "@/lib/http";
 import InvestmentRothSection from "@/components/InvestmentRothSection";
 import { NetWorthHistoryChart } from "@/components/Charts";
-import { classifyTaxBucket } from "@/lib/analyticsCore";
+import { classifyTaxBucket, computeLiquidCashSplit } from "@/lib/analyticsCore";
 import { computeDebtPayoffPlan } from "@/lib/cashflowPlanner";
 import {
   formatAccountMaskSuffix,
@@ -77,6 +78,7 @@ interface AccountsViewProps {
   goals?: FinancialGoalRecord[];
   recurringExpenses?: RecurringStream[];
   onOpenSettings?: () => void;
+  onInspectAccount?: (accountId: string) => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
 }
@@ -126,6 +128,7 @@ export default function AccountsView({
   goals = [],
   recurringExpenses = [],
   onOpenSettings,
+  onInspectAccount,
   onRefresh,
   onNotify,
 }: AccountsViewProps) {
@@ -134,6 +137,7 @@ export default function AccountsView({
     "balances"
   );
   const [syncingItemId, setSyncingItemId] = useState<string | null>(null);
+  const [syncingAllBanks, setSyncingAllBanks] = useState(false);
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
   const [togglingAccId, setTogglingAccId] = useState<string | null>(null);
   const [editingAccId, setEditingAccId] = useState<string | null>(null);
@@ -192,6 +196,108 @@ export default function AccountsView({
 
   const [payoffStrategy, setPayoffStrategy] = useState<"avalanche" | "snowball">("avalanche");
   const [extraMonthlyStr, setExtraMonthlyStr] = useState("250");
+
+  // Hydrate sub-tab from URL & saved extra debt payment from localStorage
+  useEffect(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const sec = sp.get("section");
+      if (sec === "balances" || sec === "investments" || sec === "credit_debt") {
+        setActiveSection(sec);
+      }
+      const savedExtra = localStorage.getItem("cently_debt_extra_monthly");
+      if (savedExtra !== null && /^\d+(\.\d+)?$/.test(savedExtra)) {
+        setExtraMonthlyStr(savedExtra);
+      }
+    } catch {
+      // Ignore storage/URL errors
+    }
+  }, []);
+
+  const handleSelectSection = (sec: "balances" | "investments" | "credit_debt") => {
+    setActiveSection(sec);
+    try {
+      const url = new URL(window.location.href);
+      if (sec === "balances") url.searchParams.delete("section");
+      else url.searchParams.set("section", sec);
+      window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+    } catch {
+      // Ignore URL errors
+    }
+  };
+
+  const handleExtraMonthlyChange = (val: string) => {
+    setExtraMonthlyStr(val);
+    try {
+      if (val.trim() === "") localStorage.removeItem("cently_debt_extra_monthly");
+      else localStorage.setItem("cently_debt_extra_monthly", val.trim());
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const cashSplit = useMemo(() => computeLiquidCashSplit(accounts), [accounts]);
+  const netWorthDelta = useMemo(() => {
+    if (netWorthHistory.length < 2) return null;
+    const latest = netWorthHistory[netWorthHistory.length - 1];
+    const cutoffDt = new Date(`${latest.date}T00:00:00Z`);
+    cutoffDt.setUTCDate(cutoffDt.getUTCDate() - 30);
+    const cutoffIso = cutoffDt.toISOString().slice(0, 10);
+    let baseline = netWorthHistory[0];
+    let label = "since start";
+    for (const pt of netWorthHistory) {
+      if (pt.date <= cutoffIso) {
+        baseline = pt;
+        label = "30d";
+      } else {
+        break;
+      }
+    }
+    if (baseline.date === latest.date) return null;
+    return { amount: latest.netWorth - baseline.netWorth, label };
+  }, [netWorthHistory]);
+  const manualTotals = useMemo(() => {
+    let assets = 0;
+    let debt = 0;
+    for (const m of manualAssets) {
+      if (m.kind === "liability") debt += m.balance;
+      else assets += m.balance;
+    }
+    return { assets, debt };
+  }, [manualAssets]);
+  const realPlaidItems = useMemo(
+    () =>
+      items.filter(
+        (i) => !i.isDemo && i.itemId !== "manual_item" && i.itemId !== "csv_imports_item"
+      ),
+    [items]
+  );
+  const missingApyAccounts = useMemo(
+    () =>
+      accounts
+        .filter(
+          (a) =>
+            !a.hidden &&
+            a.type === "depository" &&
+            a.currentBalance > 0 &&
+            (a.apy === null || a.apy === undefined)
+        )
+        .sort((a, b) => {
+          const aSav =
+            (a.subtype ?? "").toLowerCase().includes("saving") ||
+            (a.subtype ?? "").toLowerCase().includes("money market")
+              ? 0
+              : 1;
+          const bSav =
+            (b.subtype ?? "").toLowerCase().includes("saving") ||
+            (b.subtype ?? "").toLowerCase().includes("money market")
+              ? 0
+              : 1;
+          if (aSav !== bSav) return aSav - bSav;
+          return b.currentBalance - a.currentBalance;
+        }),
+    [accounts]
+  );
   const debtPlan = useMemo(
     () =>
       computeDebtPayoffPlan({
@@ -385,6 +491,33 @@ export default function AccountsView({
     }
   };
 
+  const handleSyncAllBanks = async () => {
+    setSyncingAllBanks(true);
+    try {
+      const data = await fetchJson<{
+        results?: Array<{ added?: number; modified?: number }>;
+        errors?: string[];
+      }>("/api/plaid/sync", {
+        method: "POST",
+        fallbackError: "Sync failed",
+      });
+      await onRefresh();
+      const totalAdded = (data.results ?? []).reduce((s, r) => s + (r.added ?? 0), 0);
+      if ((data.errors?.length ?? 0) > 0) {
+        onNotify(`Synced with warnings: ${data.errors!.join("; ")}`, "error");
+      } else {
+        onNotify(
+          `Synced ${data.results?.length ?? 0} bank(s) (+${totalAdded} new transactions)`,
+          "success"
+        );
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Sync failed", "error");
+    } finally {
+      setSyncingAllBanks(false);
+    }
+  };
+
   const handleDisconnect = async (item: PlaidItemRecord) => {
     if (!window.confirm(`Disconnect "${item.institutionName}" and remove its synced accounts & transactions?`)) {
       return;
@@ -424,9 +557,20 @@ export default function AccountsView({
           >
             {formatCurrency(netWorth.netWorth)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1">
-            {formatCurrency(netWorth.totalAssets, { decimals: 0 })} assets −{" "}
-            {formatCurrency(netWorth.totalLiabilities, { decimals: 0 })} debt
+          <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap items-center gap-x-2">
+            <span>
+              {formatCurrency(netWorth.totalAssets, { decimals: 0 })} assets −{" "}
+              {formatCurrency(netWorth.totalLiabilities, { decimals: 0 })} debt
+            </span>
+            {netWorthDelta ? (
+              <span
+                className={`font-mono font-medium ${
+                  netWorthDelta.amount >= 0 ? "text-emerald-600" : "text-rose-600"
+                }`}
+              >
+                ({formatCurrency(netWorthDelta.amount, { signed: true, decimals: 0 })} {netWorthDelta.label})
+              </span>
+            ) : null}
           </div>
         </div>
 
@@ -436,9 +580,8 @@ export default function AccountsView({
             {formatCurrency(netWorth.liquidCash)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            {netWorth.manualAssets > 0
-              ? `+ ${formatCurrency(netWorth.manualAssets, { decimals: 0 })} manual assets`
-              : "Checking & savings accounts"}
+            Chk {formatCurrency(cashSplit.checkingCash, { decimals: 0 })} • Sav{" "}
+            {formatCurrency(cashSplit.savingsCash, { decimals: 0 })}
           </div>
         </div>
 
@@ -461,8 +604,8 @@ export default function AccountsView({
             {formatCurrency(netWorth.investments)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            {holdings.length > 0
-              ? `${holdings.length} synced position${holdings.length === 1 ? "" : "s"}`
+            {holdingsWithCoreCash.length > 0
+              ? `${holdingsWithCoreCash.length} position${holdingsWithCoreCash.length === 1 ? "" : "s"}`
               : "Brokerage & retirement"}
           </div>
         </div>
@@ -487,7 +630,7 @@ export default function AccountsView({
               type="button"
               role="tab"
               aria-selected={activeSection === t.id}
-              onClick={() => setActiveSection(t.id)}
+              onClick={() => handleSelectSection(t.id)}
               className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer transition-all ${
                 activeSection === t.id
                   ? "bg-emerald-50 text-emerald-700 font-semibold shadow-2xs"
@@ -535,7 +678,19 @@ export default function AccountsView({
           <div className="flex items-center gap-2">
             <Home className="w-4 h-4 text-indigo-600" />
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">Manual Assets &amp; Liabilities</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">Manual Assets &amp; Liabilities</h3>
+                {manualTotals.assets > 0 ? (
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    +{formatCurrency(manualTotals.assets, { decimals: 0 })}
+                  </span>
+                ) : null}
+                {manualTotals.debt > 0 ? (
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                    −{formatCurrency(manualTotals.debt, { decimals: 0 })}
+                  </span>
+                ) : null}
+              </div>
               <p className="text-[11px] text-slate-500">
                 Track 401(k)s, home equity, vehicles, crypto, or loans not linked through Plaid
               </p>
@@ -569,6 +724,10 @@ export default function AccountsView({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {manualAssets.map((item) => {
               const isDebt = item.kind === "liability";
+              const ageDays = item.updatedAt
+                ? Math.floor((Date.now() - item.updatedAt) / (1000 * 60 * 60 * 24))
+                : 0;
+              const isStale = ageDays >= 30;
               return (
                 <div
                   key={item.id}
@@ -588,6 +747,16 @@ export default function AccountsView({
                         {SUBTYPE_LABELS[item.subtype] ?? item.subtype}
                         {item.notes ? ` • ${item.notes}` : ""}
                       </div>
+                      {item.updatedAt ? (
+                        <div
+                          className={`text-[10px] mt-0.5 ${
+                            isStale ? "text-amber-700 font-medium" : "text-slate-400"
+                          }`}
+                        >
+                          Updated {formatRelativeTime(item.updatedAt)}
+                          {isStale ? " · refresh balance" : ""}
+                        </div>
+                      ) : null}
                     </div>
                   </div>
 
@@ -631,15 +800,28 @@ export default function AccountsView({
             <Landmark className="w-4 h-4 text-emerald-600" />
             <h3 className="text-sm font-semibold text-slate-900">Connected Banks &amp; Accounts</h3>
           </div>
-          <PlaidLinkButton
-            configured={plaidStatus.configured}
-            label="Connect Bank via Plaid"
-            onSuccess={(s) => {
-              void onRefresh();
-              onNotify(`Connected ${s.institutionName} (+${s.added} transactions)`, "success");
-            }}
-            onError={(msg) => onNotify(msg, "error")}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {realPlaidItems.length > 0 ? (
+              <button
+                type="button"
+                disabled={syncingAllBanks || syncingItemId !== null}
+                onClick={() => void handleSyncAllBanks()}
+                className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingAllBanks ? "animate-spin" : ""}`} />
+                <span>{syncingAllBanks ? "Syncing…" : "Sync All"}</span>
+              </button>
+            ) : null}
+            <PlaidLinkButton
+              configured={plaidStatus.configured}
+              label="Connect Bank via Plaid"
+              onSuccess={(s) => {
+                void onRefresh();
+                onNotify(`Connected ${s.institutionName} (+${s.added} transactions)`, "success");
+              }}
+              onError={(msg) => onNotify(msg, "error")}
+            />
+          </div>
         </div>
 
         {items.length === 0 ? (
@@ -743,6 +925,8 @@ export default function AccountsView({
                   <div className="divide-y divide-slate-200/70">
                     {itemAccounts.map((acc) => {
                       const isCredit = acc.type === "credit";
+                      const isInvestment = acc.type === "investment";
+                      const isLoan = acc.type === "loan";
                       const utilPct =
                         isCredit && acc.limitAmount && acc.limitAmount > 0
                           ? Math.min(100, (Math.abs(acc.currentBalance) / acc.limitAmount) * 100)
@@ -750,20 +934,29 @@ export default function AccountsView({
                       return (
                         <div
                           key={acc.id}
+                          id={`acct-row-${acc.id}`}
                           className={`px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${
                             acc.hidden ? "opacity-50" : ""
                           }`}
                         >
                           <div className="flex items-center gap-3 min-w-0 flex-1">
                             <div
-                              className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+                              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
                                 isCredit
                                   ? "bg-rose-50 text-rose-600"
-                                  : "bg-emerald-50 text-emerald-600"
+                                  : isInvestment
+                                    ? "bg-indigo-50 text-indigo-600"
+                                    : isLoan
+                                      ? "bg-amber-50 text-amber-700"
+                                      : "bg-emerald-50 text-emerald-600"
                               }`}
                             >
                               {isCredit ? (
                                 <CreditCard className="w-4 h-4" />
+                              ) : isInvestment ? (
+                                <TrendingUp className="w-4 h-4" />
+                              ) : isLoan ? (
+                                <Landmark className="w-4 h-4" />
                               ) : (
                                 <Wallet className="w-4 h-4" />
                               )}
@@ -842,7 +1035,19 @@ export default function AccountsView({
                                 </div>
                               ) : (
                                 <div className="font-medium text-slate-900 flex flex-wrap items-center gap-1.5">
-                                  <span>{acc.name}</span>
+                                  {onInspectAccount && !isInvestment ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onInspectAccount(acc.id)}
+                                      className="hover:text-emerald-700 hover:underline inline-flex items-center gap-1 cursor-pointer text-left"
+                                      title="View transactions for this account"
+                                    >
+                                      <span>{acc.name}</span>
+                                      <ArrowUpRight className="w-3 h-3 text-slate-400" />
+                                    </button>
+                                  ) : (
+                                    <span>{acc.name}</span>
+                                  )}
                                   {formatAccountMaskSuffix(acc.name, acc.mask) ? (
                                     <span className="text-slate-500 font-mono">
                                       {formatAccountMaskSuffix(acc.name, acc.mask)}
@@ -1179,6 +1384,29 @@ export default function AccountsView({
               </div>
             </div>
           ) : null}
+
+          {missingApyAccounts.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="text-slate-500">Missing APY:</span>
+              {missingApyAccounts.slice(0, 6).map((acc) => (
+                <button
+                  key={`apy-chip-${acc.id}`}
+                  type="button"
+                  onClick={() => {
+                    openRenameAccount(acc);
+                    requestAnimationFrame(() =>
+                      document
+                        .getElementById(`acct-row-${acc.id}`)
+                        ?.scrollIntoView({ behavior: "smooth", block: "center" })
+                    );
+                  }}
+                  className="px-2 py-1 rounded-lg bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-slate-700 hover:text-emerald-700 font-medium cursor-pointer transition-colors"
+                >
+                  + {acc.name} ({formatCurrency(acc.currentBalance, { decimals: 0 })})
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -1321,9 +1549,16 @@ export default function AccountsView({
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500 font-mono">
                   <span>
                     {card.limit ? `Limit ${formatCurrency(card.limit, { decimals: 0 })}` : "No limit synced"}
+                    {card.apr !== null ? ` • ${card.apr.toFixed(2)}% APR` : ""}
+                    {card.minimumPayment !== null && card.minimumPayment > 0
+                      ? ` • Min ${formatCurrency(card.minimumPayment, { decimals: 0 })}`
+                      : ""}
                     {card.nextDueDate ? ` • Due ${formatShortDate(card.nextDueDate)}` : ""}
                   </span>
                   <span>
+                    {card.effectiveStatementDue && card.effectiveStatementDue > 0
+                      ? `Stmt ${formatCurrency(card.effectiveStatementDue, { decimals: 0 })} • `
+                      : ""}
                     {card.annualFees12m > 0
                       ? `12m Fee: ${formatCurrency(card.annualFees12m, { decimals: 0 })} vs ${formatCurrency(
                           card.annualSpend12m,
@@ -1387,7 +1622,7 @@ export default function AccountsView({
                   min="0"
                   step="50"
                   value={extraMonthlyStr}
-                  onChange={(e) => setExtraMonthlyStr(e.target.value)}
+                  onChange={(e) => handleExtraMonthlyChange(e.target.value)}
                   className="w-16 bg-transparent font-mono font-semibold text-slate-900 outline-none text-right"
                 />
               </div>

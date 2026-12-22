@@ -1594,13 +1594,17 @@ describe("Finer Control: Transaction Filters, Account Nicknames & Recurring Over
       args: ["Daily Spending Card", accId],
     });
 
+    const futureDt = new Date();
+    futureDt.setDate(futureDt.getDate() + 10);
+    const futureDueDate = `${futureDt.getFullYear()}-${String(futureDt.getMonth() + 1).padStart(2, "0")}-${String(futureDt.getDate()).padStart(2, "0")}`;
+
     await db.execute({
       sql: `
         INSERT INTO recurring_overrides (
           merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, updated_at
-        ) VALUES ('netflix', 'active', 'Netflix 4K', 25.00, 'monthly', '2026-12-18', 'Entertainment', 123456)
+        ) VALUES ('netflix', 'active', 'Netflix 4K', 25.00, 'monthly', ?, 'Entertainment', 123456)
       `,
-      args: [],
+      args: [futureDueDate],
     });
 
     const payload = await loadDashboardPayload();
@@ -1618,7 +1622,7 @@ describe("Finer Control: Transaction Filters, Account Nicknames & Recurring Over
     expect(netflix?.merchantName).toBe("Netflix 4K");
     expect(netflix?.lastAmount).toBe(25);
     expect(netflix?.category).toBe("Entertainment");
-    expect(netflix?.nextExpectedDate).toBe("2026-12-18");
+    expect(netflix?.nextExpectedDate).toBe(futureDueDate);
     expect(netflix?.isCustomized).toBe(true);
 
     resetDbForTests();

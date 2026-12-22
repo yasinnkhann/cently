@@ -66,6 +66,7 @@ interface TransactionsViewProps {
   sharedIous?: SharedIouRecord[];
   selectedMonth: string;
   initialCategoryFilter?: CategoryName | "ALL";
+  initialAccountFilter?: string | "ALL";
   initialTagFilter?: string | "ALL";
   initialSearchFilter?: string;
   initialScope?: "month" | "all";
@@ -106,6 +107,7 @@ export default function TransactionsView({
   sharedIous = [],
   selectedMonth,
   initialCategoryFilter = "ALL",
+  initialAccountFilter = "ALL",
   initialTagFilter = "ALL",
   initialSearchFilter = "",
   initialScope,
@@ -130,7 +132,7 @@ export default function TransactionsView({
   const [reviewSavingId, setReviewSavingId] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<"all" | "expense" | "income" | "transfer">("all");
   const [categoryFilter, setCategoryFilter] = useState<CategoryName | "ALL">(initialCategoryFilter);
-  const [accountFilter, setAccountFilter] = useState<string>("ALL");
+  const [accountFilter, setAccountFilter] = useState<string>(initialAccountFilter);
   const [tagFilter, setTagFilter] = useState<string>(initialTagFilter);
   const [dateFrom, setDateFrom] = useState(initialDateFrom);
   const [dateTo, setDateTo] = useState(initialDateTo);
@@ -615,6 +617,7 @@ export default function TransactionsView({
     if (jumpSeq === 0) return;
     setSearch(initialSearchFilter);
     setCategoryFilter(initialCategoryFilter);
+    setAccountFilter(initialAccountFilter);
     setTagFilter(initialTagFilter);
     setDateFrom(initialDateFrom);
     setDateTo(initialDateTo);
@@ -626,6 +629,7 @@ export default function TransactionsView({
     jumpSeq,
     initialSearchFilter,
     initialCategoryFilter,
+    initialAccountFilter,
     initialTagFilter,
     initialDateFrom,
     initialDateTo,

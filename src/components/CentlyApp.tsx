@@ -106,6 +106,7 @@ export default function CentlyApp({
   const [activeTab, setActiveTab] = useState<TabId>("overview");
   const [selectedMonth, setSelectedMonth] = useState<string>(initialData.selectedMonth);
   const [txCategoryJump, setTxCategoryJump] = useState<CategoryName | "ALL">("ALL");
+  const [txAccountJump, setTxAccountJump] = useState<string | "ALL">("ALL");
   const [txTagJump, setTxTagJump] = useState<string | "ALL">("ALL");
   const [txSearchJump, setTxSearchJump] = useState<string>("");
   const [txScopeJump, setTxScopeJump] = useState<"month" | "all" | undefined>(undefined);
@@ -317,6 +318,7 @@ export default function CentlyApp({
       const url = new URL(window.location.href);
       if (activeTab === "overview") url.searchParams.delete("tab");
       else url.searchParams.set("tab", activeTab);
+      if (activeTab !== "accounts") url.searchParams.delete("section");
       if (selectedMonth) url.searchParams.set("month", selectedMonth);
       window.history.replaceState({}, "", url.pathname + url.search + url.hash);
     } catch {
@@ -420,6 +422,7 @@ export default function CentlyApp({
   const jumpToTransactions = useCallback(
     (opts?: {
       category?: CategoryName | "ALL";
+      accountId?: string | "ALL";
       tag?: string | "ALL";
       search?: string;
       dateFrom?: string;
@@ -429,6 +432,7 @@ export default function CentlyApp({
       openReview?: boolean;
     }) => {
       setTxCategoryJump(opts?.category ?? "ALL");
+      setTxAccountJump(opts?.accountId ?? "ALL");
       setTxTagJump(opts?.tag ?? "ALL");
       setTxSearchJump(opts?.search ?? "");
       setTxDateFromJump(opts?.dateFrom ?? "");
@@ -1758,6 +1762,7 @@ export default function CentlyApp({
               sharedIous={data.sharedIous}
               selectedMonth={data.selectedMonth}
               initialCategoryFilter={txCategoryJump}
+              initialAccountFilter={txAccountJump}
               initialTagFilter={txTagJump}
               initialSearchFilter={txSearchJump}
               initialDateFrom={txDateFromJump}
@@ -1890,6 +1895,9 @@ export default function CentlyApp({
               goals={data.goals}
               recurringExpenses={data.recurringExpenses}
               onOpenSettings={() => setSettingsOpen(true)}
+              onInspectAccount={(accountId) => {
+                jumpToTransactions({ accountId, scope: "all" });
+              }}
               onRefresh={() => refreshData()}
               onNotify={notify}
             />

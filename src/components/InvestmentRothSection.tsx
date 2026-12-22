@@ -193,6 +193,7 @@ export default function InvestmentRothSection({
   }, [activeTaxSummary]);
 
   const [simMonthly, setSimMonthly] = useState<string>(String(defaultSimMonthly));
+  const [simMonthlyTouched, setSimMonthlyTouched] = useState(false);
   const [simReturnPct, setSimReturnPct] = useState<string>(
     String(rothSettings?.expectedReturnPct ?? 8)
   );
@@ -205,6 +206,12 @@ export default function InvestmentRothSection({
     setSimYears(String(rothSettings?.yearsToRetirement ?? 25));
     setBasisInput(String(rothSettings?.priorContributionsBasis ?? 0));
   }, [rothSettings]);
+
+  useEffect(() => {
+    if (!simMonthlyTouched) {
+      setSimMonthly(String(defaultSimMonthly));
+    }
+  }, [defaultSimMonthly, simMonthlyTouched]);
 
   // Manual investment entry form
   const [showAddForm, setShowAddForm] = useState(false);
@@ -885,20 +892,34 @@ export default function InvestmentRothSection({
 
               {/* Controls for Compound Growth Simulator */}
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/90 space-y-3 text-xs">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-slate-800 flex items-center gap-1.5">
                     <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
                     Compounding Assumptions
                   </span>
-                  <button
-                    type="button"
-                    disabled={savingSettings}
-                    onClick={() => void handleSaveSimDefaults()}
-                    className="inline-flex items-center gap-1 text-[11px] text-indigo-600 hover:text-indigo-800 font-medium cursor-pointer"
-                  >
-                    <Save className="w-3 h-3" />
-                    Save Plan
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {simMonthlyTouched && Number(simMonthly) !== defaultSimMonthly ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSimMonthlyTouched(false);
+                          setSimMonthly(String(defaultSimMonthly));
+                        }}
+                        className="text-[11px] text-slate-500 hover:text-slate-800 cursor-pointer"
+                      >
+                        Use {formatMoney(defaultSimMonthly, { decimals: 0 })}/mo
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={savingSettings}
+                      onClick={() => void handleSaveSimDefaults()}
+                      className="inline-flex items-center gap-1 text-[11px] text-indigo-600 hover:text-indigo-800 font-medium cursor-pointer"
+                    >
+                      <Save className="w-3 h-3" />
+                      Save Plan
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-3 gap-2">
@@ -909,7 +930,10 @@ export default function InvestmentRothSection({
                       min="0"
                       step="50"
                       value={simMonthly}
-                      onChange={(e) => setSimMonthly(e.target.value)}
+                      onChange={(e) => {
+                        setSimMonthlyTouched(true);
+                        setSimMonthly(e.target.value);
+                      }}
                       className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white font-mono text-slate-900 outline-none"
                     />
                   </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import type {
   CashRunwayPoint,
   CategoryBreakdown,
@@ -582,8 +582,26 @@ interface NetWorthHistoryChartProps {
 
 export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [range, setRange] = useState<"1M" | "3M" | "6M" | "YTD" | "ALL">("ALL");
+  const [showBreakdown, setShowBreakdown] = useState(false);
   const nwGradId = `nwArea-${useId().replace(/:/g, "")}`;
   const { formatMoney: formatCurrency, formatCompactMoney: formatCompactCurrency } = useMoney();
+
+  const filteredHistory = useMemo(() => {
+    if (history.length <= 1 || range === "ALL") return history;
+    const latestDate = history[history.length - 1].date;
+    let cutoff: string;
+    if (range === "YTD") {
+      cutoff = `${latestDate.slice(0, 4)}-01-01`;
+    } else {
+      const days = range === "1M" ? 30 : range === "3M" ? 90 : 180;
+      const dt = new Date(`${latestDate}T00:00:00Z`);
+      dt.setUTCDate(dt.getUTCDate() - days);
+      cutoff = dt.toISOString().slice(0, 10);
+    }
+    const sliced = history.filter((pt) => pt.date >= cutoff);
+    return sliced.length >= 2 ? sliced : history.slice(-Math.min(2, history.length));
+  }, [history, range]);
 
   if (history.length === 0) {
     return (
@@ -602,42 +620,94 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
   const plotW = width - padL - padR;
   const plotH = height - padT - padB;
 
-  const values = history.map((h) => h.netWorth);
-  const rawMin = Math.min(...values);
-  const rawMax = Math.max(...values);
+  const seriesValues = filteredHistory.flatMap((h) =>
+    showBreakdown ? [h.netWorth, h.totalAssets, h.totalLiabilities] : [h.netWorth]
+  );
+  const rawMin = Math.min(...seriesValues);
+  const rawMax = Math.max(...seriesValues);
   const span = Math.max(500, rawMax - rawMin);
   const minY = rawMin - span * 0.15;
   const maxY = rawMax + span * 0.15;
   const rangeY = Math.max(1, maxY - minY);
 
   const xForIdx = (idx: number) =>
-    history.length === 1
+    filteredHistory.length === 1
       ? padL + plotW / 2
-      : padL + (idx / (history.length - 1)) * plotW;
+      : padL + (idx / (filteredHistory.length - 1)) * plotW;
   const yForVal = (val: number) =>
     padT + plotH - ((val - minY) / rangeY) * plotH;
 
-  const linePath = history
+  const linePath = filteredHistory
     .map((pt, idx) => `${idx === 0 ? "M" : "L"} ${xForIdx(idx).toFixed(1)} ${yForVal(pt.netWorth).toFixed(1)}`)
     .join(" ");
 
+  const assetsLinePath = showBreakdown
+    ? filteredHistory
+        .map((pt, idx) => `${idx === 0 ? "M" : "L"} ${xForIdx(idx).toFixed(1)} ${yForVal(pt.totalAssets).toFixed(1)}`)
+        .join(" ")
+    : "";
+
+  const debtLinePath = showBreakdown
+    ? filteredHistory
+        .map((pt, idx) => `${idx === 0 ? "M" : "L"} ${xForIdx(idx).toFixed(1)} ${yForVal(pt.totalLiabilities).toFixed(1)}`)
+        .join(" ")
+    : "";
+
   const areaPath =
-    history.length > 1
-      ? `${linePath} L ${xForIdx(history.length - 1).toFixed(1)} ${(padT + plotH).toFixed(1)} L ${xForIdx(0).toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
+    filteredHistory.length > 1
+      ? `${linePath} L ${xForIdx(filteredHistory.length - 1).toFixed(1)} ${(padT + plotH).toFixed(1)} L ${xForIdx(0).toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
       : "";
 
-  const first = history[0];
-  const latest = history[history.length - 1];
+  const first = filteredHistory[0];
+  const latest = filteredHistory[filteredHistory.length - 1];
   const netDelta = latest.netWorth - first.netWorth;
-  const activeIdx = hoverIdx !== null ? hoverIdx : history.length - 1;
-  const active = history[activeIdx];
-  const hasEstimated = history.some((h) => h.isEstimated);
+  const safeHoverIdx = hoverIdx !== null && hoverIdx < filteredHistory.length ? hoverIdx : null;
+  const activeIdx = safeHoverIdx !== null ? safeHoverIdx : filteredHistory.length - 1;
+  const active = filteredHistory[activeIdx];
+  const hasEstimated = filteredHistory.some((h) => h.isEstimated);
 
   const zeroY = minY < 0 && maxY > 0 ? yForVal(0) : null;
   const yTicks = [minY, minY + rangeY * 0.5, maxY];
 
   return (
     <div className="space-y-3">
+      {/* Range & series controls */}
+      {history.length > 1 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="inline-flex rounded-lg bg-slate-100 border border-slate-200 p-0.5">
+            {(["1M", "3M", "6M", "YTD", "ALL"] as const).map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => {
+                  setRange(r);
+                  setHoverIdx(null);
+                }}
+                className={`px-2 py-0.5 rounded-md font-medium cursor-pointer transition-all ${
+                  range === r
+                    ? "bg-white text-slate-900 font-semibold shadow-2xs"
+                    : "text-slate-500 hover:text-slate-900"
+                }`}
+              >
+                {r === "ALL" ? "All" : r}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowBreakdown((v) => !v)}
+            className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
+              showBreakdown
+                ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+            }`}
+          >
+            {showBreakdown ? "✓ Assets & Debt lines" : "+ Assets & Debt lines"}
+          </button>
+        </div>
+      ) : null}
+
       {/* Live inspected point strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
         <div className="flex items-center gap-2">
@@ -719,7 +789,27 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
         ) : null}
 
         {areaPath ? <path d={areaPath} fill={`url(#${nwGradId})`} /> : null}
-        {history.length > 1 ? (
+        {showBreakdown && filteredHistory.length > 1 ? (
+          <>
+            <path
+              d={assetsLinePath}
+              fill="none"
+              stroke="#6366f1"
+              strokeWidth="1.5"
+              strokeDasharray="4 3"
+              opacity="0.85"
+            />
+            <path
+              d={debtLinePath}
+              fill="none"
+              stroke="#e11d48"
+              strokeWidth="1.5"
+              strokeDasharray="4 3"
+              opacity="0.8"
+            />
+          </>
+        ) : null}
+        {filteredHistory.length > 1 ? (
           <path
             d={linePath}
             fill="none"
@@ -739,12 +829,12 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
           stroke="#cbd5e1"
           strokeWidth="1"
         />
-        {history.map((pt, idx) => (
+        {filteredHistory.map((pt, idx) => (
           <circle
             key={pt.date}
             cx={xForIdx(idx)}
             cy={yForVal(pt.netWorth)}
-            r={idx === activeIdx ? 4.5 : history.length <= 12 ? 2.5 : 0}
+            r={idx === activeIdx ? 4.5 : filteredHistory.length <= 12 ? 2.5 : 0}
             className={
               pt.netWorth >= 0
                 ? "fill-emerald-600 stroke-white"
@@ -755,9 +845,9 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
         ))}
 
         {/* X axis labels */}
-        {history.map((pt, idx) => {
-          const step = Math.max(1, Math.ceil(history.length / 6));
-          if (idx !== 0 && idx !== history.length - 1 && idx % step !== 0) return null;
+        {filteredHistory.map((pt, idx) => {
+          const step = Math.max(1, Math.ceil(filteredHistory.length / 6));
+          if (idx !== 0 && idx !== filteredHistory.length - 1 && idx % step !== 0) return null;
           return (
             <text
               key={`lbl-${pt.date}`}
@@ -772,8 +862,8 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
         })}
 
         {/* Hover hit targets clamped inside plot bounds */}
-        {history.map((pt, idx) => {
-          const colW = plotW / Math.max(1, history.length);
+        {filteredHistory.map((pt, idx) => {
+          const colW = plotW / Math.max(1, filteredHistory.length);
           const xStart = Math.max(padL, xForIdx(idx) - colW / 2);
           const xEnd = Math.min(width - padR, xForIdx(idx) + colW / 2);
           return (
@@ -792,7 +882,7 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
 
       {/* Footer note */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-        {history.length > 1 ? (
+        {filteredHistory.length > 1 ? (
           <span className={netDelta >= 0 ? "text-emerald-700 font-mono font-medium" : "text-rose-600 font-mono font-medium"}>
             {formatCurrency(netDelta, { signed: true, decimals: 0 })} since {formatShortDate(first.date)}
           </span>
