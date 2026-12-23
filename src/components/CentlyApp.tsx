@@ -268,6 +268,7 @@ export default function CentlyApp({
           cashYield: prev.cashYield,
           investmentInsights: prev.investmentInsights,
           creditHealth: prev.creditHealth,
+          cardTrackers: prev.cardTrackers,
           spendingAnomalies: nextAnomalies,
           hasAccounts: prev.accounts.some((a) => !a.hidden),
           largeTxThreshold: prev.notificationSettings.largeTxThreshold,
@@ -1893,6 +1894,7 @@ export default function CentlyApp({
               netWorthHistory={data.netWorthHistory}
               cashYield={data.cashYield}
               creditHealth={data.creditHealth}
+              cardTrackers={data.cardTrackers}
               goals={data.goals}
               recurringExpenses={data.recurringExpenses}
               onOpenSettings={() => setSettingsOpen(true)}

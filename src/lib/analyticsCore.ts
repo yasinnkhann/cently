@@ -8,6 +8,11 @@ import {
   type AssetClassSlice,
   type BudgetBucket,
   type BudgetRecord,
+  type CardPerkCadence,
+  type CardPerkItem,
+  type CardTrackerInsightRecord,
+  type CardTrackerRecord,
+  type CardTrackersSummary,
   type CashYieldAccountItem,
   type CashYieldSummary,
   type CategoryBreakdown,
@@ -1332,6 +1337,7 @@ export function computeSmartAlerts(input: {
   cashYield?: CashYieldSummary;
   investmentInsights?: InvestmentInsightsSummary;
   creditHealth?: CreditHealthSummary;
+  cardTrackers?: CardTrackersSummary;
   spendingAnomalies?: SpendingAnomalyRecord[];
   hasAccounts: boolean;
   largeTxThreshold?: number;
@@ -1575,6 +1581,64 @@ export function computeSmartAlerts(input: {
         targetTab: "reports",
         targetCategory: unbudgetedTop.category,
       });
+    }
+  }
+
+  if (input.cardTrackers && input.cardTrackers.cards.length > 0) {
+    for (const card of input.cardTrackers.cards) {
+      if (card.status === "canceled") continue;
+
+      if (
+        !card.bonusEarned &&
+        card.bonusRemaining !== null &&
+        card.bonusRemaining > 0 &&
+        card.daysLeftForBonus !== null &&
+        card.daysLeftForBonus >= 0 &&
+        card.daysLeftForBonus <= 30
+      ) {
+        alerts.push({
+          id: `card-bonus-${card.id}`,
+          severity: card.daysLeftForBonus <= 7 ? "danger" : "warning",
+          kind: "card_bonus_deadline",
+          title: `${card.cardName}: $${Math.round(card.bonusRemaining).toLocaleString()} left for bonus (${card.daysLeftForBonus}d)`,
+          detail: card.dailyPaceNeeded
+            ? `About $${Math.ceil(card.dailyPaceNeeded)}/day needed before ${card.effectiveBonusDeadline}.`
+            : `Bonus deadline: ${card.effectiveBonusDeadline}.`,
+          targetTab: "accounts",
+        });
+      }
+
+      if (card.annualFee > 0 && card.isRenewalSoon && card.daysUntilRenewal !== null) {
+        const timing =
+          card.daysUntilRenewal === 0
+            ? "renews today"
+            : card.daysUntilRenewal > 0
+              ? `renews in ${card.daysUntilRenewal}d`
+              : `renewed ${Math.abs(card.daysUntilRenewal)}d ago`;
+        alerts.push({
+          id: `card-renewal-${card.id}`,
+          severity: "warning",
+          kind: "card_renewal",
+          title: `${card.cardName} ($${Math.round(card.annualFee)} fee) ${timing}`,
+          detail: `Decide whether to keep, downgrade, or cancel (renewal: ${card.effectiveRenewalDate}).`,
+          targetTab: "accounts",
+        });
+      }
+
+      if (card.isInactive) {
+        const idleText =
+          card.daysSinceLastActivity !== null
+            ? `${card.daysSinceLastActivity} days without a purchase`
+            : `No purchases tracked since ${card.openedDate ?? "opening"}`;
+        alerts.push({
+          id: `card-inactive-${card.id}`,
+          severity: "info",
+          kind: "card_inactive",
+          title: `${card.cardName} may go inactive`,
+          detail: `${idleText} — consider a small purchase to keep it open (or mute in Card Perks & Tracker).`,
+          targetTab: "accounts",
+        });
+      }
     }
   }
 
@@ -2743,6 +2807,282 @@ export function computeSharedIousSummary(
       if (a.status !== b.status) return a.status === "open" ? -1 : 1;
       return b.date.localeCompare(a.date);
     });
+}
+
+export function parseCardPerksJson(raw: unknown): CardPerkItem[] {
+  if (!raw) return [];
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!Array.isArray(parsed)) return [];
+    const validCadences = new Set<CardPerkCadence>(["one_time", "monthly", "quarterly", "annual"]);
+    return parsed
+      .map((item) => {
+        if (!item || typeof item !== "object") return null;
+        const obj = item as Record<string, unknown>;
+        const label = String(obj.label ?? "").trim().slice(0, 80);
+        const value = Number(obj.value);
+        const cadence = String(obj.cadence ?? "annual") as CardPerkCadence;
+        if (!label || !Number.isFinite(value) || value < 0 || !validCadences.has(cadence)) {
+          return null;
+        }
+        const id = String(obj.id ?? "").trim() || `perk_${Math.random().toString(36).slice(2, 10)}`;
+        const usedPeriods = Array.isArray(obj.usedPeriods)
+          ? Array.from(new Set(obj.usedPeriods.map((p) => String(p).trim()).filter(Boolean)))
+          : [];
+        return {
+          id,
+          label,
+          value: Number(value.toFixed(2)),
+          cadence,
+          usedPeriods,
+        } satisfies CardPerkItem;
+      })
+      .filter((x): x is CardPerkItem => x !== null);
+  } catch {
+    return [];
+  }
+}
+
+export function getCardPerkPeriodKey(cadence: CardPerkCadence, dateIso: string): string {
+  if (cadence === "one_time") return "once";
+  if (cadence === "monthly") return dateIso.slice(0, 7);
+  if (cadence === "quarterly") {
+    const month = Number(dateIso.slice(5, 7)) || 1;
+    const q = Math.ceil(month / 3);
+    return `${dateIso.slice(0, 4)}-Q${q}`;
+  }
+  return dateIso.slice(0, 4);
+}
+
+function diffDaysIso(fromIso: string, toIso: string): number {
+  const fromMs = Date.parse(`${fromIso}T12:00:00Z`);
+  const toMs = Date.parse(`${toIso}T12:00:00Z`);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return 0;
+  return Math.round((toMs - fromMs) / 86_400_000);
+}
+
+function monthsElapsedSince(pastIso: string, todayIso: string): number {
+  const days = diffDaysIso(pastIso, todayIso);
+  return Math.max(0, Math.floor(days / 30.4375));
+}
+
+function isCardFeeLikeTx(tx: Pick<TransactionRecord, "name" | "category">): boolean {
+  const isFeeDesc =
+    /\b(annual\s*fee|membership\s*fee|card\s*fee|renewal\s*fee|late\s*fee|interest\s*charge|finance\s*charge)\b/i.test(
+      tx.name
+    );
+  return (
+    isFeeDesc ||
+    (tx.category === "Fees & Interest" && /\b(annual|membership|renewal|interest|late)\b/i.test(tx.name))
+  );
+}
+
+export function findPriorMatchingCards(
+  queryName: string,
+  cards: CardTrackerRecord[],
+  excludeId?: string | null
+): CardTrackerRecord[] {
+  const clean = queryName.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  if (clean.length < 3) return [];
+  const tokens = clean.split(" ").filter((t) => t.length >= 3 && !["card", "credit", "the"].includes(t));
+  return cards.filter((c) => {
+    if (excludeId && c.id === excludeId) return false;
+    const hay = `${c.issuer ?? ""} ${c.cardName}`.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (!hay) return false;
+    if (hay.includes(clean) || clean.includes(hay)) return true;
+    if (tokens.length >= 2) {
+      const hits = tokens.filter((t) => hay.includes(t)).length;
+      return hits >= Math.min(tokens.length, 2);
+    }
+    return false;
+  });
+}
+
+/**
+ * Pure calculation engine for Travel Card Perks & Tracker:
+ * - Auto-tracks eligible sign-up bonus spend from synced transactions (net of refunds, excl. fees/transfers)
+ * - Tracks inactivity days from last qualifying purchase
+ * - Computes 1-year renewal countdowns & lifetime perks value across monthly/quarterly/annual/one-time periods
+ * - Preserves full canceled-card history even after unlinking from Plaid
+ */
+export function computeCardTrackerInsights(input: {
+  cards: CardTrackerRecord[];
+  transactions: TransactionRecord[];
+  todayIso?: string;
+}): CardTrackersSummary {
+  const todayIso = input.todayIso ?? getLocalIsoDate();
+  const currentMonthPeriod = getCardPerkPeriodKey("monthly", todayIso);
+  const currentQuarterPeriod = getCardPerkPeriodKey("quarterly", todayIso);
+  const currentYearPeriod = getCardPerkPeriodKey("annual", todayIso);
+
+  const txByAccount = new Map<string, TransactionRecord[]>();
+  for (const tx of input.transactions) {
+    if (tx.isTransfer || tx.isExcluded) continue;
+    const list = txByAccount.get(tx.accountId) ?? [];
+    list.push(tx);
+    txByAccount.set(tx.accountId, list);
+  }
+
+  let activeCount = 0;
+  let canceledCount = 0;
+  let openedLast24MoCount = 0;
+  let inactiveCount = 0;
+  let renewalsSoonCount = 0;
+  let totalNetValue = 0;
+
+  const cards: CardTrackerInsightRecord[] = input.cards.map((card) => {
+    const isCanceled = card.status === "canceled";
+    if (isCanceled) canceledCount += 1;
+    else activeCount += 1;
+
+    if (card.openedDate && diffDaysIso(card.openedDate, todayIso) <= 730 && diffDaysIso(card.openedDate, todayIso) >= 0) {
+      openedLast24MoCount += 1;
+    }
+
+    const effectiveBonusDeadline =
+      card.bonusDeadline ||
+      (card.openedDate && card.bonusWindowMonths && card.bonusWindowMonths > 0
+        ? addMonthsToDateIso(card.openedDate, card.bonusWindowMonths)
+        : null);
+
+    const effectiveRenewalDate =
+      card.renewalDate || (card.openedDate ? addMonthsToDateIso(card.openedDate, 12) : null);
+
+    const accTxs = card.accountId ? txByAccount.get(card.accountId) ?? [] : [];
+
+    // Eligible SUB spend (between openedDate and bonusDeadline/today, subtracting refunds/credits)
+    let syncedBonusSpend = 0;
+    let lastActivityDate: string | null = null;
+    const spendStart = card.openedDate ?? "0000-01-01";
+    const spendEnd = effectiveBonusDeadline ?? todayIso;
+
+    for (const tx of accTxs) {
+      if (tx.date <= todayIso && tx.amount > 0 && !isCardFeeLikeTx(tx)) {
+        if (!lastActivityDate || tx.date > lastActivityDate) {
+          lastActivityDate = tx.date;
+        }
+      }
+
+      if (tx.date < spendStart || tx.date > spendEnd) continue;
+      if (tx.amount > 0) {
+        if (!isCardFeeLikeTx(tx)) {
+          syncedBonusSpend += getEffectiveExpenseAmount(tx);
+        }
+      } else if (tx.amount < 0 && tx.offsetCategory) {
+        syncedBonusSpend -= Math.abs(tx.amount);
+      }
+    }
+
+    syncedBonusSpend = Number(Math.max(0, syncedBonusSpend).toFixed(2));
+    const totalBonusSpend = Number((syncedBonusSpend + Math.max(0, card.bonusManualSpend || 0)).toFixed(2));
+
+    const bonusRemaining =
+      card.bonusSpendTarget !== null && card.bonusSpendTarget > 0
+        ? Number(Math.max(0, card.bonusSpendTarget - totalBonusSpend).toFixed(2))
+        : null;
+    const bonusProgressPct =
+      card.bonusSpendTarget !== null && card.bonusSpendTarget > 0
+        ? Number(Math.min(100, (totalBonusSpend / card.bonusSpendTarget) * 100).toFixed(1))
+        : null;
+
+    const daysLeftForBonus =
+      effectiveBonusDeadline && !card.bonusEarned && !isCanceled
+        ? diffDaysIso(todayIso, effectiveBonusDeadline)
+        : null;
+    const dailyPaceNeeded =
+      bonusRemaining !== null && bonusRemaining > 0 && daysLeftForBonus !== null && daysLeftForBonus > 0
+        ? Number((bonusRemaining / daysLeftForBonus).toFixed(2))
+        : null;
+
+    const daysSinceLastActivity = lastActivityDate ? diffDaysIso(lastActivityDate, todayIso) : null;
+    const threshold = Math.max(15, card.inactivityThresholdDays || 90);
+    const isInactive =
+      !isCanceled &&
+      !card.muteInactivityAlert &&
+      ((daysSinceLastActivity !== null && daysSinceLastActivity >= threshold) ||
+        (card.accountId !== null &&
+          lastActivityDate === null &&
+          card.openedDate !== null &&
+          diffDaysIso(card.openedDate, todayIso) >= threshold));
+    if (isInactive) inactiveCount += 1;
+
+    const daysUntilRenewal =
+      effectiveRenewalDate && !isCanceled ? diffDaysIso(todayIso, effectiveRenewalDate) : null;
+    const isRenewalSoon =
+      !isCanceled &&
+      daysUntilRenewal !== null &&
+      daysUntilRenewal >= -14 &&
+      daysUntilRenewal <= 45;
+    if (isRenewalSoon && card.annualFee > 0) renewalsSoonCount += 1;
+
+    let perksValueEarned = 0;
+    let perksCurrentUsedCount = 0;
+    for (const perk of card.perks) {
+      perksValueEarned += perk.value * perk.usedPeriods.length;
+      const curKey = getCardPerkPeriodKey(perk.cadence, todayIso);
+      if (perk.usedPeriods.includes(curKey)) perksCurrentUsedCount += 1;
+    }
+    perksValueEarned = Number(perksValueEarned.toFixed(2));
+
+    const earnedBonusDollars = card.bonusEarned ? Math.max(0, card.bonusValue ?? 0) : 0;
+    const netValue = Number((earnedBonusDollars + perksValueEarned - Math.max(0, card.annualFee || 0)).toFixed(2));
+    totalNetValue += netValue;
+
+    const monthsSinceBonus = card.bonusReceivedDate
+      ? monthsElapsedSince(card.bonusReceivedDate, todayIso)
+      : card.bonusEarned && effectiveBonusDeadline && effectiveBonusDeadline <= todayIso
+        ? monthsElapsedSince(effectiveBonusDeadline, todayIso)
+        : null;
+    const monthsSinceCanceled = card.canceledDate
+      ? monthsElapsedSince(card.canceledDate, todayIso)
+      : null;
+
+    return {
+      ...card,
+      syncedBonusSpend,
+      totalBonusSpend,
+      bonusRemaining,
+      bonusProgressPct,
+      effectiveBonusDeadline,
+      daysLeftForBonus,
+      dailyPaceNeeded,
+      lastActivityDate,
+      daysSinceLastActivity,
+      isInactive,
+      effectiveRenewalDate,
+      daysUntilRenewal,
+      isRenewalSoon,
+      perksValueEarned,
+      perksCurrentUsedCount,
+      netValue,
+      monthsSinceBonus,
+      monthsSinceCanceled,
+    };
+  });
+
+  // Sort active first (most urgent renewals/deadlines/inactive first), canceled newest first
+  cards.sort((a, b) => {
+    const aCanc = a.status === "canceled" ? 1 : 0;
+    const bCanc = b.status === "canceled" ? 1 : 0;
+    if (aCanc !== bCanc) return aCanc - bCanc;
+    if (aCanc === 1) {
+      return (b.canceledDate ?? b.openedDate ?? "").localeCompare(a.canceledDate ?? a.openedDate ?? "");
+    }
+    return (b.openedDate ?? "").localeCompare(a.openedDate ?? "");
+  });
+
+  return {
+    cards,
+    activeCount,
+    canceledCount,
+    openedLast24MoCount,
+    inactiveCount,
+    renewalsSoonCount,
+    totalNetValue: Number(totalNetValue.toFixed(2)),
+    currentMonthPeriod,
+    currentQuarterPeriod,
+    currentYearPeriod,
+  };
 }
 
 export { getLocalIsoDate };

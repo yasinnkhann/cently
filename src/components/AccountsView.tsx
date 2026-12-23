@@ -30,6 +30,7 @@ import {
 import type {
   AccountLiabilityRecord,
   AccountRecord,
+  CardTrackersSummary,
   CashYieldSummary,
   CreditHealthSummary,
   FinancialGoalRecord,
@@ -49,6 +50,7 @@ import type {
 import PlaidLinkButton from "@/components/PlaidLinkButton";
 import { fetchJson } from "@/lib/http";
 import InvestmentRothSection from "@/components/InvestmentRothSection";
+import CardTrackerSection from "@/components/CardTrackerSection";
 import { NetWorthHistoryChart } from "@/components/Charts";
 import { classifyTaxBucket, computeLiquidCashSplit } from "@/lib/analyticsCore";
 import { computeDebtPayoffPlan } from "@/lib/cashflowPlanner";
@@ -76,6 +78,7 @@ interface AccountsViewProps {
   netWorthHistory: NetWorthSnapshotRecord[];
   cashYield?: CashYieldSummary;
   creditHealth?: CreditHealthSummary;
+  cardTrackers?: CardTrackersSummary;
   goals?: FinancialGoalRecord[];
   recurringExpenses?: RecurringStream[];
   onOpenSettings?: () => void;
@@ -126,6 +129,7 @@ export default function AccountsView({
   netWorthHistory,
   cashYield,
   creditHealth,
+  cardTrackers,
   goals = [],
   recurringExpenses = [],
   onOpenSettings,
@@ -1669,6 +1673,13 @@ export default function AccountsView({
       ) : null}
 
       {/* Credit Card & Debt Payoff Planner (Avalanche vs. Snowball) */}
+      <CardTrackerSection
+        cardTrackers={cardTrackers}
+        accounts={accounts}
+        onRefresh={onRefresh}
+        onNotify={onNotify}
+      />
+
       {debtPlan ? (
         <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">

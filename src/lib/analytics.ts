@@ -8,6 +8,7 @@ import {
   buildNetWorthHistory,
   computeAnalytics,
   computeAnnualReports,
+  computeCardTrackerInsights,
   computeCashYieldSummary,
   computeCreditHealth,
   computeEmergencyRunway,
@@ -25,6 +26,7 @@ import {
   computeTaxPrepSummaries,
   isCashEquivalentHolding,
   normalizeTagsList,
+  parseCardPerksJson,
   parseTagsJson,
 } from "@/lib/analyticsCore";
 import {
@@ -34,6 +36,8 @@ import {
   type AllocationOverrideRecord,
   type BudgetBucket,
   type BudgetRecord,
+  type CardTrackerRecord,
+  type CardTrackerStatus,
   type CategoryRule,
   type CustomCategoryRecord,
   type DashboardPayload,
@@ -129,6 +133,7 @@ export async function loadDashboardPayload(
     rothSettingsRes,
     iousRes,
     plannedEventsRes,
+    cardTrackersRes,
   ] = await Promise.all([
     db.execute(`
       SELECT id, item_id, institution_id, institution_name, status, error_message, is_demo, last_synced_at, created_at
@@ -227,6 +232,15 @@ export async function loadDashboardPayload(
       SELECT id, name, kind, cadence, amount, effective_date, end_date, notes, created_at, updated_at
       FROM planned_events
       ORDER BY effective_date ASC, created_at DESC
+    `),
+    db.execute(`
+      SELECT id, account_id, card_name, issuer, mask, status, opened_date, canceled_date,
+             bonus_received_date, renewal_date, annual_fee, bonus_spend_target,
+             bonus_window_months, bonus_deadline, bonus_manual_spend, bonus_label,
+             bonus_value, bonus_earned, inactivity_threshold_days, mute_inactivity_alert,
+             perks_json, notes, created_at, updated_at
+      FROM card_trackers
+      ORDER BY created_at DESC
     `),
   ]);
 
@@ -550,6 +564,46 @@ export async function loadDashboardPayload(
     updatedAt: Number(r.updated_at),
   }));
 
+  const cardTrackerRows: CardTrackerRecord[] = cardTrackersRes.rows.map((r) => ({
+    id: String(r.id),
+    accountId: r.account_id ? String(r.account_id) : null,
+    cardName: String(r.card_name),
+    issuer: r.issuer ? String(r.issuer) : null,
+    mask: r.mask ? String(r.mask) : null,
+    status:
+      r.status === "bonus_earned" || r.status === "keep" || r.status === "canceled"
+        ? (String(r.status) as CardTrackerStatus)
+        : "active",
+    openedDate: r.opened_date ? String(r.opened_date) : null,
+    canceledDate: r.canceled_date ? String(r.canceled_date) : null,
+    bonusReceivedDate: r.bonus_received_date ? String(r.bonus_received_date) : null,
+    renewalDate: r.renewal_date ? String(r.renewal_date) : null,
+    annualFee: Number(r.annual_fee) || 0,
+    bonusSpendTarget:
+      r.bonus_spend_target !== null && r.bonus_spend_target !== undefined
+        ? Number(r.bonus_spend_target)
+        : null,
+    bonusWindowMonths:
+      r.bonus_window_months !== null && r.bonus_window_months !== undefined
+        ? Number(r.bonus_window_months)
+        : null,
+    bonusDeadline: r.bonus_deadline ? String(r.bonus_deadline) : null,
+    bonusManualSpend: Number(r.bonus_manual_spend) || 0,
+    bonusLabel: r.bonus_label ? String(r.bonus_label) : null,
+    bonusValue:
+      r.bonus_value !== null && r.bonus_value !== undefined ? Number(r.bonus_value) : null,
+    bonusEarned: Number(r.bonus_earned) === 1,
+    inactivityThresholdDays:
+      r.inactivity_threshold_days !== null && r.inactivity_threshold_days !== undefined
+        ? Number(r.inactivity_threshold_days)
+        : 90,
+    muteInactivityAlert: Number(r.mute_inactivity_alert) === 1,
+    perks: parseCardPerksJson(r.perks_json),
+    notes: r.notes ? String(r.notes) : null,
+    createdAt: Number(r.created_at),
+    updatedAt: Number(r.updated_at),
+  }));
+
   const todayIso = getLocalIsoDate();
 
   const analytics = computeAnalytics({
@@ -677,6 +731,11 @@ export async function loadDashboardPayload(
     todayYm: todayIso.slice(0, 7),
   });
   const sharedIous = computeSharedIousSummary(transactions, iouRowsRaw);
+  const cardTrackers = computeCardTrackerInsights({
+    cards: cardTrackerRows,
+    transactions,
+    todayIso,
+  });
 
   const alerts = computeSmartAlerts({
     transactions,
@@ -688,6 +747,7 @@ export async function loadDashboardPayload(
     cashYield,
     investmentInsights,
     creditHealth,
+    cardTrackers,
     spendingAnomalies,
     hasAccounts: accounts.some((a) => !a.hidden),
     largeTxThreshold: notificationSettings.largeTxThreshold,
@@ -750,6 +810,7 @@ export async function loadDashboardPayload(
     needsWantsSavings,
     investmentInsights,
     creditHealth,
+    cardTrackers,
     taxPrep,
     spendingAnomalies,
     fireProgress,

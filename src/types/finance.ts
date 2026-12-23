@@ -413,7 +413,10 @@ export type AlertKind =
   | "roth_limit"
   | "credit_util"
   | "statement_shortfall"
-  | "spending_anomaly";
+  | "spending_anomaly"
+  | "card_bonus_deadline"
+  | "card_renewal"
+  | "card_inactive";
 
 export interface SmartAlertRecord {
   id: string;
@@ -920,6 +923,78 @@ export interface FutureCashFlowForecast {
   notes: string[];
 }
 
+export type CardPerkCadence = "one_time" | "monthly" | "quarterly" | "annual";
+export type CardTrackerStatus = "active" | "bonus_earned" | "keep" | "canceled";
+
+export interface CardPerkItem {
+  id: string;
+  label: string;
+  value: number;
+  cadence: CardPerkCadence;
+  usedPeriods: string[]; // "once" | "YYYY-MM" | "YYYY-Q#" | "YYYY"
+}
+
+export interface CardTrackerRecord {
+  id: string;
+  accountId: string | null;
+  cardName: string;
+  issuer: string | null;
+  mask: string | null;
+  status: CardTrackerStatus;
+  openedDate: string | null; // YYYY-MM-DD
+  canceledDate: string | null; // YYYY-MM-DD
+  bonusReceivedDate: string | null; // YYYY-MM-DD
+  renewalDate: string | null; // YYYY-MM-DD
+  annualFee: number;
+  bonusSpendTarget: number | null;
+  bonusWindowMonths: number | null;
+  bonusDeadline: string | null; // YYYY-MM-DD
+  bonusManualSpend: number;
+  bonusLabel: string | null;
+  bonusValue: number | null;
+  bonusEarned: boolean;
+  inactivityThresholdDays: number;
+  muteInactivityAlert: boolean;
+  perks: CardPerkItem[];
+  notes: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CardTrackerInsightRecord extends CardTrackerRecord {
+  syncedBonusSpend: number;
+  totalBonusSpend: number;
+  bonusRemaining: number | null;
+  bonusProgressPct: number | null;
+  effectiveBonusDeadline: string | null;
+  daysLeftForBonus: number | null;
+  dailyPaceNeeded: number | null;
+  lastActivityDate: string | null;
+  daysSinceLastActivity: number | null;
+  isInactive: boolean;
+  effectiveRenewalDate: string | null;
+  daysUntilRenewal: number | null;
+  isRenewalSoon: boolean;
+  perksValueEarned: number;
+  perksCurrentUsedCount: number;
+  netValue: number;
+  monthsSinceBonus: number | null;
+  monthsSinceCanceled: number | null;
+}
+
+export interface CardTrackersSummary {
+  cards: CardTrackerInsightRecord[];
+  activeCount: number;
+  canceledCount: number;
+  openedLast24MoCount: number;
+  inactiveCount: number;
+  renewalsSoonCount: number;
+  totalNetValue: number;
+  currentMonthPeriod: string; // YYYY-MM
+  currentQuarterPeriod: string; // YYYY-Q#
+  currentYearPeriod: string; // YYYY
+}
+
 export interface DashboardPayload {
   plaidStatus: PlaidStatusInfo;
   systemStatus: SystemStatusInfo;
@@ -947,6 +1022,7 @@ export interface DashboardPayload {
   rothSettings?: RothSettingsRecord;
   investmentInsights?: InvestmentInsightsSummary;
   creditHealth?: CreditHealthSummary;
+  cardTrackers?: CardTrackersSummary;
   taxPrep?: TaxPrepSummary[];
   spendingAnomalies?: SpendingAnomalyRecord[];
   fireProgress?: FireProgressSummary;

@@ -338,6 +338,33 @@ async function initSchema(db: Client): Promise<void> {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS card_trackers (
+      id TEXT PRIMARY KEY,
+      account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+      card_name TEXT NOT NULL,
+      issuer TEXT,
+      mask TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      opened_date TEXT,
+      canceled_date TEXT,
+      bonus_received_date TEXT,
+      renewal_date TEXT,
+      annual_fee REAL NOT NULL DEFAULT 0,
+      bonus_spend_target REAL,
+      bonus_window_months INTEGER,
+      bonus_deadline TEXT,
+      bonus_manual_spend REAL NOT NULL DEFAULT 0,
+      bonus_label TEXT,
+      bonus_value REAL,
+      bonus_earned INTEGER NOT NULL DEFAULT 0,
+      inactivity_threshold_days INTEGER NOT NULL DEFAULT 90,
+      mute_inactivity_alert INTEGER NOT NULL DEFAULT 0,
+      perks_json TEXT,
+      notes TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
   // Idempotent column migrations for existing SQLite/Turso databases

@@ -83,6 +83,33 @@ export interface CentlyBackupPayload {
     createdAt: number;
     updatedAt: number;
   }>;
+  cardTrackers?: Array<{
+    id: string;
+    accountId: string | null;
+    plaidAccountId?: string | null;
+    cardName: string;
+    issuer: string | null;
+    mask: string | null;
+    status: string;
+    openedDate: string | null;
+    canceledDate: string | null;
+    bonusReceivedDate: string | null;
+    renewalDate: string | null;
+    annualFee: number;
+    bonusSpendTarget: number | null;
+    bonusWindowMonths: number | null;
+    bonusDeadline: string | null;
+    bonusManualSpend: number;
+    bonusLabel: string | null;
+    bonusValue: number | null;
+    bonusEarned: boolean;
+    inactivityThresholdDays: number;
+    muteInactivityAlert: boolean;
+    perksJson: string | null;
+    notes: string | null;
+    createdAt: number;
+    updatedAt: number;
+  }>;
   goals: Array<{
     id: string;
     name: string;
@@ -233,6 +260,7 @@ export interface RestoreBackupResult {
   budgets: number;
   allocationOverrides?: number;
   plannedEvents?: number;
+  cardTrackers?: number;
   categoryRules: number;
   customCategories: number;
   manualAssets: number;
@@ -265,6 +293,7 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
     liabilitiesRes,
     iousRes,
     plannedEventsRes,
+    cardTrackersRes,
   ] = await Promise.all([
     db.execute("SELECT category, monthly_limit, rollover, updated_at FROM budgets"),
     db.execute("SELECT scope, target_key, display_label, bucket, updated_at FROM allocation_overrides ORDER BY scope ASC, target_key ASC"),
@@ -341,6 +370,16 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
     db.execute(`
       SELECT id, name, kind, cadence, amount, effective_date, end_date, notes, created_at, updated_at
       FROM planned_events
+    `),
+    db.execute(`
+      SELECT ct.id, ct.account_id, a.plaid_account_id, ct.card_name, ct.issuer, ct.mask, ct.status,
+             ct.opened_date, ct.canceled_date, ct.bonus_received_date, ct.renewal_date,
+             ct.annual_fee, ct.bonus_spend_target, ct.bonus_window_months, ct.bonus_deadline,
+             ct.bonus_manual_spend, ct.bonus_label, ct.bonus_value, ct.bonus_earned,
+             ct.inactivity_threshold_days, ct.mute_inactivity_alert, ct.perks_json, ct.notes,
+             ct.created_at, ct.updated_at
+      FROM card_trackers ct
+      LEFT JOIN accounts a ON a.id = ct.account_id
     `),
   ]);
 
@@ -553,6 +592,43 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
       createdAt: Number(r.created_at),
       updatedAt: Number(r.updated_at),
     })),
+    cardTrackers: cardTrackersRes.rows.map((r) => ({
+      id: String(r.id),
+      accountId: r.account_id ? String(r.account_id) : null,
+      plaidAccountId: r.plaid_account_id ? String(r.plaid_account_id) : null,
+      cardName: String(r.card_name),
+      issuer: r.issuer ? String(r.issuer) : null,
+      mask: r.mask ? String(r.mask) : null,
+      status: String(r.status || "active"),
+      openedDate: r.opened_date ? String(r.opened_date) : null,
+      canceledDate: r.canceled_date ? String(r.canceled_date) : null,
+      bonusReceivedDate: r.bonus_received_date ? String(r.bonus_received_date) : null,
+      renewalDate: r.renewal_date ? String(r.renewal_date) : null,
+      annualFee: Number(r.annual_fee) || 0,
+      bonusSpendTarget:
+        r.bonus_spend_target !== null && r.bonus_spend_target !== undefined
+          ? Number(r.bonus_spend_target)
+          : null,
+      bonusWindowMonths:
+        r.bonus_window_months !== null && r.bonus_window_months !== undefined
+          ? Number(r.bonus_window_months)
+          : null,
+      bonusDeadline: r.bonus_deadline ? String(r.bonus_deadline) : null,
+      bonusManualSpend: Number(r.bonus_manual_spend) || 0,
+      bonusLabel: r.bonus_label ? String(r.bonus_label) : null,
+      bonusValue:
+        r.bonus_value !== null && r.bonus_value !== undefined ? Number(r.bonus_value) : null,
+      bonusEarned: Number(r.bonus_earned) === 1,
+      inactivityThresholdDays:
+        r.inactivity_threshold_days !== null && r.inactivity_threshold_days !== undefined
+          ? Number(r.inactivity_threshold_days)
+          : 90,
+      muteInactivityAlert: Number(r.mute_inactivity_alert) === 1,
+      perksJson: r.perks_json ? String(r.perks_json) : null,
+      notes: r.notes ? String(r.notes) : null,
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+    })),
     goals: goalsRes.rows.map((r) => ({
       id: String(r.id),
       name: String(r.name),
@@ -696,6 +772,7 @@ export async function restoreCentlyBackup(
     budgets: 0,
     allocationOverrides: 0,
     plannedEvents: 0,
+    cardTrackers: 0,
     categoryRules: 0,
     customCategories: 0,
     manualAssets: 0,
@@ -998,6 +1075,87 @@ export async function restoreCentlyBackup(
       ],
     });
     counts.plannedEvents = (counts.plannedEvents ?? 0) + 1;
+  }
+
+  for (const ct of data.cardTrackers ?? []) {
+    if (!ct?.id || !ct?.cardName) continue;
+    const validLinkedAcc =
+      ct.accountId && validAccIds.has(ct.accountId)
+        ? ct.accountId
+        : ct.plaidAccountId
+          ? accByPlaidId.get(ct.plaidAccountId) ?? null
+          : null;
+    const status =
+      ct.status === "bonus_earned" || ct.status === "keep" || ct.status === "canceled"
+        ? ct.status
+        : "active";
+    stmts.push({
+      sql: `
+        INSERT INTO card_trackers (
+          id, account_id, card_name, issuer, mask, status, opened_date, canceled_date,
+          bonus_received_date, renewal_date, annual_fee, bonus_spend_target, bonus_window_months,
+          bonus_deadline, bonus_manual_spend, bonus_label, bonus_value, bonus_earned,
+          inactivity_threshold_days, mute_inactivity_alert, perks_json, notes, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          account_id = excluded.account_id,
+          card_name = excluded.card_name,
+          issuer = excluded.issuer,
+          mask = excluded.mask,
+          status = excluded.status,
+          opened_date = excluded.opened_date,
+          canceled_date = excluded.canceled_date,
+          bonus_received_date = excluded.bonus_received_date,
+          renewal_date = excluded.renewal_date,
+          annual_fee = excluded.annual_fee,
+          bonus_spend_target = excluded.bonus_spend_target,
+          bonus_window_months = excluded.bonus_window_months,
+          bonus_deadline = excluded.bonus_deadline,
+          bonus_manual_spend = excluded.bonus_manual_spend,
+          bonus_label = excluded.bonus_label,
+          bonus_value = excluded.bonus_value,
+          bonus_earned = excluded.bonus_earned,
+          inactivity_threshold_days = excluded.inactivity_threshold_days,
+          mute_inactivity_alert = excluded.mute_inactivity_alert,
+          perks_json = excluded.perks_json,
+          notes = excluded.notes,
+          updated_at = excluded.updated_at
+      `,
+      args: [
+        String(ct.id),
+        validLinkedAcc,
+        String(ct.cardName),
+        ct.issuer ?? null,
+        ct.mask ?? null,
+        status,
+        ct.openedDate ?? null,
+        ct.canceledDate ?? null,
+        ct.bonusReceivedDate ?? null,
+        ct.renewalDate ?? null,
+        Number(ct.annualFee) || 0,
+        ct.bonusSpendTarget !== null && ct.bonusSpendTarget !== undefined
+          ? Number(ct.bonusSpendTarget)
+          : null,
+        ct.bonusWindowMonths !== null && ct.bonusWindowMonths !== undefined
+          ? Math.max(1, Math.round(Number(ct.bonusWindowMonths)))
+          : null,
+        ct.bonusDeadline ?? null,
+        Number(ct.bonusManualSpend) || 0,
+        ct.bonusLabel ?? null,
+        ct.bonusValue !== null && ct.bonusValue !== undefined ? Number(ct.bonusValue) : null,
+        ct.bonusEarned ? 1 : 0,
+        Number.isFinite(Number(ct.inactivityThresholdDays))
+          ? Math.max(15, Math.round(Number(ct.inactivityThresholdDays)))
+          : 90,
+        ct.muteInactivityAlert ? 1 : 0,
+        ct.perksJson ?? null,
+        ct.notes ?? null,
+        Number(ct.createdAt) || now,
+        Number(ct.updatedAt) || now,
+      ],
+    });
+    counts.cardTrackers = (counts.cardTrackers ?? 0) + 1;
   }
 
   const ensureVirtualItem = (isCsv: boolean): string => {
