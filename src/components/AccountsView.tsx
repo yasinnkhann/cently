@@ -1513,10 +1513,10 @@ export default function AccountsView({
               </div>
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Credit Health &amp; Statement Coverage
+                  Credit Health &amp; Utilization
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Target &lt;10% utilization for peak credit score, plus checking coverage for autopay statements
+                  Target &lt;10% utilization for peak credit score
                 </p>
               </div>
             </div>
@@ -1539,17 +1539,14 @@ export default function AccountsView({
                 </div>
               ) : null}
 
-              <div
-                className={`px-3 py-1.5 rounded-xl border text-xs font-sans ${
-                  creditHealth.statementShortfall > 0
-                    ? "bg-amber-50 border-amber-200 text-amber-800"
-                    : "bg-emerald-50 border-emerald-200 text-emerald-700"
-                }`}
-              >
-                {creditHealth.statementShortfall > 0
-                  ? `Checking ${formatCurrency(creditHealth.statementShortfall, { decimals: 0 })} short of statements`
-                  : `✓ Checking covers ${formatCurrency(creditHealth.totalStatementsDue, { decimals: 0 })} statements`}
-              </div>
+              {creditHealth.totalStatementsDue > 0 ? (
+                <div className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 text-xs font-sans">
+                  Statements due:{" "}
+                  <span className="font-mono font-semibold text-slate-900">
+                    {formatCurrency(creditHealth.totalStatementsDue, { decimals: 0 })}
+                  </span>
+                </div>
+              ) : null}
             </div>
           </div>
 

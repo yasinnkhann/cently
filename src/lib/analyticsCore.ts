@@ -2899,7 +2899,7 @@ export function findPriorMatchingCards(
 }
 
 /**
- * Pure calculation engine for Travel Card Perks & Tracker:
+ * Pure calculation engine for Card Perks & Tracker:
  * - Auto-tracks eligible sign-up bonus spend from synced transactions (net of refunds, excl. fees/transfers)
  * - Tracks inactivity days from last qualifying purchase
  * - Computes 1-year renewal countdowns & lifetime perks value across monthly/quarterly/annual/one-time periods

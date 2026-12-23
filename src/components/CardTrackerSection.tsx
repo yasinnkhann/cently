@@ -405,7 +405,7 @@ export default function CardTrackerSection({
           <div>
             <h3 className="text-sm font-semibold text-slate-900">Card Perks &amp; Tracker</h3>
             <p className="text-[11px] text-slate-500">
-              Track travel bonuses, perks used, inactivity warnings, renewal dates &amp; canceled-card history
+              Track card bonuses, perks used, inactivity warnings, renewal dates &amp; canceled-card history
             </p>
           </div>
         </div>
@@ -503,7 +503,7 @@ export default function CardTrackerSection({
       {cards.length === 0 ? (
         <div className="py-7 px-4 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl space-y-1.5">
           <CreditCard className="w-6 h-6 text-slate-400 mx-auto" />
-          <p className="font-semibold text-slate-800">No travel cards tracked yet</p>
+          <p className="font-semibold text-slate-800">No cards tracked yet</p>
           <p>
             Add your active cards (or past canceled cards!) to track sign-up bonus spend, perks used, inactivity warnings, and when you last earned each card&apos;s bonus.
           </p>
@@ -1137,14 +1137,14 @@ export default function CardTrackerSection({
             {/* Perks & Credits Builder */}
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-700">
-                Travel Perks &amp; Credits Checklist
+                Perks &amp; Credits Checklist
               </div>
               <div className="flex flex-wrap gap-2">
                 <input
                   type="text"
                   value={newPerkLabel}
                   onChange={(e) => setNewPerkLabel(e.target.value)}
-                  placeholder="e.g. Travel Credit, Global Entry"
+                  placeholder="e.g. Statement Credit, Dining Credit, Lounge"
                   className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 outline-none"
                 />
                 <input
