@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import {
   AlertTriangle,
   ArrowDownLeft,
+  ArrowLeft,
   ArrowUpRight,
   BarChart3,
   Bell,
@@ -88,6 +89,49 @@ const AccountsView = dynamic(() => import("@/components/AccountsView"), {
 });
 
 type TabId = "overview" | "transactions" | "recurring" | "budgets" | "goals" | "reports" | "accounts";
+type AccountsSectionId = "balances" | "investments" | "credit_debt";
+
+interface NavTxJumpSnapshot {
+  category?: CategoryName | "ALL";
+  accountId?: string | "ALL";
+  tag?: string | "ALL";
+  search?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  scope?: "month" | "all";
+  openTxId?: string | null;
+  openReview?: boolean;
+}
+
+interface CentlyNavSnapshot {
+  tab: TabId;
+  month: string;
+  section?: AccountsSectionId;
+  txJump?: NavTxJumpSnapshot;
+}
+
+const TAB_LABELS: Record<TabId, string> = {
+  overview: "Overview",
+  transactions: "Transactions",
+  recurring: "Recurring & Bills",
+  budgets: "Budgets",
+  goals: "Goals",
+  reports: "Reports",
+  accounts: "Accounts",
+};
+
+const SECTION_LABELS: Record<AccountsSectionId, string> = {
+  balances: "Balances",
+  investments: "Investments",
+  credit_debt: "Credit & Debt",
+};
+
+function formatNavSnapshotLabel(snap: CentlyNavSnapshot): string {
+  if (snap.tab === "accounts" && snap.section && snap.section !== "balances") {
+    return `Accounts (${SECTION_LABELS[snap.section]})`;
+  }
+  return TAB_LABELS[snap.tab];
+}
 
 interface ToastMsg {
   id: number;
@@ -104,7 +148,9 @@ export default function CentlyApp({
 }) {
   const [data, setData] = useState<DashboardPayload>(initialData);
   const [activeTab, setActiveTab] = useState<TabId>("overview");
+  const [accountsSection, setAccountsSection] = useState<AccountsSectionId>("balances");
   const [selectedMonth, setSelectedMonth] = useState<string>(initialData.selectedMonth);
+  const [backStack, setBackStack] = useState<CentlyNavSnapshot[]>([]);
   const [txCategoryJump, setTxCategoryJump] = useState<CategoryName | "ALL">("ALL");
   const [txAccountJump, setTxAccountJump] = useState<string | "ALL">("ALL");
   const [txTagJump, setTxTagJump] = useState<string | "ALL">("ALL");
@@ -300,32 +346,185 @@ export default function CentlyApp({
     []
   );
 
-  // Hydrate initial tab & month from URL query params once, then keep URL synced without overwriting first
+  // Hydrate initial tab, section & month from URL query params once, and listen for browser Back/Forward
+  const buildNavUrl = useCallback((snap: CentlyNavSnapshot): string => {
+    const url = new URL(window.location.href);
+    if (snap.tab === "overview") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", snap.tab);
+    if (snap.tab === "accounts" && snap.section && snap.section !== "balances") {
+      url.searchParams.set("section", snap.section);
+    } else {
+      url.searchParams.delete("section");
+    }
+    if (snap.month) url.searchParams.set("month", snap.month);
+    return url.pathname + url.search + url.hash;
+  }, []);
+
+  const currentNavSnapshotRef = useRef<CentlyNavSnapshot>({
+    tab: "overview",
+    month: initialData.selectedMonth,
+    section: "balances",
+  });
+  const navCursorRef = useRef(0);
+  const backStackRef = useRef<CentlyNavSnapshot[]>([]);
+  backStackRef.current = backStack;
+
+  const applyNavSnapshot = useCallback(
+    (snap: CentlyNavSnapshot, opts?: { updateMonth?: boolean }) => {
+      currentNavSnapshotRef.current = snap;
+      setActiveTab(snap.tab);
+      setAccountsSection(snap.section ?? "balances");
+      if (snap.txJump) {
+        setTxCategoryJump(snap.txJump.category ?? "ALL");
+        setTxAccountJump(snap.txJump.accountId ?? "ALL");
+        setTxTagJump(snap.txJump.tag ?? "ALL");
+        setTxSearchJump(snap.txJump.search ?? "");
+        setTxDateFromJump(snap.txJump.dateFrom ?? "");
+        setTxDateToJump(snap.txJump.dateTo ?? "");
+        setTxScopeJump(snap.txJump.scope);
+        setTxEditIdJump(snap.txJump.openTxId ?? null);
+        setTxReviewJump(Boolean(snap.txJump.openReview));
+        setTxJumpSeq((s) => s + 1);
+      } else {
+        setTxCategoryJump("ALL");
+        setTxAccountJump("ALL");
+        setTxTagJump("ALL");
+        setTxSearchJump("");
+        setTxDateFromJump("");
+        setTxDateToJump("");
+        setTxScopeJump(undefined);
+        setTxEditIdJump(null);
+        setTxReviewJump(false);
+      }
+      setBudgetInspectJump(null);
+      setRecurringHighlightKey(null);
+      if (opts?.updateMonth && snap.month && /^\d{4}-\d{2}$/.test(snap.month)) {
+        handleSelectMonth(snap.month);
+      }
+    },
+    [handleSelectMonth]
+  );
+
+  const pushNavHistory = useCallback(
+    (nextSnap: CentlyNavSnapshot) => {
+      const prev = currentNavSnapshotRef.current;
+      const sameView =
+        prev.tab === nextSnap.tab &&
+        (prev.section ?? "balances") === (nextSnap.section ?? "balances") &&
+        JSON.stringify(prev.txJump ?? null) === JSON.stringify(nextSnap.txJump ?? null);
+      if (sameView) return;
+
+      setBackStack((stack) => [...stack.slice(-29), prev]);
+      currentNavSnapshotRef.current = nextSnap;
+      const nextIdx = navCursorRef.current + 1;
+      navCursorRef.current = nextIdx;
+      try {
+        window.history.pushState(
+          { centlyNav: nextSnap, centlyNavIdx: nextIdx },
+          "",
+          buildNavUrl(nextSnap)
+        );
+      } catch {
+        // Ignore history errors
+      }
+    },
+    [buildNavUrl]
+  );
+
   useEffect(() => {
     try {
       if (!urlHydratedRef.current) {
         urlHydratedRef.current = true;
         const sp = new URLSearchParams(window.location.search);
         const tabParam = sp.get("tab") as TabId | null;
+        const secParam = sp.get("section") as AccountsSectionId | null;
         const monthParam = sp.get("month");
-        if (tabParam && validTabs.has(tabParam) && tabParam !== activeTab) {
-          setActiveTab(tabParam);
-        }
-        if (monthParam && /^\d{4}-\d{2}$/.test(monthParam) && monthParam !== initialData.selectedMonth) {
-          handleSelectMonth(monthParam);
-        }
-        return;
+        const initTab = tabParam && validTabs.has(tabParam) ? tabParam : "overview";
+        const initSec: AccountsSectionId =
+          secParam === "investments" || secParam === "credit_debt" ? secParam : "balances";
+        const initMonth =
+          monthParam && /^\d{4}-\d{2}$/.test(monthParam)
+            ? monthParam
+            : initialData.selectedMonth;
+        const initSnap: CentlyNavSnapshot = {
+          tab: initTab,
+          section: initSec,
+          month: initMonth,
+        };
+        applyNavSnapshot(initSnap, {
+          updateMonth: initMonth !== initialData.selectedMonth,
+        });
+        window.history.replaceState(
+          { centlyNav: initSnap, centlyNavIdx: 0 },
+          "",
+          buildNavUrl(initSnap)
+        );
       }
-      const url = new URL(window.location.href);
-      if (activeTab === "overview") url.searchParams.delete("tab");
-      else url.searchParams.set("tab", activeTab);
-      if (activeTab !== "accounts") url.searchParams.delete("section");
-      if (selectedMonth) url.searchParams.set("month", selectedMonth);
-      window.history.replaceState({}, "", url.pathname + url.search + url.hash);
     } catch {
       // Ignore URL/history errors
     }
-  }, [activeTab, selectedMonth, validTabs, initialData.selectedMonth, handleSelectMonth]);
+
+    const onPopState = (e: PopStateEvent) => {
+      try {
+        const stateObj = e.state as
+          | { centlyNav?: CentlyNavSnapshot; centlyNavIdx?: number }
+          | null;
+        const sp = new URLSearchParams(window.location.search);
+        const urlTab = sp.get("tab") as TabId | null;
+        const urlSec = sp.get("section") as AccountsSectionId | null;
+        const urlMonth = sp.get("month");
+        const fallbackSnap: CentlyNavSnapshot = {
+          tab: urlTab && validTabs.has(urlTab) ? urlTab : "overview",
+          section:
+            urlSec === "investments" || urlSec === "credit_debt" ? urlSec : "balances",
+          month:
+            urlMonth && /^\d{4}-\d{2}$/.test(urlMonth)
+              ? urlMonth
+              : currentNavSnapshotRef.current.month,
+        };
+        const targetSnap = stateObj?.centlyNav ?? fallbackSnap;
+        const targetIdx =
+          typeof stateObj?.centlyNavIdx === "number" ? stateObj.centlyNavIdx : 0;
+
+        if (targetIdx < navCursorRef.current) {
+          const stepsBack = navCursorRef.current - targetIdx;
+          setBackStack((stack) => stack.slice(0, Math.max(0, stack.length - stepsBack)));
+        } else if (targetIdx > navCursorRef.current) {
+          const prev = currentNavSnapshotRef.current;
+          setBackStack((stack) => [...stack.slice(-29), prev]);
+        }
+        navCursorRef.current = targetIdx;
+        applyNavSnapshot(targetSnap, { updateMonth: false });
+      } catch {
+        // Ignore popstate errors
+      }
+    };
+
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [validTabs, initialData.selectedMonth, applyNavSnapshot, buildNavUrl]);
+
+  // Keep current URL's ?month= synced in-place without overwriting tab history
+  useEffect(() => {
+    if (!urlHydratedRef.current) return;
+    currentNavSnapshotRef.current = {
+      ...currentNavSnapshotRef.current,
+      month: selectedMonth,
+    };
+    try {
+      const nextUrl = buildNavUrl(currentNavSnapshotRef.current);
+      window.history.replaceState(
+        {
+          centlyNav: currentNavSnapshotRef.current,
+          centlyNavIdx: navCursorRef.current,
+        },
+        "",
+        nextUrl
+      );
+    } catch {
+      // Ignore history errors
+    }
+  }, [selectedMonth, buildNavUrl]);
 
   const monthIdx = data.availableMonths.indexOf(data.selectedMonth);
   const canGoPrevMonth = monthIdx !== -1 && monthIdx < data.availableMonths.length - 1;
@@ -400,25 +599,48 @@ export default function CentlyApp({
     setAskOpen(true);
   }, []);
 
-  const navigateTab = useCallback((nextTab: TabId) => {
-    if (nextTab !== "transactions") {
-      setTxCategoryJump("ALL");
-      setTxTagJump("ALL");
-      setTxSearchJump("");
-      setTxDateFromJump("");
-      setTxDateToJump("");
-      setTxScopeJump(undefined);
-      setTxEditIdJump(null);
-      setTxReviewJump(false);
-    }
-    if (nextTab !== "budgets") {
-      setBudgetInspectJump(null);
-    }
-    if (nextTab !== "recurring") {
-      setRecurringHighlightKey(null);
-    }
-    setActiveTab(nextTab);
-  }, []);
+  const navigateTab = useCallback(
+    (nextTab: TabId) => {
+      if (nextTab !== "transactions") {
+        setTxCategoryJump("ALL");
+        setTxAccountJump("ALL");
+        setTxTagJump("ALL");
+        setTxSearchJump("");
+        setTxDateFromJump("");
+        setTxDateToJump("");
+        setTxScopeJump(undefined);
+        setTxEditIdJump(null);
+        setTxReviewJump(false);
+      }
+      if (nextTab !== "budgets") {
+        setBudgetInspectJump(null);
+      }
+      if (nextTab !== "recurring") {
+        setRecurringHighlightKey(null);
+      }
+      const nextSec: AccountsSectionId =
+        nextTab === "accounts" ? accountsSection : "balances";
+      pushNavHistory({
+        tab: nextTab,
+        month: selectedMonth,
+        section: nextSec,
+      });
+      setActiveTab(nextTab);
+    },
+    [accountsSection, selectedMonth, pushNavHistory]
+  );
+
+  const handleAccountsSectionChange = useCallback(
+    (nextSec: AccountsSectionId) => {
+      setAccountsSection(nextSec);
+      pushNavHistory({
+        tab: "accounts",
+        month: selectedMonth,
+        section: nextSec,
+      });
+    },
+    [selectedMonth, pushNavHistory]
+  );
 
   const jumpToTransactions = useCallback(
     (opts?: {
@@ -432,22 +654,53 @@ export default function CentlyApp({
       openTxId?: string | null;
       openReview?: boolean;
     }) => {
-      setTxCategoryJump(opts?.category ?? "ALL");
-      setTxAccountJump(opts?.accountId ?? "ALL");
-      setTxTagJump(opts?.tag ?? "ALL");
-      setTxSearchJump(opts?.search ?? "");
-      setTxDateFromJump(opts?.dateFrom ?? "");
-      setTxDateToJump(opts?.dateTo ?? "");
-      setTxScopeJump(opts?.scope);
-      setTxEditIdJump(opts?.openTxId ?? null);
-      setTxReviewJump(Boolean(opts?.openReview));
+      const txJump: NavTxJumpSnapshot = {
+        category: opts?.category ?? "ALL",
+        accountId: opts?.accountId ?? "ALL",
+        tag: opts?.tag ?? "ALL",
+        search: opts?.search ?? "",
+        dateFrom: opts?.dateFrom ?? "",
+        dateTo: opts?.dateTo ?? "",
+        scope: opts?.scope,
+        openTxId: opts?.openTxId ?? null,
+        openReview: Boolean(opts?.openReview),
+      };
+      setTxCategoryJump(txJump.category ?? "ALL");
+      setTxAccountJump(txJump.accountId ?? "ALL");
+      setTxTagJump(txJump.tag ?? "ALL");
+      setTxSearchJump(txJump.search ?? "");
+      setTxDateFromJump(txJump.dateFrom ?? "");
+      setTxDateToJump(txJump.dateTo ?? "");
+      setTxScopeJump(txJump.scope);
+      setTxEditIdJump(txJump.openTxId ?? null);
+      setTxReviewJump(Boolean(txJump.openReview));
       setTxJumpSeq((s) => s + 1);
       setBudgetInspectJump(null);
       setRecurringHighlightKey(null);
+      pushNavHistory({
+        tab: "transactions",
+        month: selectedMonth,
+        txJump,
+      });
       setActiveTab("transactions");
     },
-    []
+    [selectedMonth, pushNavHistory]
   );
+
+  const handleGoBack = useCallback(() => {
+    if (backStackRef.current.length === 0) return;
+    if (navCursorRef.current > 0) {
+      try {
+        window.history.back();
+        return;
+      } catch {
+        // Fallback to local stack pop
+      }
+    }
+    const prev = backStackRef.current[backStackRef.current.length - 1];
+    setBackStack((stack) => stack.slice(0, -1));
+    applyNavSnapshot(prev, { updateMonth: false });
+  }, [applyNavSnapshot]);
 
   const handleLockApp = async () => {
     try {
@@ -762,8 +1015,20 @@ export default function CentlyApp({
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Action Bar */}
         <header className="sticky top-0 z-20 px-4 sm:px-6 py-3 bg-white/90 backdrop-blur-md border-b border-slate-200/90 flex items-center justify-between gap-3">
-          {/* Month Switcher */}
+          {/* Back Button + Month Switcher */}
           <div className="flex items-center gap-2 shrink-0">
+            {backStack.length > 0 ? (
+              <button
+                type="button"
+                onClick={handleGoBack}
+                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-white hover:bg-slate-50 shadow-xs border border-slate-200 text-slate-700 hover:text-slate-900 text-xs font-medium cursor-pointer transition-colors"
+                title={`Back to ${formatNavSnapshotLabel(backStack[backStack.length - 1])}`}
+                aria-label={`Back to ${formatNavSnapshotLabel(backStack[backStack.length - 1])}`}
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Back</span>
+              </button>
+            ) : null}
             <div className="inline-flex items-center rounded-xl bg-white shadow-xs border border-slate-200 p-1">
               <button
                 type="button"
@@ -1897,6 +2162,8 @@ export default function CentlyApp({
               cardTrackers={data.cardTrackers}
               goals={data.goals}
               recurringExpenses={data.recurringExpenses}
+              section={accountsSection}
+              onSectionChange={handleAccountsSectionChange}
               onOpenSettings={() => setSettingsOpen(true)}
               onInspectAccount={(accountId) => {
                 jumpToTransactions({ accountId, scope: "all" });

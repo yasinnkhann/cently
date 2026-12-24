@@ -81,6 +81,8 @@ interface AccountsViewProps {
   cardTrackers?: CardTrackersSummary;
   goals?: FinancialGoalRecord[];
   recurringExpenses?: RecurringStream[];
+  section?: "balances" | "investments" | "credit_debt";
+  onSectionChange?: (sec: "balances" | "investments" | "credit_debt") => void;
   onOpenSettings?: () => void;
   onInspectAccount?: (accountId: string) => void;
   onRefresh: () => Promise<void>;
@@ -132,6 +134,8 @@ export default function AccountsView({
   cardTrackers,
   goals = [],
   recurringExpenses = [],
+  section,
+  onSectionChange,
   onOpenSettings,
   onInspectAccount,
   onRefresh,
@@ -139,9 +143,10 @@ export default function AccountsView({
 }: AccountsViewProps) {
   const { formatMoney: formatCurrency } = useMoney();
   const confirm = useConfirm();
-  const [activeSection, setActiveSection] = useState<"balances" | "investments" | "credit_debt">(
+  const [localSection, setLocalSection] = useState<"balances" | "investments" | "credit_debt">(
     "balances"
   );
+  const activeSection = section ?? localSection;
   const [syncingItemId, setSyncingItemId] = useState<string | null>(null);
   const [syncingAllBanks, setSyncingAllBanks] = useState(false);
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
@@ -203,13 +208,15 @@ export default function AccountsView({
   const [payoffStrategy, setPayoffStrategy] = useState<"avalanche" | "snowball">("avalanche");
   const [extraMonthlyStr, setExtraMonthlyStr] = useState("250");
 
-  // Hydrate sub-tab from URL & saved extra debt payment from localStorage
+  // Hydrate sub-tab from URL (uncontrolled fallback) & saved extra debt payment from localStorage
   useEffect(() => {
     try {
-      const sp = new URLSearchParams(window.location.search);
-      const sec = sp.get("section");
-      if (sec === "balances" || sec === "investments" || sec === "credit_debt") {
-        setActiveSection(sec);
+      if (!section) {
+        const sp = new URLSearchParams(window.location.search);
+        const sec = sp.get("section");
+        if (sec === "balances" || sec === "investments" || sec === "credit_debt") {
+          setLocalSection(sec);
+        }
       }
       const savedExtra = localStorage.getItem("cently_debt_extra_monthly");
       if (savedExtra !== null && /^\d+(\.\d+)?$/.test(savedExtra)) {
@@ -218,15 +225,19 @@ export default function AccountsView({
     } catch {
       // Ignore storage/URL errors
     }
-  }, []);
+  }, [section]);
 
   const handleSelectSection = (sec: "balances" | "investments" | "credit_debt") => {
-    setActiveSection(sec);
+    if (onSectionChange) {
+      onSectionChange(sec);
+      return;
+    }
+    setLocalSection(sec);
     try {
       const url = new URL(window.location.href);
       if (sec === "balances") url.searchParams.delete("section");
       else url.searchParams.set("section", sec);
-      window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+      window.history.pushState({}, "", url.pathname + url.search + url.hash);
     } catch {
       // Ignore URL errors
     }
