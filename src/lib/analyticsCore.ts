@@ -5,6 +5,7 @@ import {
   type AccountRecord,
   type AllocationOverrideRecord,
   type AnnualReportSummary,
+  type ApyMonitorStatus,
   type AssetClassSlice,
   type BudgetBucket,
   type BudgetRecord,
@@ -1259,10 +1260,261 @@ export function computeEmergencyRunway(input: {
   };
 }
 
+const BANK_INTEREST_EXCLUDE_RX =
+  /\b(bonus|rebate|cashback|reward|micro|verify|acctverify|trial|adjustment|fee\s*refund|refund)\b/i;
+const BANK_INTEREST_NAME_RX =
+  /\b(?:interest(?:\s+(?:paid|earned|payment|credit|deposit|income))?|(?:paid|earned|credit|monthly|savings|checking|bank|hysa)\s+interest|int(?:erest)?\s*cr(?:edit)?)\b/i;
+
+export function isBankInterestTransaction(tx: TransactionRecord): boolean {
+  if (
+    tx.amount >= 0 ||
+    tx.pending ||
+    tx.isExcluded ||
+    tx.isTransfer ||
+    tx.category === "Transfer" ||
+    Boolean(tx.offsetCategory)
+  ) {
+    return false;
+  }
+  const text = `${tx.merchantName ?? ""} ${tx.name}`.trim();
+  if (BANK_INTEREST_EXCLUDE_RX.test(text)) return false;
+  const detailed = (tx.plaidDetailedCategory ?? "").toUpperCase();
+  return detailed.includes("INTEREST") || BANK_INTEREST_NAME_RX.test(text);
+}
+
+function isoToUtcMs(iso: string): number {
+  const [y, m, d] = iso.split("-").map(Number);
+  return Date.UTC(y || 1970, (m || 1) - 1, d || 1);
+}
+
+function utcMsToIso(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function daysBetweenIso(startIso: string, endIso: string): number {
+  return Math.round((isoToUtcMs(endIso) - isoToUtcMs(startIso)) / 86_400_000);
+}
+
+function lastDayOfMonthIso(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  const last = new Date(Date.UTC(y || 1970, m || 1, 0));
+  return last.toISOString().slice(0, 10);
+}
+
+function inferInterestMonth(dateIso: string): string | null {
+  const day = Number(dateIso.slice(8, 10));
+  if (day <= 5) return getPreviousMonthKey(dateIso.slice(0, 7));
+  if (day >= 25) return dateIso.slice(0, 7);
+  return null;
+}
+
+function computeAccountImpliedApy(
+  acc: AccountRecord,
+  accTxsAll: TransactionRecord[],
+  todayIso: string
+): {
+  impliedApy: number | null;
+  lastInterestAmount: number | null;
+  lastInterestDate: string | null;
+  lastInterestMonth: string | null;
+  apyDelta: number | null;
+  apyStatus: ApyMonitorStatus;
+  interestEarnedYtd: number;
+} {
+  const apy =
+    acc.apy !== undefined && acc.apy !== null && Number.isFinite(acc.apy) ? acc.apy : null;
+  const isMonitoredRate = apy !== null && apy >= 0.5;
+  const currentYearPrefix = `${todayIso.slice(0, 4)}-`;
+
+  const postedTxs = accTxsAll.filter((t) => !t.pending);
+  const interestTxs = postedTxs
+    .filter(isBankInterestTransaction)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const interestEarnedYtd = Number(
+    interestTxs
+      .filter((t) => t.date.startsWith(currentYearPrefix))
+      .reduce((s, t) => s + Math.abs(t.amount), 0)
+      .toFixed(2)
+  );
+
+  if (interestTxs.length === 0) {
+    return {
+      impliedApy: null,
+      lastInterestAmount: null,
+      lastInterestDate: null,
+      lastInterestMonth: null,
+      apyDelta: null,
+      apyStatus: isMonitoredRate && acc.currentBalance >= 500 ? "pending_payout" : "untracked",
+      interestEarnedYtd,
+    };
+  }
+
+  // Group interest credits by attributed calendar month (or exact date for mid-month cycles)
+  const groups: Array<{
+    key: string;
+    attributedMonth: string | null;
+    latestDate: string;
+    totalInterest: number;
+    txs: TransactionRecord[];
+  }> = [];
+  const groupByKey = new Map<string, (typeof groups)[number]>();
+
+  for (const tx of interestTxs) {
+    const attributedMonth = inferInterestMonth(tx.date);
+    const key = attributedMonth ?? tx.date;
+    let grp = groupByKey.get(key);
+    if (!grp) {
+      grp = {
+        key,
+        attributedMonth,
+        latestDate: tx.date,
+        totalInterest: 0,
+        txs: [],
+      };
+      groupByKey.set(key, grp);
+      groups.push(grp);
+    }
+    if (tx.date > grp.latestDate) grp.latestDate = tx.date;
+    grp.totalInterest += Math.abs(tx.amount);
+    grp.txs.push(tx);
+  }
+
+  const latestGroup = groups[groups.length - 1];
+  const prevGroup = groups.length >= 2 ? groups[groups.length - 2] : null;
+  const lastInterestAmount = Number(latestGroup.totalInterest.toFixed(2));
+  const lastInterestDate = latestGroup.latestDate;
+  const lastInterestMonth = latestGroup.attributedMonth ?? latestDateMonthFallback(lastInterestDate);
+
+  function latestDateMonthFallback(dateIso: string): string {
+    return dateIso.slice(0, 7);
+  }
+
+  let windowStart: string | null = null;
+  let windowEnd: string | null = null;
+
+  if (latestGroup.attributedMonth) {
+    windowStart = `${latestGroup.attributedMonth}-01`;
+    windowEnd = lastDayOfMonthIso(latestGroup.attributedMonth);
+  } else if (prevGroup) {
+    const cycleDays = daysBetweenIso(prevGroup.latestDate, latestGroup.latestDate);
+    if (cycleDays >= 20 && cycleDays <= 45) {
+      windowStart = utcMsToIso(isoToUtcMs(prevGroup.latestDate) + 86_400_000);
+      windowEnd = latestGroup.latestDate;
+    }
+  }
+
+  if (!windowStart || !windowEnd || windowStart > windowEnd) {
+    return {
+      impliedApy: null,
+      lastInterestAmount,
+      lastInterestDate,
+      lastInterestMonth,
+      apyDelta: null,
+      apyStatus: isMonitoredRate && acc.currentBalance >= 500 ? "pending_payout" : "untracked",
+      interestEarnedYtd,
+    };
+  }
+
+  const dayDeltaMap = new Map<string, number>();
+  let latestTxDate = todayIso;
+  for (const tx of postedTxs) {
+    dayDeltaMap.set(tx.date, (dayDeltaMap.get(tx.date) ?? 0) + tx.amount);
+    if (tx.date > latestTxDate) latestTxDate = tx.date;
+  }
+
+  const payoutOnDay = new Map<string, number>();
+  for (const tx of latestGroup.txs) {
+    payoutOnDay.set(tx.date, (payoutOnDay.get(tx.date) ?? 0) + Math.abs(tx.amount));
+  }
+
+  const walkStartDate = latestTxDate > windowEnd ? latestTxDate : windowEnd;
+  let cursorMs = isoToUtcMs(walkStartDate);
+  const windowStartMs = isoToUtcMs(windowStart);
+  const windowEndMs = isoToUtcMs(windowEnd);
+  let runningBalance = acc.currentBalance;
+  let dollarDays = 0;
+  let activeDays = 0;
+
+  while (cursorMs >= windowStartMs) {
+    const iso = utcMsToIso(cursorMs);
+    if (cursorMs <= windowEndMs) {
+      const prePayoutBal = Math.max(0, runningBalance - (payoutOnDay.get(iso) ?? 0));
+      dollarDays += prePayoutBal;
+      if (prePayoutBal > 0) activeDays += 1;
+    }
+    runningBalance += dayDeltaMap.get(iso) ?? 0;
+    cursorMs -= 86_400_000;
+  }
+
+  const avgActiveBalance = activeDays > 0 ? dollarDays / activeDays : 0;
+  let impliedApy: number | null = null;
+  if (dollarDays > 0 && activeDays >= 10 && avgActiveBalance >= 200) {
+    const nominalAnnualRate = (latestGroup.totalInterest / dollarDays) * 365;
+    const rawApy = (Math.pow(1 + nominalAnnualRate / 365, 365) - 1) * 100;
+    if (Number.isFinite(rawApy) && rawApy >= 0 && rawApy <= 50) {
+      impliedApy = Number(rawApy.toFixed(2));
+    }
+  }
+
+  if (!isMonitoredRate) {
+    return {
+      impliedApy,
+      lastInterestAmount,
+      lastInterestDate,
+      lastInterestMonth,
+      apyDelta: null,
+      apyStatus: "untracked",
+      interestEarnedYtd,
+    };
+  }
+
+  const apyDelta = impliedApy !== null ? Number((impliedApy - apy).toFixed(2)) : null;
+  const targetDailyNominal = 365 * (Math.pow(1 + apy / 100, 1 / 365) - 1);
+  const expectedInterest = dollarDays * (targetDailyNominal / 365);
+  const daysSincePayout = daysBetweenIso(lastInterestDate, todayIso);
+
+  const canEvaluateDip =
+    impliedApy !== null &&
+    activeDays >= 14 &&
+    avgActiveBalance >= 500 &&
+    Math.max(latestGroup.totalInterest, expectedInterest) >= 1.0 &&
+    daysSincePayout <= 60;
+
+  let apyStatus: ApyMonitorStatus = "pending_payout";
+  if (canEvaluateDip && impliedApy !== null) {
+    const dropPctPts = apy - impliedApy;
+    const relDrop = apy > 0 ? dropPctPts / apy : 0;
+    apyStatus = dropPctPts >= 0.35 && relDrop >= 0.1 ? "dipped" : "ok";
+  } else if (acc.currentBalance < 500) {
+    apyStatus = "untracked";
+  }
+
+  return {
+    impliedApy,
+    lastInterestAmount,
+    lastInterestDate,
+    lastInterestMonth,
+    apyDelta,
+    apyStatus,
+    interestEarnedYtd,
+  };
+}
+
 export function computeCashYieldSummary(
   accounts: AccountRecord[],
-  benchmarkApy = 4.2
+  benchmarkApy = 4.2,
+  options?: { transactions?: TransactionRecord[]; todayIso?: string }
 ): CashYieldSummary {
+  const todayIso = options?.todayIso ?? getLocalIsoDate();
+  const txByAcc = new Map<string, TransactionRecord[]>();
+  for (const tx of options?.transactions ?? []) {
+    if (!tx.accountId) continue;
+    const arr = txByAcc.get(tx.accountId);
+    if (arr) arr.push(tx);
+    else txByAcc.set(tx.accountId, [tx]);
+  }
+
   const depository = accounts.filter(
     (a) => !a.hidden && a.type === "depository" && a.currentBalance > 0
   );
@@ -1272,6 +1524,8 @@ export function computeCashYieldSummary(
   let projectedAnnualInterest = 0;
   let idleSavingsBalance = 0;
   let potentialExtraAnnualInterest = 0;
+  let totalInterestEarnedYtd = 0;
+  let dippedAccountCount = 0;
   const idleAccountNames: string[] = [];
 
   const items: CashYieldAccountItem[] = depository.map((acc) => {
@@ -1299,6 +1553,10 @@ export function computeCashYieldSummary(
       );
     }
 
+    const apyStats = computeAccountImpliedApy(acc, txByAcc.get(acc.id) ?? [], todayIso);
+    totalInterestEarnedYtd += apyStats.interestEarnedYtd;
+    if (apyStats.apyStatus === "dipped") dippedAccountCount += 1;
+
     return {
       accountId: acc.id,
       name: acc.name,
@@ -1308,6 +1566,7 @@ export function computeCashYieldSummary(
       annualInterest,
       potentialAnnualInterest,
       isIdleSavings,
+      ...apyStats,
     };
   });
 
@@ -1323,6 +1582,8 @@ export function computeCashYieldSummary(
     idleAccountNames,
     potentialExtraAnnualInterest: Number(potentialExtraAnnualInterest.toFixed(2)),
     benchmarkApy,
+    totalInterestEarnedYtd: Number(totalInterestEarnedYtd.toFixed(2)),
+    dippedAccountCount,
     accounts: items,
   };
 }
@@ -1470,6 +1731,26 @@ export function computeSmartAlerts(input: {
       detail: "Credit card balances, upcoming bills, and goal contributions exceed liquid cash.",
       targetTab: "accounts",
     });
+  }
+
+  if (input.cashYield) {
+    for (const cy of input.cashYield.accounts) {
+      if (cy.apyStatus !== "dipped" || cy.impliedApy === null || cy.apy === null) continue;
+      const drop = cy.apy - cy.impliedApy;
+      const periodLabel = cy.lastInterestMonth
+        ? formatMonthLabel(cy.lastInterestMonth).label
+        : cy.lastInterestDate ?? "latest payout";
+      alerts.push({
+        id: `apy-dip-${cy.accountId}`,
+        severity: drop >= 1.5 || cy.impliedApy < cy.apy * 0.6 ? "danger" : "warning",
+        kind: "apy_dip",
+        title: `${cy.name} APY dipped (~${cy.impliedApy.toFixed(2)}% vs ${cy.apy.toFixed(2)}%)`,
+        detail: `${periodLabel} interest of $${(cy.lastInterestAmount ?? 0).toFixed(
+          2
+        )} implies ~${cy.impliedApy.toFixed(2)}% APY. Review or update rate in Accounts.`,
+        targetTab: "accounts",
+      });
+    }
   }
 
   if (

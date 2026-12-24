@@ -409,6 +409,7 @@ export type AlertKind =
   | "large_tx"
   | "low_safe_to_spend"
   | "low_yield_cash"
+  | "apy_dip"
   | "uninvested_roth_cash"
   | "roth_limit"
   | "credit_util"
@@ -467,6 +468,8 @@ export interface ScheduleRunRecord {
   summary: ScheduleRunSummary | null;
 }
 
+export type ApyMonitorStatus = "dipped" | "ok" | "pending_payout" | "untracked";
+
 export interface CashYieldAccountItem {
   accountId: string;
   name: string;
@@ -476,6 +479,13 @@ export interface CashYieldAccountItem {
   annualInterest: number;
   potentialAnnualInterest: number;
   isIdleSavings: boolean;
+  impliedApy: number | null;
+  lastInterestAmount: number | null;
+  lastInterestDate: string | null;
+  lastInterestMonth: string | null;
+  apyDelta: number | null;
+  apyStatus: ApyMonitorStatus;
+  interestEarnedYtd: number;
 }
 
 export interface CashYieldSummary {
@@ -487,6 +497,8 @@ export interface CashYieldSummary {
   idleAccountNames: string[];
   potentialExtraAnnualInterest: number;
   benchmarkApy: number;
+  totalInterestEarnedYtd: number;
+  dippedAccountCount: number;
   accounts: CashYieldAccountItem[];
 }
 

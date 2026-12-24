@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowUpRight,
   Briefcase,
   Building2,
@@ -52,7 +53,11 @@ import { fetchJson } from "@/lib/http";
 import InvestmentRothSection from "@/components/InvestmentRothSection";
 import CardTrackerSection from "@/components/CardTrackerSection";
 import { NetWorthHistoryChart } from "@/components/Charts";
-import { classifyTaxBucket, computeLiquidCashSplit } from "@/lib/analyticsCore";
+import {
+  classifyTaxBucket,
+  computeLiquidCashSplit,
+  formatMonthLabel,
+} from "@/lib/analyticsCore";
 import { computeDebtPayoffPlan } from "@/lib/cashflowPlanner";
 import {
   formatAccountMaskSuffix,
@@ -155,6 +160,12 @@ export default function AccountsView({
   const [accNicknameInput, setAccNicknameInput] = useState("");
   const [accApyInput, setAccApyInput] = useState("");
   const [savingAccName, setSavingAccName] = useState(false);
+  const [applyingApyAccId, setApplyingApyAccId] = useState<string | null>(null);
+
+  const cashYieldByAcc = useMemo(
+    () => new Map((cashYield?.accounts ?? []).map((item) => [item.accountId, item])),
+    [cashYield]
+  );
 
   const liabilityByAcc = new Map(liabilities.map((l) => [l.accountId, l]));
   const [holdingsBucketFilter, setHoldingsBucketFilter] = useState<
@@ -552,6 +563,24 @@ export default function AccountsView({
       onNotify(err instanceof Error ? err.message : "Update failed", "error");
     } finally {
       setSavingAccName(false);
+    }
+  };
+
+  const handleQuickApplyApy = async (accountId: string, accountName: string, newApy: number) => {
+    setApplyingApyAccId(accountId);
+    try {
+      await fetchJson(`/api/accounts/${accountId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apy: Number(newApy.toFixed(2)) }),
+        fallbackError: "Failed to update APY",
+      });
+      await onRefresh();
+      onNotify(`Updated ${accountName} APY to ${newApy.toFixed(2)}%`, "success");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Update failed", "error");
+    } finally {
+      setApplyingApyAccId(null);
     }
   };
 
@@ -1022,6 +1051,7 @@ export default function AccountsView({
                       const isCredit = acc.type === "credit";
                       const isInvestment = acc.type === "investment";
                       const isLoan = acc.type === "loan";
+                      const yieldItem = cashYieldByAcc.get(acc.id);
                       const utilPct =
                         isCredit && acc.limitAmount && acc.limitAmount > 0
                           ? Math.min(100, (Math.abs(acc.currentBalance) / acc.limitAmount) * 100)
@@ -1157,14 +1187,33 @@ export default function AccountsView({
                                     </span>
                                   ) : null}
                                   {acc.type === "depository" && acc.apy !== null && acc.apy !== undefined ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => openRenameAccount(acc)}
-                                      className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono cursor-pointer hover:bg-emerald-100"
-                                      title="Edit APY"
-                                    >
-                                      {acc.apy.toFixed(2)}% APY (~{formatCurrency(acc.currentBalance * (acc.apy / 100), { decimals: 0 })}/yr)
-                                    </button>
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => openRenameAccount(acc)}
+                                        className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono cursor-pointer hover:bg-emerald-100"
+                                        title={
+                                          yieldItem?.apyStatus === "ok" && yieldItem.impliedApy !== null
+                                            ? `Verified ~${yieldItem.impliedApy.toFixed(2)}% APY from latest payout • Click to edit`
+                                            : yieldItem?.apyStatus === "pending_payout"
+                                              ? "Monitoring payouts for APY dips • Click to edit"
+                                              : "Edit APY"
+                                        }
+                                      >
+                                        {acc.apy.toFixed(2)}% APY (~{formatCurrency(acc.currentBalance * (acc.apy / 100), { decimals: 0 })}/yr)
+                                      </button>
+                                      {yieldItem?.apyStatus === "dipped" && yieldItem.impliedApy !== null ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => openRenameAccount(acc)}
+                                          className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-300 font-mono font-medium cursor-pointer hover:bg-amber-100 inline-flex items-center gap-1"
+                                          title={`Latest interest payout implies ~${yieldItem.impliedApy.toFixed(2)}% APY (below ${acc.apy.toFixed(2)}%)`}
+                                        >
+                                          <AlertTriangle className="w-2.5 h-2.5 text-amber-600" />
+                                          <span>Earned ~{yieldItem.impliedApy.toFixed(2)}%</span>
+                                        </button>
+                                      ) : null}
+                                    </>
                                   ) : acc.type === "depository" && acc.currentBalance > 0 ? (
                                     <button
                                       type="button"
@@ -1462,8 +1511,109 @@ export default function AccountsView({
                   +{formatCurrency(cashYield.projectedAnnualInterest, { decimals: 0 })}/yr
                 </span>
               </div>
+              {cashYield.totalInterestEarnedYtd > 0 ? (
+                <div>
+                  <span className="text-[10px] font-sans uppercase text-slate-500 block">Earned YTD</span>
+                  <span className="text-base font-bold text-slate-800">
+                    +{formatCurrency(cashYield.totalInterestEarnedYtd)}
+                  </span>
+                </div>
+              ) : null}
             </div>
           </div>
+
+          {cashYield.accounts
+            .filter((item) => item.apyStatus === "dipped" && item.impliedApy !== null && item.apy !== null)
+            .map((item) => {
+              const periodLabel = item.lastInterestMonth
+                ? formatMonthLabel(item.lastInterestMonth).label
+                : item.lastInterestDate
+                  ? formatShortDate(item.lastInterestDate)
+                  : "latest payout";
+              const isSevere =
+                item.apy! - item.impliedApy! >= 1.5 || item.impliedApy! < item.apy! * 0.6;
+              return (
+                <div
+                  key={`apy-dip-${item.accountId}`}
+                  className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                    isSevere
+                      ? "bg-rose-50/90 border-rose-300 text-rose-950"
+                      : "bg-amber-50/90 border-amber-300 text-amber-950"
+                  }`}
+                >
+                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                    <AlertTriangle
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        isSevere ? "text-rose-600" : "text-amber-600"
+                      }`}
+                    />
+                    <span>
+                      <strong>{item.name}</strong> earned{" "}
+                      <strong className="font-mono">~{item.impliedApy!.toFixed(2)}% APY</strong>{" "}
+                      from its {periodLabel} interest payout (
+                      <span className="font-mono">
+                        +{formatCurrency(item.lastInterestAmount ?? 0)}
+                      </span>
+                      ), below your{" "}
+                      <strong className="font-mono">{item.apy!.toFixed(2)}%</strong> target.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={applyingApyAccId === item.accountId}
+                    onClick={() =>
+                      void handleQuickApplyApy(item.accountId, item.name, item.impliedApy!)
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[11px] font-medium cursor-pointer disabled:opacity-60 shrink-0"
+                  >
+                    {applyingApyAccId === item.accountId
+                      ? "Updating…"
+                      : `Update APY to ${item.impliedApy!.toFixed(2)}%`}
+                  </button>
+                </div>
+              );
+            })}
+
+          {(() => {
+            const monitored = cashYield.accounts.filter(
+              (item) => item.apyStatus === "ok" || item.apyStatus === "pending_payout"
+            );
+            if (monitored.length === 0) return null;
+            return (
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="text-slate-500">APY Monitor:</span>
+                {monitored.map((item) => {
+                  const periodLabel = item.lastInterestMonth
+                    ? formatMonthLabel(item.lastInterestMonth).label
+                    : item.lastInterestDate
+                      ? formatShortDate(item.lastInterestDate)
+                      : "latest";
+                  return (
+                    <span
+                      key={`apy-mon-${item.accountId}`}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border ${
+                        item.apyStatus === "ok"
+                          ? "bg-emerald-50/80 border-emerald-200 text-emerald-800"
+                          : "bg-slate-50 border-slate-200 text-slate-700"
+                      }`}
+                    >
+                      <CheckCircle2
+                        className={`w-3 h-3 shrink-0 ${
+                          item.apyStatus === "ok" ? "text-emerald-600" : "text-slate-400"
+                        }`}
+                      />
+                      <span className="font-medium">{item.name}</span>
+                      <span className="font-mono text-slate-500">
+                        {item.apyStatus === "ok" && item.impliedApy !== null
+                          ? `• ${periodLabel} verified ~${item.impliedApy.toFixed(2)}% (+${formatCurrency(item.lastInterestAmount ?? 0)})`
+                          : `• Watching ${item.apy!.toFixed(2)}% (awaiting payout)`}
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+            );
+          })()}
 
           {cashYield.idleSavingsBalance >= 5000 && cashYield.potentialExtraAnnualInterest >= 100 ? (
             <div className="p-3 rounded-xl bg-sky-50/80 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs">

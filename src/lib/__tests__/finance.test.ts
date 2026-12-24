@@ -30,6 +30,7 @@ import {
   loadDashboardPayload,
   projectCompoundGrowth,
 } from "@/lib/analytics";
+import { isBankInterestTransaction } from "@/lib/analyticsCore";
 import {
   createGoogleSessionToken,
   createSessionToken,
@@ -1705,6 +1706,192 @@ describe("Cash Yield, Backup/Restore, Schedule History, Security & Privacy", () 
     expect(hysaSummary.projectedAnnualInterest).toBeCloseTo(2520.4, 2);
     expect(hysaSummary.idleSavingsBalance).toBe(0);
     expect(hysaSummary.weightedAvgApy).toBeCloseTo(3.94, 2);
+  });
+
+  it("tracks implied APY from bank interest payouts, handles mid-month deposits & holidays, and alerts on APY dips", () => {
+    const everbankAcc: AccountRecord = {
+      id: "acc_everbank",
+      itemId: "item_everbank",
+      institutionName: "EverBank - Personal",
+      plaidAccountId: "plaid_eb",
+      name: "EverBank Performance Savings",
+      officialName: null,
+      mask: "2871",
+      type: "depository",
+      subtype: "savings",
+      currentBalance: 8409.56,
+      availableBalance: 8409.56,
+      limitAmount: null,
+      isoCurrencyCode: "USD",
+      apy: 4.2,
+      hidden: false,
+      updatedAt: 0,
+    };
+
+    const wfLowAcc: AccountRecord = {
+      id: "acc_wf_sav",
+      itemId: "item_wf",
+      institutionName: "Wells Fargo",
+      plaidAccountId: "plaid_wf",
+      name: "Platinum Savings",
+      officialName: null,
+      mask: "0199",
+      type: "depository",
+      subtype: "savings",
+      currentBalance: 3800,
+      availableBalance: 3800,
+      limitAmount: null,
+      isoCurrencyCode: "USD",
+      apy: 0.01,
+      hidden: false,
+      updatedAt: 0,
+    };
+
+    // 1. Before any payout arrives, high-APY savings stays in pending_payout without false alarm
+    const pendingSummary = computeCashYieldSummary([everbankAcc], 4.2, {
+      transactions: [],
+      todayIso: "2026-12-23",
+    });
+    expect(pendingSummary.accounts[0]?.apyStatus).toBe("pending_payout");
+    expect(pendingSummary.dippedAccountCount).toBe(0);
+
+    // 2. Verify bank interest transaction filtering rejects fees, refunds, bonuses, and micro-deposits
+    expect(
+      isBankInterestTransaction(
+        makeTx({ accountId: "acc_everbank", name: "INTEREST PAID", amount: -10.63, category: "Income" })
+      )
+    ).toBe(true);
+    expect(
+      isBankInterestTransaction(
+        makeTx({ accountId: "acc_everbank", name: "SIGNUP BONUS INTEREST", amount: -50, category: "Income" })
+      )
+    ).toBe(false);
+    expect(
+      isBankInterestTransaction(
+        makeTx({ accountId: "acc_everbank", name: "INTEREST CHARGE", amount: 18.5, category: "Fees & Interest" })
+      )
+    ).toBe(false);
+
+    // 3. Exact EverBank Dec 2026 mid-month funding trajectory + Dec 31 interest ($10.63 -> ~4.20% APY, NO false dip)
+    const midMonthTxs: TransactionRecord[] = [
+      makeTx({ accountId: "acc_everbank", date: "2026-12-01", name: "External Transfer", amount: -100, isTransfer: true, category: "Transfer" }),
+      makeTx({ accountId: "acc_everbank", date: "2026-12-18", name: "Cabi Payroll", amount: -3298.93, category: "Income" }),
+      makeTx({ accountId: "acc_everbank", date: "2026-12-23", name: "Wells Fargo Transfer", amount: -5000, isTransfer: true, category: "Transfer" }),
+      makeTx({ accountId: "acc_everbank", date: "2026-12-31", name: "INTEREST PAID", amount: -10.63, category: "Income", plaidDetailedCategory: "INCOME_INTEREST_EARNED" }),
+      makeTx({ accountId: "acc_wf_sav", date: "2026-11-30", name: "Interest Payment", amount: -0.45, category: "Income" }),
+      makeTx({ accountId: "acc_wf_sav", date: "2026-12-31", name: "Interest Payment", amount: -0.46, category: "Income" }),
+    ];
+
+    const healthySummary = computeCashYieldSummary([everbankAcc, wfLowAcc], 4.2, {
+      transactions: midMonthTxs,
+      todayIso: "2027-01-02",
+    });
+    const healthyEverbank = healthySummary.accounts.find((a) => a.accountId === "acc_everbank")!;
+    const wfLowItem = healthySummary.accounts.find((a) => a.accountId === "acc_wf_sav")!;
+
+    expect(healthyEverbank.apyStatus).toBe("ok");
+    expect(healthyEverbank.impliedApy).toBeCloseTo(4.2, 1);
+    expect(healthyEverbank.lastInterestMonth).toBe("2026-12");
+    expect(wfLowItem.apyStatus).toBe("untracked");
+    expect(healthySummary.dippedAccountCount).toBe(0);
+
+    const ytdSummary = computeCashYieldSummary([everbankAcc, wfLowAcc], 4.2, {
+      transactions: midMonthTxs,
+      todayIso: "2026-12-31",
+    });
+    expect(ytdSummary.totalInterestEarnedYtd).toBeCloseTo(11.54, 2);
+
+    // 4. Holiday posting on Jan 2 for Dec on $50,000 ($174.70 = 31/365 @ 4.20% APY) attributes cleanly to 2026-12
+    const holidaySummary = computeCashYieldSummary(
+      [{ ...everbankAcc, currentBalance: 50174.7 }],
+      4.2,
+      {
+        transactions: [
+          makeTx({
+            accountId: "acc_everbank",
+            date: "2027-01-02",
+            name: "INTEREST PAID",
+            amount: -174.7,
+            category: "Income",
+          }),
+        ],
+        todayIso: "2027-01-03",
+      }
+    );
+    expect(holidaySummary.accounts[0]?.apyStatus).toBe("ok");
+    expect(holidaySummary.accounts[0]?.lastInterestMonth).toBe("2026-12");
+    expect(holidaySummary.accounts[0]?.impliedApy).toBeCloseTo(4.2, 1);
+
+    // 5. Genuine APY cut (4.20% pinned -> bank only pays ~3.35% / $142.35 on $50k) triggers warning "apy_dip" alert
+    const dippedAcc = { ...everbankAcc, currentBalance: 50142.35 };
+    const dippedSummary = computeCashYieldSummary([dippedAcc], 4.2, {
+      transactions: [
+        makeTx({
+          accountId: "acc_everbank",
+          date: "2027-01-31",
+          name: "INTEREST PAID",
+          amount: -142.35,
+          category: "Income",
+        }),
+      ],
+      todayIso: "2027-02-01",
+    });
+    const dippedItem = dippedSummary.accounts[0]!;
+    expect(dippedItem.apyStatus).toBe("dipped");
+    expect(dippedItem.impliedApy).toBeCloseTo(3.41, 1);
+    expect(dippedSummary.dippedAccountCount).toBe(1);
+
+    const net = computeAnalytics({ transactions: [], accounts: [dippedAcc], budgets: [] }).netWorth;
+    const sts = computeSafeToSpend({
+      netWorth: net,
+      accounts: [dippedAcc],
+      upcomingBills: [],
+      categoryBreakdown: [],
+      goals: [],
+    });
+    const dippedAlerts = computeSmartAlerts({
+      transactions: [],
+      selectedMonth: "2027-01",
+      categoryBreakdown: [],
+      upcomingBills: [],
+      priceHikes: [],
+      safeToSpend: sts,
+      cashYield: dippedSummary,
+      hasAccounts: true,
+    });
+    const apyAlert = dippedAlerts.find((a) => a.kind === "apy_dip");
+    expect(apyAlert).toBeDefined();
+    expect(apyAlert?.severity).toBe("warning");
+    expect(apyAlert?.targetTab).toBe("accounts");
+
+    // 6. Severe promo expiration (4.20% -> ~1.00%) escalates alert severity to "danger"
+    const severeSummary = computeCashYieldSummary(
+      [{ ...everbankAcc, currentBalance: 50042.5 }],
+      4.2,
+      {
+        transactions: [
+          makeTx({
+            accountId: "acc_everbank",
+            date: "2027-02-28",
+            name: "INTEREST PAID",
+            amount: -38.4,
+            category: "Income",
+          }),
+        ],
+        todayIso: "2027-03-01",
+      }
+    );
+    const severeAlerts = computeSmartAlerts({
+      transactions: [],
+      selectedMonth: "2027-02",
+      categoryBreakdown: [],
+      upcomingBills: [],
+      priceHikes: [],
+      safeToSpend: sts,
+      cashYield: severeSummary,
+      hasAccounts: true,
+    });
+    expect(severeAlerts.find((a) => a.kind === "apy_dip")?.severity).toBe("danger");
   });
 
   it("enforces same-origin checks on mutating API requests", () => {

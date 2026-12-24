@@ -677,7 +677,10 @@ export async function loadDashboardPayload(
     plannedEvents,
   });
 
-  const cashYield = computeCashYieldSummary(accounts);
+  const cashYield = computeCashYieldSummary(accounts, 4.2, {
+    transactions,
+    todayIso,
+  });
   const emergencyRunway = computeEmergencyRunway({
     liquidCash: analytics.netWorth.liquidCash,
     monthlyHistory: analytics.monthlyHistory,
