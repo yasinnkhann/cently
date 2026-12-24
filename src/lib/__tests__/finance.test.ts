@@ -50,7 +50,10 @@ import {
   verifyGoogleIdToken,
 } from "@/lib/googleOAuth";
 import { filterAlertsBySettings } from "@/lib/notifications";
-import { getBudgetCategoryContributors } from "@/lib/categoryContributors";
+import {
+  getBudgetCategoryContributors,
+  getMonthCashFlowBreakdown,
+} from "@/lib/categoryContributors";
 import {
   findMatchingTransactionsForMerchantKey,
   findMatchingTransactionsForRule,
@@ -98,7 +101,7 @@ function makeTx(partial: Partial<TransactionRecord>): TransactionRecord {
     isoCurrencyCode: "USD",
     category: partial.category ?? "Other",
     plaidPrimaryCategory: null,
-    plaidDetailedCategory: null,
+    plaidDetailedCategory: partial.plaidDetailedCategory ?? null,
     pending: false,
     isTransfer: partial.isTransfer ?? false,
     isExcluded: partial.isExcluded ?? false,
@@ -108,6 +111,7 @@ function makeTx(partial: Partial<TransactionRecord>): TransactionRecord {
     notes: null,
     source: "plaid",
     splits: partial.splits,
+    iou: partial.iou,
   };
 }
 
@@ -3153,5 +3157,135 @@ describe("Cash Yield, Backup/Restore, Schedule History, Security & Privacy", () 
     expect(financed.effectiveMonthlyPaymentAdded).toBeLessThan(200);
     expect(financed.totalInterestCost).toBeGreaterThan(100);
     expect(financed.verdict).toBe("comfortable");
+  });
+
+  it("reconciles Money In and Money Out breakdowns with computeAnalytics including splits, offsets, IOUs, and transfer exclusions", () => {
+    const txs: TransactionRecord[] = [
+      // Payroll + Interest + Zelle inflow
+      makeTx({
+        id: "inc_pay",
+        date: "2026-07-15",
+        name: "GUSTO PAYROLL",
+        amount: -6500,
+        category: "Income",
+      }),
+      makeTx({
+        id: "inc_int",
+        date: "2026-07-31",
+        name: "INTEREST PAID",
+        amount: -18.73,
+        category: "Income",
+        plaidDetailedCategory: "INCOME_INTEREST_EARNED",
+      }),
+      makeTx({
+        id: "inc_zelle",
+        date: "2026-07-20",
+        name: "Zelle from Friend",
+        amount: -1000,
+        category: "Income",
+      }),
+      // Excluded transfer + excluded expense + refund offset (should NOT inflate Income)
+      makeTx({
+        id: "xfer_cc",
+        date: "2026-07-18",
+        name: "CHASE CREDIT CRD EPAY",
+        amount: 2000,
+        isTransfer: true,
+        category: "Transfer",
+      }),
+      makeTx({
+        id: "exp_excl",
+        date: "2026-07-19",
+        name: "Excluded Item",
+        amount: 500,
+        isExcluded: true,
+        category: "Shopping",
+      }),
+      makeTx({
+        id: "offset_retail",
+        date: "2026-07-22",
+        name: "ZARA REFUND",
+        amount: -120,
+        category: "Income",
+        offsetCategory: "Shopping",
+      }),
+      // Regular expense + IOU expense + split expense
+      makeTx({
+        id: "exp_shop",
+        date: "2026-07-10",
+        name: "Zara",
+        amount: 400,
+        category: "Shopping",
+      }),
+      makeTx({
+        id: "exp_dinner_iou",
+        date: "2026-07-12",
+        name: "Sushi Dinner",
+        amount: 300,
+        category: "Dining",
+        iou: {
+          id: "iou_dinner",
+          personName: "Sam",
+          owedAmount: 150,
+          status: "open",
+          settledTxId: null,
+          notes: null,
+        },
+      }),
+      makeTx({
+        id: "exp_split",
+        date: "2026-07-25",
+        name: "Target",
+        amount: 160,
+        category: "Shopping",
+        splits: [
+          {
+            id: "sp_1",
+            transactionId: "exp_split",
+            category: "Groceries",
+            amount: 100,
+            notes: "Food",
+          },
+          {
+            id: "sp_2",
+            transactionId: "exp_split",
+            category: "Shopping",
+            amount: 60,
+            notes: "Home",
+          },
+        ],
+      }),
+    ];
+
+    const analytics = computeAnalytics({
+      transactions: txs,
+      accounts: [],
+      budgets: [],
+      requestedMonth: "2026-07",
+    });
+
+    const incomeBd = getMonthCashFlowBreakdown(txs, "2026-07", "income");
+    const spendingBd = getMonthCashFlowBreakdown(txs, "2026-07", "spending");
+
+    // Exact penny reconciliation with KPI card totals
+    expect(incomeBd.total).toBeCloseTo(analytics.currentMonth.income, 2);
+    expect(incomeBd.total).toBe(7518.73);
+    expect(incomeBd.groups.map((g) => g.label)).toEqual([
+      "Payroll & Salary",
+      "Zelle / P2P Received",
+      "Interest & Dividends",
+    ]);
+
+    expect(spendingBd.total).toBeCloseTo(analytics.currentMonth.spending, 2);
+    // 400 + (300 - 150 IOU) + 160 - 120 refund offset = 590
+    expect(spendingBd.total).toBe(590);
+    expect(spendingBd.groups.find((g) => g.label === "Shopping")?.amount).toBe(340);
+    expect(spendingBd.groups.find((g) => g.label === "Dining")?.amount).toBe(150);
+    expect(spendingBd.groups.find((g) => g.label === "Groceries")?.amount).toBe(100);
+
+    // Budget contributor helper stays in parity with extracted Shopping lines
+    const shopContribs = getBudgetCategoryContributors(txs, "2026-07", "Shopping");
+    expect(shopContribs).toHaveLength(3);
+    expect(shopContribs.reduce((s, c) => s + c.amount, 0)).toBe(340);
   });
 });

@@ -47,6 +47,7 @@ import {
   getCurrentMonthKey,
 } from "@/lib/analyticsCore";
 import { cleanTransactionDisplay, formatShortDate } from "@/lib/format";
+import { getMonthCashFlowBreakdown } from "@/lib/categoryContributors";
 import {
   CashFlowBarChart,
   CategoryDonutChart,
@@ -69,6 +70,9 @@ function TabLoadingFallback() {
 const AskCentlyPanel = dynamic(() => import("@/components/AskCentlyPanel"), { ssr: false });
 const SettingsDrawer = dynamic(() => import("@/components/SettingsDrawer"), { ssr: false });
 const WhatIfSimulator = dynamic(() => import("@/components/WhatIfSimulator"), { ssr: false });
+const CashFlowBreakdownModal = dynamic(() => import("@/components/CashFlowBreakdownModal"), {
+  ssr: false,
+});
 const TransactionsView = dynamic(() => import("@/components/TransactionsView"), {
   loading: TabLoadingFallback,
 });
@@ -176,7 +180,18 @@ export default function CentlyApp({
   const [askOpen, setAskOpen] = useState(false);
   const [askInitialQuestion, setAskInitialQuestion] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [cashFlowModalKind, setCashFlowModalKind] = useState<"income" | "spending" | null>(null);
   const [showAllAlerts, setShowAllAlerts] = useState(false);
+
+  const activeCashFlowBreakdown = useMemo(() => {
+    if (!cashFlowModalKind) return null;
+    return getMonthCashFlowBreakdown(
+      data.transactions,
+      data.selectedMonth,
+      cashFlowModalKind,
+      data.customCategories
+    );
+  }, [cashFlowModalKind, data.transactions, data.selectedMonth, data.customCategories]);
   const desktopSearchRef = useRef<HTMLInputElement | null>(null);
   const { privacyMode, togglePrivacyMode } = usePrivacy();
   const { formatMoney, redactText } = useMoney();
@@ -1371,7 +1386,12 @@ export default function CentlyApp({
                 </div>
 
                 {/* 2. Total Income */}
-                <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+                <button
+                  type="button"
+                  onClick={() => setCashFlowModalKind("income")}
+                  className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 hover:border-emerald-300 hover:shadow-sm transition-all cursor-pointer text-left w-full group"
+                  title="Click for detailed breakdown of this month's income"
+                >
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       Money In (Income)
@@ -1381,23 +1401,33 @@ export default function CentlyApp({
                   <div className="text-2xl font-bold font-mono text-slate-900 mt-2">
                     {formatMoney(currentMonth.income)}
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-1.5">
-                    {incomeDeltaPct !== null && Math.abs(incomeDeltaPct) <= 500 ? (
-                      <span className={incomeDeltaPct >= 0 ? "text-emerald-600" : "text-rose-600"}>
-                        {incomeDeltaPct >= 0 ? "↑" : "↓"} {Math.abs(incomeDeltaPct)}% vs {previousMonth?.shortLabel}
-                      </span>
-                    ) : incomeDeltaAmt !== null && previousMonth ? (
-                      <span className={incomeDeltaAmt >= 0 ? "text-emerald-600" : "text-rose-600"}>
-                        {formatMoney(incomeDeltaAmt, { signed: true, decimals: 0 })} vs {previousMonth.shortLabel}
-                      </span>
-                    ) : (
-                      <span>Paychecks, interest &amp; deposits</span>
-                    )}
+                  <div className="text-[11px] text-slate-500 mt-1.5 flex items-center justify-between gap-2">
+                    <span>
+                      {incomeDeltaPct !== null && Math.abs(incomeDeltaPct) <= 500 ? (
+                        <span className={incomeDeltaPct >= 0 ? "text-emerald-600" : "text-rose-600"}>
+                          {incomeDeltaPct >= 0 ? "↑" : "↓"} {Math.abs(incomeDeltaPct)}% vs {previousMonth?.shortLabel}
+                        </span>
+                      ) : incomeDeltaAmt !== null && previousMonth ? (
+                        <span className={incomeDeltaAmt >= 0 ? "text-emerald-600" : "text-rose-600"}>
+                          {formatMoney(incomeDeltaAmt, { signed: true, decimals: 0 })} vs {previousMonth.shortLabel}
+                        </span>
+                      ) : (
+                        <span>Paychecks, interest &amp; deposits</span>
+                      )}
+                    </span>
+                    <span className="text-[10px] font-medium text-emerald-700 opacity-75 group-hover:opacity-100 shrink-0">
+                      Breakdown →
+                    </span>
                   </div>
-                </div>
+                </button>
 
                 {/* 3. Total Spending */}
-                <div className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90">
+                <button
+                  type="button"
+                  onClick={() => setCashFlowModalKind("spending")}
+                  className="p-5 rounded-2xl bg-white shadow-xs border border-slate-200/90 hover:border-rose-300 hover:shadow-sm transition-all cursor-pointer text-left w-full group"
+                  title="Click for detailed breakdown of this month's spending"
+                >
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       Money Out (Spent)
@@ -1407,20 +1437,25 @@ export default function CentlyApp({
                   <div className="text-2xl font-bold font-mono text-slate-900 mt-2">
                     {formatMoney(currentMonth.spending)}
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-1.5">
-                    {spendingDeltaPct !== null && Math.abs(spendingDeltaPct) <= 500 ? (
-                      <span className={spendingDeltaPct <= 0 ? "text-emerald-600" : "text-rose-600"}>
-                        {spendingDeltaPct <= 0 ? "↓" : "↑"} {Math.abs(spendingDeltaPct)}% vs {previousMonth?.shortLabel}
-                      </span>
-                    ) : spendingDeltaAmt !== null && previousMonth ? (
-                      <span className={spendingDeltaAmt <= 0 ? "text-emerald-600" : "text-rose-600"}>
-                        {formatMoney(spendingDeltaAmt, { signed: true, decimals: 0 })} vs {previousMonth.shortLabel}
-                      </span>
-                    ) : (
-                      <span>Excludes internal CC transfers</span>
-                    )}
+                  <div className="text-[11px] text-slate-500 mt-1.5 flex items-center justify-between gap-2">
+                    <span>
+                      {spendingDeltaPct !== null && Math.abs(spendingDeltaPct) <= 500 ? (
+                        <span className={spendingDeltaPct <= 0 ? "text-emerald-600" : "text-rose-600"}>
+                          {spendingDeltaPct <= 0 ? "↓" : "↑"} {Math.abs(spendingDeltaPct)}% vs {previousMonth?.shortLabel}
+                        </span>
+                      ) : spendingDeltaAmt !== null && previousMonth ? (
+                        <span className={spendingDeltaAmt <= 0 ? "text-emerald-600" : "text-rose-600"}>
+                          {formatMoney(spendingDeltaAmt, { signed: true, decimals: 0 })} vs {previousMonth.shortLabel}
+                        </span>
+                      ) : (
+                        <span>Excludes internal CC transfers</span>
+                      )}
+                    </span>
+                    <span className="text-[10px] font-medium text-rose-700 opacity-75 group-hover:opacity-100 shrink-0">
+                      Breakdown →
+                    </span>
                   </div>
-                </div>
+                </button>
 
                 {/* 4. Safe to Spend (with Checking-Only vs. All Cash toggle) */}
                 {(() => {
@@ -2210,6 +2245,34 @@ export default function CentlyApp({
             />
           </div>
         </div>
+      ) : null}
+
+      {/* Money In / Money Out Breakdown Modal */}
+      {activeCashFlowBreakdown ? (
+        <CashFlowBreakdownModal
+          breakdown={activeCashFlowBreakdown}
+          monthLabel={currentMonth.label}
+          previousTotal={
+            previousMonth
+              ? activeCashFlowBreakdown.kind === "income"
+                ? previousMonth.income
+                : previousMonth.spending
+              : null
+          }
+          previousMonthShortLabel={previousMonth?.shortLabel ?? null}
+          onClose={() => setCashFlowModalKind(null)}
+          onOpenTransaction={(txId) => jumpToTransactions({ openTxId: txId, scope: "month" })}
+          onViewInTransactions={(groupFilter) => {
+            if (activeCashFlowBreakdown.kind === "income") {
+              jumpToTransactions({ category: "Income", scope: "month" });
+            } else {
+              jumpToTransactions({
+                category: groupFilter !== "ALL" ? (groupFilter as CategoryName) : "ALL",
+                scope: "month",
+              });
+            }
+          }}
+        />
       ) : null}
 
       {/* Settings, Alerts & Backup Drawer */}
