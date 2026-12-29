@@ -272,8 +272,7 @@ export function categorizeTransaction(input: {
     primary === "TRANSFER_OUT" ||
     detailed.includes("CREDIT_CARD_PAYMENT") ||
     (TRANSFER_KEYWORDS.some((rx) => rx.test(text)) &&
-      primary !== "INCOME" &&
-      !(input.amount < 0 && hasInterestOrDividendSignal))
+      !(input.amount < 0 && (hasInterestOrDividendSignal || isLikelyTrueIncomeDescriptor(text))))
   ) {
     if (!isP2P) {
       return { category: "Transfer", isTransfer: true };
@@ -281,7 +280,20 @@ export function categorizeTransaction(input: {
   }
 
   // 3. Explicit Income detection (payroll, direct deposit, interest, dividend, P2P inflows)
-  if (primary === "INCOME") {
+  const isSpecificIncomeType =
+    detailed.includes("WAGES") ||
+    detailed.includes("DIVIDEND") ||
+    detailed.includes("INTEREST") ||
+    detailed.includes("TAX_REFUND") ||
+    detailed.includes("RETIREMENT");
+
+  if (
+    primary === "INCOME" &&
+    (isSpecificIncomeType ||
+      !isBankOrBrokerageTransfer ||
+      isLikelyTrueIncomeDescriptor(text) ||
+      hasInterestOrDividendSignal)
+  ) {
     return { category: "Income", isTransfer: false };
   }
 

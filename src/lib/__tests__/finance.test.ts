@@ -259,11 +259,13 @@ describe("Categorizer & Transfer Deduplication", () => {
     expect(appleCashCat.category).toBe("P2P & Sent");
     expect(appleCashCat.isTransfer).toBe(false);
 
-    // Truncated brokerage & bank ACH inflows without Plaid TRANSFER_IN must stay Transfer, while bank interest stays Income
+    // Truncated brokerage & bank ACH inflows (even when Plaid mis-tags INCOME_OTHER_INCOME) stay Transfer, while interest stays Income
     const fidTruncatedIn = categorizeTransaction({
       name: "FID BKG SVC LLC|FID BKG SVC L...",
       merchantName: "Fidelity",
       amount: -1760,
+      plaidPrimary: "INCOME",
+      plaidDetailed: "INCOME_OTHER_INCOME",
     });
     expect(fidTruncatedIn.category).toBe("Transfer");
     expect(fidTruncatedIn.isTransfer).toBe(true);
