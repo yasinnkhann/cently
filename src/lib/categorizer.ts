@@ -119,6 +119,8 @@ const TRANSFER_KEYWORDS = [
   /discover\s*e-?payment/i,
   /apple\s*card\s*gsbank\s*payment/i,
   /bilt\s*(?:card|mastercard|wf)\s*(?:payment|autopay)/i,
+  /fid\s*bkg\s*svc/i,
+  /\b(moneyline|moneylink|ext(?:ernal)?\s*trnsfr|external\s*transfer)\b/i,
   /online\s*transfer\s*(to|from)/i,
   /internal\s*transfer/i,
   /transfer\s*(to|from)\s*(savings|checking|chk|sav)/i,
@@ -140,7 +142,7 @@ const KEYWORD_CATEGORY_MAP: Array<{ pattern: RegExp; category: CategoryName }> =
   { pattern: /\b(amazon(?!\s*prime)|amzn|target|walmart|best\s*buy|apple\s*store|ikea|home\s*depot|lowe'?s|nike|uniqlo|zara|nordstrom|sephora|etsy|ebay|rei\b|lululemon|world\s*market)\b/i, category: "Shopping" },
   { pattern: /\b(cvs|walgreens|rite\s*aid|pharmacy|kaiser|one\s*medical|dental|dentist|optometry|hospital|clinic|quest\s*diag|labcorp|therapy|doctor)\b/i, category: "Health" },
   { pattern: /\b(amc\b|regal\b|ticketmaster|stubhub|steam\b|playstation|nintendo|xbox|bowling|concert|museum|cinema|golf)\b/i, category: "Entertainment" },
-  { pattern: /\b(united|delta|american\s*air|southwest|jetblue|alaska\s*air|airbnb|marriott|hilton|hyatt|expedia|booking\.com|hotel|hertz|avis|turo|flight)\b/i, category: "Travel" },
+  { pattern: /\b(united|delta|american\s*air|southwest|jetblue|alaska\s*air|airbnb|marriott|hilton|hyatt|expedia|booking\.com|hotel|hertz|avis|turo|flight|travel)\b/i, category: "Travel" },
   { pattern: /\b(vanguard|fidelity|schwab|robinhood|wealthfront|betterment|coinbase|etrade|merrill)\b/i, category: "Investments" },
   { pattern: /\b(interest\s*charge|late\s*fee|overdraft|monthly\s*service\s*fee|atm\s*fee|foreign\s*transaction\s*fee|annual\s*membership\s*fee)\b/i, category: "Fees & Interest" },
 ];
@@ -254,17 +256,24 @@ export function categorizeTransaction(input: {
 
   const isBankOrBrokerageTransfer =
     !isExplicitP2pApp &&
-    /\b(schwab|fidelity|fid\s*bkg|vanguard|chase|bank\s*of\s*america|wells\s*fargo|capital\s*one|citi\s*bank|ally\s*bank|marcus|wealthfront|betterment|robinhood|coinbase|etrade|merrill|savings|checking)\b/i.test(
+    /\b(schwab|fidelity|fid\s*bkg|vanguard|everbank|chase|bank\s*of\s*america|wells\s*fargo|capital\s*one|citi\s*bank|ally\s*bank|marcus|wealthfront|betterment|robinhood|coinbase|etrade|merrill|savings|checking)\b/i.test(
       text
     );
 
   const isP2P = !isBankOrBrokerageTransfer && isExplicitP2pApp;
 
+  const hasInterestOrDividendSignal =
+    detailed.includes("INTEREST") ||
+    detailed.includes("DIVIDEND") ||
+    /\b(interest|dividend|yield)\b/i.test(text);
+
   if (
     primary === "TRANSFER_IN" ||
     primary === "TRANSFER_OUT" ||
     detailed.includes("CREDIT_CARD_PAYMENT") ||
-    TRANSFER_KEYWORDS.some((rx) => rx.test(text))
+    (TRANSFER_KEYWORDS.some((rx) => rx.test(text)) &&
+      primary !== "INCOME" &&
+      !(input.amount < 0 && hasInterestOrDividendSignal))
   ) {
     if (!isP2P) {
       return { category: "Transfer", isTransfer: true };
@@ -296,7 +305,7 @@ export function categorizeTransaction(input: {
 
   // Non-P2P inflows (amount < 0)
   if (input.amount < 0) {
-    if (isLikelyTrueIncomeDescriptor(text)) {
+    if (isLikelyTrueIncomeDescriptor(text) || hasInterestOrDividendSignal) {
       return { category: "Income", isTransfer: false };
     }
     // Consumer P2P inflows stay "Income" by default; `reviewQueue` can offer a 1-click split/payback match
@@ -310,6 +319,10 @@ export function categorizeTransaction(input: {
         isTransfer: false,
         suggestedOffsetCategory: candidateExpenseCategory,
       };
+    }
+    // Unlabeled deposits from your own banks or brokerages (without interest/dividend/income keywords) are transfers
+    if (isBankOrBrokerageTransfer) {
+      return { category: "Transfer", isTransfer: true };
     }
     return { category: "Income", isTransfer: false };
   }

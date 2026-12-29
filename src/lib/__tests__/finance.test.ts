@@ -258,6 +258,36 @@ describe("Categorizer & Transfer Deduplication", () => {
     });
     expect(appleCashCat.category).toBe("P2P & Sent");
     expect(appleCashCat.isTransfer).toBe(false);
+
+    // Truncated brokerage & bank ACH inflows without Plaid TRANSFER_IN must stay Transfer, while bank interest stays Income
+    const fidTruncatedIn = categorizeTransaction({
+      name: "FID BKG SVC LLC|FID BKG SVC L...",
+      merchantName: "Fidelity",
+      amount: -1760,
+    });
+    expect(fidTruncatedIn.category).toBe("Transfer");
+    expect(fidTruncatedIn.isTransfer).toBe(true);
+
+    const everbankIn = categorizeTransaction({
+      name: "EVERBANK PERFORMANCE SAVINGS",
+      amount: -5000,
+    });
+    expect(everbankIn.category).toBe("Transfer");
+    expect(everbankIn.isTransfer).toBe(true);
+
+    const bankInterestIn = categorizeTransaction({
+      name: "Ally Bank Interest",
+      amount: -10.63,
+    });
+    expect(bankInterestIn.category).toBe("Income");
+    expect(bankInterestIn.isTransfer).toBe(false);
+
+    const chaseTravelRefund = categorizeTransaction({
+      name: "CHASE TRAVEL",
+      amount: -320,
+    });
+    expect(chaseTravelRefund.isTransfer).toBe(false);
+    expect(chaseTravelRefund.suggestedOffsetCategory).toBe("Travel");
   });
 });
 
