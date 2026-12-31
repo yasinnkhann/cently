@@ -15,6 +15,7 @@ import {
   computeFireProgress,
   computeGoalsProgress,
   computeInvestmentInsights,
+  computeManualAssetsWithSync,
   computeMerchantInsights,
   computeNeedsWantsSavings,
   computePeriodInvestmentFlows,
@@ -166,7 +167,7 @@ export async function loadDashboardPayload(
     db.execute("SELECT merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, end_date, payments_remaining FROM recurring_overrides"),
     db.execute("SELECT name, color, created_at FROM custom_categories ORDER BY name ASC"),
     db.execute("SELECT id, transaction_id, category, amount, notes FROM transaction_splits ORDER BY created_at ASC"),
-    db.execute("SELECT id, name, kind, subtype, balance, notes, updated_at FROM manual_assets ORDER BY kind ASC, balance DESC"),
+    db.execute("SELECT id, name, kind, subtype, balance, payment_match, balance_as_of_date, notes, updated_at FROM manual_assets ORDER BY kind ASC, balance DESC"),
     db.execute(`
       SELECT date, liquid_cash, investments, manual_assets, credit_debt, loans,
              manual_liabilities, total_assets, total_liabilities, net_worth
@@ -181,7 +182,7 @@ export async function loadDashboardPayload(
     `),
     db.execute(`
       SELECT id, name, type, target_amount, current_amount, monthly_contribution,
-             target_date, linked_account_id, color, notes, created_at, updated_at
+             target_date, linked_account_id, linked_manual_asset_id, color, notes, created_at, updated_at
       FROM financial_goals
       ORDER BY created_at DESC
     `),
@@ -383,15 +384,19 @@ export async function loadDashboardPayload(
     createdAt: Number(r.created_at),
   }));
 
-  const manualAssets: ManualAssetRecord[] = manualAssetsRes.rows.map((r) => ({
+  const rawManualAssets: ManualAssetRecord[] = manualAssetsRes.rows.map((r) => ({
     id: String(r.id),
     name: String(r.name),
     kind: String(r.kind) as ManualAssetKind,
     subtype: String(r.subtype) as ManualAssetSubtype,
     balance: Number(r.balance),
+    baseBalance: Number(r.balance),
+    paymentMatch: r.payment_match ? String(r.payment_match) : null,
+    balanceAsOfDate: r.balance_as_of_date ? String(r.balance_as_of_date) : null,
     notes: r.notes ? String(r.notes) : null,
     updatedAt: Number(r.updated_at),
   }));
+  const manualAssets = computeManualAssetsWithSync(rawManualAssets, transactions);
 
   const holdings: InvestmentHoldingRecord[] = holdingsRes.rows.map((r) => {
     const value = Number(r.value);
@@ -646,13 +651,15 @@ export async function loadDashboardPayload(
       monthlyContribution: Number(r.monthly_contribution),
       targetDate: r.target_date ? String(r.target_date) : null,
       linkedAccountId: r.linked_account_id ? String(r.linked_account_id) : null,
+      linkedManualAssetId: r.linked_manual_asset_id ? String(r.linked_manual_asset_id) : null,
       color: String(r.color),
       notes: r.notes ? String(r.notes) : null,
       createdAt: Number(r.created_at),
       updatedAt: Number(r.updated_at),
     })),
     accounts,
-    todayIso
+    todayIso,
+    manualAssets
   );
 
   const safeToSpend = computeSafeToSpend({

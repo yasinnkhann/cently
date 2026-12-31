@@ -47,6 +47,7 @@ import type {
   PlaidStatusInfo,
   RecurringStream,
   RothSettingsRecord,
+  TransactionRecord,
 } from "@/types/finance";
 import PlaidLinkButton from "@/components/PlaidLinkButton";
 import { fetchJson } from "@/lib/http";
@@ -57,6 +58,7 @@ import {
   classifyTaxBucket,
   computeLiquidCashSplit,
   formatMonthLabel,
+  getMatchingManualAssetTransactions,
 } from "@/lib/analyticsCore";
 import { computeDebtPayoffPlan } from "@/lib/cashflowPlanner";
 import {
@@ -64,6 +66,7 @@ import {
   formatRelativeTime,
   formatSecurityTypeLabel,
   formatShortDate,
+  getLocalIsoDate,
 } from "@/lib/format";
 import { useMoney } from "@/components/PrivacyProvider";
 import { useConfirm } from "@/components/ConfirmProvider";
@@ -74,6 +77,7 @@ interface AccountsViewProps {
   items: PlaidItemRecord[];
   accounts: AccountRecord[];
   manualAssets: ManualAssetRecord[];
+  transactions?: TransactionRecord[];
   holdings: InvestmentHoldingRecord[];
   investmentTransactions?: InvestmentTransactionRecord[];
   rothSettings?: RothSettingsRecord;
@@ -127,6 +131,7 @@ export default function AccountsView({
   items,
   accounts,
   manualAssets,
+  transactions = [],
   holdings,
   investmentTransactions = [],
   rothSettings,
@@ -347,8 +352,26 @@ export default function AccountsView({
   const [assetName, setAssetName] = useState("");
   const [assetSubtype, setAssetSubtype] = useState<ManualAssetSubtype>("retirement");
   const [assetBalance, setAssetBalance] = useState("");
+  const [assetPaymentMatch, setAssetPaymentMatch] = useState("");
+  const [assetBalanceAsOfDate, setAssetBalanceAsOfDate] = useState("");
   const [assetNotes, setAssetNotes] = useState("");
   const [savingAsset, setSavingAsset] = useState(false);
+
+  const assetPaymentPreview = useMemo(() => {
+    if (!assetModalOpen || assetPaymentMatch.trim().length < 2) return null;
+    const matched = getMatchingManualAssetTransactions(
+      { paymentMatch: assetPaymentMatch, balanceAsOfDate: assetBalanceAsOfDate || null },
+      transactions
+    );
+    const total = Number(matched.reduce((s, t) => s + Math.abs(t.amount), 0).toFixed(2));
+    const anchor = Number(assetBalance);
+    const liveBalance = Number.isFinite(anchor)
+      ? assetKind === "liability"
+        ? Number(Math.max(0, anchor - total).toFixed(2))
+        : Number(Math.max(0, anchor + total).toFixed(2))
+      : null;
+    return { matched, total, liveBalance };
+  }, [assetModalOpen, assetPaymentMatch, assetBalanceAsOfDate, assetBalance, assetKind, transactions]);
 
   // Synced card / loan liability override modal
   const [editingLiabAcc, setEditingLiabAcc] = useState<AccountRecord | null>(null);
@@ -424,6 +447,8 @@ export default function AccountsView({
     setAssetName("");
     setAssetSubtype(kind === "asset" ? "retirement" : "student_loan");
     setAssetBalance("");
+    setAssetPaymentMatch("");
+    setAssetBalanceAsOfDate(getLocalIsoDate());
     setAssetNotes("");
     setAssetModalOpen(true);
   };
@@ -433,7 +458,9 @@ export default function AccountsView({
     setAssetKind(asset.kind);
     setAssetName(asset.name);
     setAssetSubtype(asset.subtype);
-    setAssetBalance(String(asset.balance));
+    setAssetBalance(String(asset.baseBalance ?? asset.balance));
+    setAssetPaymentMatch(asset.paymentMatch ?? "");
+    setAssetBalanceAsOfDate(asset.balanceAsOfDate ?? "");
     setAssetNotes(asset.notes ?? "");
     setAssetModalOpen(true);
   };
@@ -457,6 +484,8 @@ export default function AccountsView({
           kind: assetKind,
           subtype: assetSubtype,
           balance: bal,
+          paymentMatch: assetPaymentMatch.trim() || null,
+          balanceAsOfDate: assetBalanceAsOfDate.trim() || null,
           notes: assetNotes.trim() || null,
         }),
         fallbackError: "Failed to save",
@@ -871,7 +900,23 @@ export default function AccountsView({
                         {SUBTYPE_LABELS[item.subtype] ?? item.subtype}
                         {item.notes ? ` • ${item.notes}` : ""}
                       </div>
-                      {item.updatedAt ? (
+                      {item.paymentMatch ? (
+                        <div className="text-[10px] mt-0.5 text-sky-700 font-medium flex flex-wrap items-center gap-1">
+                          <span>Auto-sync: &quot;{item.paymentMatch}&quot;</span>
+                          {(item.autoSyncedCount ?? 0) > 0 ? (
+                            <span className="font-mono text-emerald-700">
+                              ({item.kind === "liability" ? "−" : "+"}
+                              {formatCurrency(item.autoSyncedPaid ?? 0, { decimals: 2 })} ·{" "}
+                              {item.autoSyncedCount} pmt{item.autoSyncedCount === 1 ? "" : "s"} since{" "}
+                              {item.balanceAsOfDate ? formatShortDate(item.balanceAsOfDate) : "start"})
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">
+                              • Watching{item.balanceAsOfDate ? ` after ${formatShortDate(item.balanceAsOfDate)}` : ""}
+                            </span>
+                          )}
+                        </div>
+                      ) : item.updatedAt ? (
                         <div
                           className={`text-[10px] mt-0.5 ${
                             isStale ? "text-amber-700 font-medium" : "text-slate-400"
@@ -891,7 +936,9 @@ export default function AccountsView({
                       }`}
                     >
                       {isDebt ? "-" : "+"}
-                      {formatCurrency(item.balance, { decimals: 0 })}
+                      {formatCurrency(item.balance, {
+                        decimals: Number.isInteger(item.balance) ? 0 : 2,
+                      })}
                     </span>
                     <button
                       type="button"
@@ -2206,7 +2253,9 @@ export default function AccountsView({
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">Current Value ($)</label>
+                <label className="block text-[11px] text-slate-500 mb-1">
+                  {assetPaymentMatch.trim().length >= 2 ? "Anchor Balance ($)" : "Current Value ($)"}
+                </label>
                 <input
                   type="number"
                   min="0"
@@ -2218,6 +2267,103 @@ export default function AccountsView({
                   className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 font-mono outline-none"
                 />
               </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-sky-50/70 border border-sky-200/80 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-sky-900">
+                  Auto-Sync from Bank Payments (optional)
+                </span>
+                {assetPaymentMatch ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssetPaymentMatch("");
+                      setAssetBalanceAsOfDate("");
+                    }}
+                    className="text-[10px] text-slate-500 hover:text-rose-600 cursor-pointer"
+                  >
+                    Turn off
+                  </button>
+                ) : null}
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10px] text-slate-500 mb-1">
+                    Payment Match Keyword
+                  </label>
+                  <input
+                    type="text"
+                    value={assetPaymentMatch}
+                    onChange={(e) => setAssetPaymentMatch(e.target.value)}
+                    placeholder={assetKind === "liability" ? "e.g. Launch Servicing" : "e.g. Fidelity"}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-900 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-500 mb-1">
+                    Anchor As-Of Date
+                  </label>
+                  <input
+                    type="date"
+                    value={assetBalanceAsOfDate}
+                    onChange={(e) => setAssetBalanceAsOfDate(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-900 outline-none"
+                  />
+                </div>
+              </div>
+              {recurringExpenses.filter((r) => r.status === "active").length > 0 && !assetPaymentMatch ? (
+                <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                  <span className="text-slate-500">Quick match:</span>
+                  {recurringExpenses
+                    .filter((r) => r.status === "active")
+                    .slice(0, 4)
+                    .map((r) => (
+                      <button
+                        key={`rec-match-${r.merchantKey}`}
+                        type="button"
+                        onClick={() => setAssetPaymentMatch(r.merchantKey)}
+                        title={`Match transactions containing "${r.merchantKey}"`}
+                        className="px-1.5 py-0.5 rounded bg-white hover:bg-sky-100 border border-slate-200 text-slate-700 cursor-pointer"
+                      >
+                        {r.merchantName}
+                      </button>
+                    ))}
+                </div>
+              ) : null}
+              {assetPaymentPreview ? (
+                <div className="text-[10px] text-slate-600 pt-0.5">
+                  {assetPaymentPreview.matched.length > 0 ? (
+                    <span>
+                      Matched <strong className="font-mono">{assetPaymentPreview.matched.length}</strong>{" "}
+                      payment{assetPaymentPreview.matched.length === 1 ? "" : "s"} after{" "}
+                      {assetBalanceAsOfDate || "start"} (
+                      <strong className="font-mono">
+                        {assetKind === "liability" ? "−" : "+"}
+                        {formatCurrency(assetPaymentPreview.total, { decimals: 2 })}
+                      </strong>
+                      ){assetPaymentPreview.liveBalance !== null ? (
+                        <>
+                          {" "}
+                          → Live balance:{" "}
+                          <strong className="font-mono text-slate-900">
+                            {formatCurrency(assetPaymentPreview.liveBalance, { decimals: 2 })}
+                          </strong>
+                        </>
+                      ) : null}
+                    </span>
+                  ) : (
+                    <span>
+                      No posted outflows match &quot;{assetPaymentMatch}&quot; after{" "}
+                      {assetBalanceAsOfDate || "start"} yet — will update automatically when one syncs.
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <p className="text-[10px] text-slate-500">
+                  Cently will automatically {assetKind === "liability" ? "subtract" : "add"} matching posted bank payments dated after the anchor date.
+                </p>
+              )}
             </div>
 
             <div>

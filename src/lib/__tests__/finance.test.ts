@@ -30,7 +30,10 @@ import {
   loadDashboardPayload,
   projectCompoundGrowth,
 } from "@/lib/analytics";
-import { isBankInterestTransaction } from "@/lib/analyticsCore";
+import {
+  computeManualAssetsWithSync,
+  isBankInterestTransaction,
+} from "@/lib/analyticsCore";
 import {
   createGoogleSessionToken,
   createSessionToken,
@@ -3319,5 +3322,172 @@ describe("Cash Yield, Backup/Restore, Schedule History, Security & Privacy", () 
     const shopContribs = getBudgetCategoryContributors(txs, "2026-07", "Shopping");
     expect(shopContribs).toHaveLength(3);
     expect(shopContribs.reduce((s, c) => s + c.amount, 0)).toBe(340);
+  });
+
+  it("canonicalizes Launch Servicing ACH variants, auto-syncs manual liabilities from bank payments, syncs linked goals, and survives backup restore", async () => {
+    // 1. Both merchant formats collapse to clean "Launch Servicing" key/display
+    expect(normalizeMerchant("LAUNCH SERVICING")).toEqual({
+      key: "launch servicing",
+      display: "Launch Servicing",
+    });
+    expect(
+      normalizeMerchant("Launch Servicing Acct Paymt 261224 Xxxxx3000 Yasin Khan")
+    ).toEqual({
+      key: "launch servicing",
+      display: "Launch Servicing",
+    });
+
+    // 2. Pure auto-sync & linked debt goal progression math
+    const rawIsa = {
+      id: "masset_isa",
+      name: "ISA Loan",
+      kind: "liability" as const,
+      subtype: "student_loan" as const,
+      balance: 7055.22,
+      baseBalance: 7055.22,
+      paymentMatch: "launch servicing",
+      balanceAsOfDate: "2026-12-20",
+      notes: "0% APR",
+      updatedAt: 1,
+    };
+    const sampleTxs: TransactionRecord[] = [
+      // Prior payment before anchor date -> ignored (already reflected in $7,055.22)
+      makeTx({
+        id: "tx_nov",
+        date: "2026-11-27",
+        name: "Launch Servicing",
+        amount: 687.54,
+        category: "Loans & Debt",
+      }),
+      // Dec 28 posted payment after anchor date -> subtracts $687.54!
+      makeTx({
+        id: "tx_dec",
+        date: "2026-12-28",
+        name: "Launch Servicing Acct Paymt 261224 Xxxxx3000 Yasin Khan",
+        amount: 687.54,
+        category: "Loans & Debt",
+      }),
+      // Pending future payment -> ignored until posted
+      {
+        ...makeTx({
+          id: "tx_pend",
+          date: "2027-01-27",
+          name: "Launch Servicing Acct Paymt",
+          amount: 687.54,
+          category: "Loans & Debt",
+        }),
+        pending: true,
+      },
+    ];
+
+    const syncedAssets = computeManualAssetsWithSync([rawIsa], sampleTxs);
+    expect(syncedAssets[0]?.balance).toBe(6367.68);
+    expect(syncedAssets[0]?.baseBalance).toBe(7055.22);
+    expect(syncedAssets[0]?.autoSyncedPaid).toBe(687.54);
+    expect(syncedAssets[0]?.autoSyncedCount).toBe(1);
+
+    const syncedGoals = computeGoalsProgress(
+      [
+        {
+          id: "goal_isa",
+          name: "ISA Loan",
+          type: "debt_payoff",
+          targetAmount: 22372,
+          currentAmount: 15316.78,
+          monthlyContribution: 687.54,
+          targetDate: null,
+          linkedAccountId: null,
+          linkedManualAssetId: "masset_isa",
+          color: "#f59e0b",
+          notes: null,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      [],
+      "2026-12-31",
+      syncedAssets
+    );
+    expect(syncedGoals[0]?.effectiveCurrentAmount).toBe(16004.32);
+    expect(syncedGoals[0]?.remainingAmount).toBe(6367.68);
+    expect(syncedGoals[0]?.syncSourceLabel).toBe("ISA Loan (Auto)");
+
+    // 3. Full SQLite + loadDashboardPayload + Backup/Restore round-trip
+    const c1 = createClient({ url: ":memory:" });
+    resetDbForTests(c1);
+    const db1 = await getDb();
+    const now = Date.now();
+    await db1.execute({
+      sql: "INSERT INTO plaid_items (id, item_id, institution_name, access_token_enc, is_demo, created_at) VALUES ('item_wf', 'wf_1', 'Wells Fargo', 'enc', 0, ?)",
+      args: [now],
+    });
+    await db1.execute({
+      sql: "INSERT INTO accounts (id, item_id, name, type, subtype, current_balance, iso_currency_code, hidden, updated_at) VALUES ('acc_sav', 'item_wf', 'Platinum Savings', 'depository', 'savings', 10000, 'USD', 0, ?)",
+      args: [now],
+    });
+    await db1.execute({
+      sql: `
+        INSERT INTO transactions (
+          id, account_id, date, name, merchant_name, normalized_merchant, amount, iso_currency_code,
+          category, pending, is_transfer, is_excluded, source, created_at, updated_at
+        ) VALUES ('tx_launch_dec', 'acc_sav', '2026-12-28', 'Launch Servicing Acct Paymt 261224 Xxxxx3000 Yasin Khan', 'Launch Servicing', 'launch servicing', 687.54, 'USD', 'Loans & Debt', 0, 0, 0, 'plaid', ?, ?)
+      `,
+      args: [now, now],
+    });
+    await db1.execute({
+      sql: `
+        INSERT INTO manual_assets (id, name, kind, subtype, balance, payment_match, balance_as_of_date, notes, updated_at)
+        VALUES ('masset_isa', 'ISA Loan', 'liability', 'student_loan', 7055.22, 'launch servicing', '2026-12-20', '0% APR', ?)
+      `,
+      args: [now],
+    });
+    await db1.execute({
+      sql: `
+        INSERT INTO financial_goals (id, name, type, target_amount, current_amount, monthly_contribution, linked_account_id, linked_manual_asset_id, color, created_at, updated_at)
+        VALUES ('goal_isa', 'ISA Loan', 'debt_payoff', 22372, 15316.78, 687.54, NULL, 'masset_isa', '#f59e0b', ?, ?)
+      `,
+      args: [now, now],
+    });
+
+    const dash = await loadDashboardPayload("2026-12", { readOnly: true });
+    expect(dash.manualAssets[0]?.balance).toBe(6367.68);
+    expect(dash.netWorth.manualLiabilities).toBe(6367.68);
+    expect(dash.goals[0]?.remainingAmount).toBe(6367.68);
+    expect(dash.goals[0]?.syncSourceLabel).toBe("ISA Loan (Auto)");
+
+    const backup = await exportCentlyBackup(db1);
+    expect(backup.manualAssets[0]?.balance).toBe(7055.22);
+    expect(backup.manualAssets[0]?.paymentMatch).toBe("launch servicing");
+    expect(backup.manualAssets[0]?.balanceAsOfDate).toBe("2026-12-20");
+    expect(backup.goals[0]?.linkedManualAssetId).toBe("masset_isa");
+
+    const c2 = createClient({ url: ":memory:" });
+    resetDbForTests(c2);
+    await getDb();
+    await db1.execute("SELECT 1");
+    await restoreCentlyBackup(await getDb(), backup);
+    const db2 = await getDb();
+    await db2.execute({
+      sql: "INSERT INTO plaid_items (id, item_id, institution_name, access_token_enc, is_demo, created_at) VALUES ('item_wf', 'wf_1', 'Wells Fargo', 'enc', 0, ?)",
+      args: [now],
+    });
+    await db2.execute({
+      sql: "INSERT INTO accounts (id, item_id, name, type, subtype, current_balance, iso_currency_code, hidden, updated_at) VALUES ('acc_sav', 'item_wf', 'Platinum Savings', 'depository', 'savings', 10000, 'USD', 0, ?)",
+      args: [now],
+    });
+    await db2.execute({
+      sql: `
+        INSERT INTO transactions (
+          id, account_id, date, name, merchant_name, normalized_merchant, amount, iso_currency_code,
+          category, pending, is_transfer, is_excluded, source, created_at, updated_at
+        ) VALUES ('tx_launch_dec', 'acc_sav', '2026-12-28', 'Launch Servicing Acct Paymt 261224 Xxxxx3000 Yasin Khan', 'Launch Servicing', 'launch servicing', 687.54, 'USD', 'Loans & Debt', 0, 0, 0, 'plaid', ?, ?)
+      `,
+      args: [now, now],
+    });
+
+    const dashRestored = await loadDashboardPayload("2026-12", { readOnly: true });
+    expect(dashRestored.manualAssets[0]?.balance).toBe(6367.68);
+    expect(dashRestored.goals[0]?.remainingAmount).toBe(6367.68);
+    expect(dashRestored.goals[0]?.linkedManualAssetId).toBe("masset_isa");
   });
 });

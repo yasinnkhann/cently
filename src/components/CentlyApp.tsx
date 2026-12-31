@@ -2135,6 +2135,7 @@ export default function CentlyApp({
             <GoalsView
               goals={data.goals}
               accounts={data.accounts}
+              manualAssets={data.manualAssets}
               onRefresh={() => refreshData()}
               onNotify={notify}
             />
@@ -2185,6 +2186,7 @@ export default function CentlyApp({
               items={data.items}
               accounts={data.accounts}
               manualAssets={data.manualAssets}
+              transactions={data.transactions}
               holdings={data.holdings}
               investmentTransactions={data.investmentTransactions}
               rothSettings={data.rothSettings}

@@ -290,6 +290,12 @@ export interface ManualAssetRecord {
   kind: ManualAssetKind;
   subtype: ManualAssetSubtype;
   balance: number;
+  baseBalance?: number;
+  paymentMatch?: string | null;
+  balanceAsOfDate?: string | null;
+  autoSyncedPaid?: number;
+  autoSyncedCount?: number;
+  lastAutoPaymentDate?: string | null;
   notes: string | null;
   updatedAt: number;
 }
@@ -388,6 +394,9 @@ export interface FinancialGoalRecord {
   targetDate: string | null;
   linkedAccountId: string | null;
   linkedAccountName: string | null;
+  linkedManualAssetId?: string | null;
+  linkedManualAssetName?: string | null;
+  syncSourceLabel?: string | null;
   color: string;
   notes: string | null;
   progressPct: number;

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { isValidIsoDate } from "@/lib/format";
 import type { ManualAssetKind, ManualAssetSubtype } from "@/types/finance";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +25,8 @@ export async function POST(request: Request) {
       kind?: ManualAssetKind;
       subtype?: ManualAssetSubtype;
       balance?: number;
+      paymentMatch?: string | null;
+      balanceAsOfDate?: string | null;
       notes?: string | null;
     };
 
@@ -32,6 +35,11 @@ export async function POST(request: Request) {
     const subtype: ManualAssetSubtype =
       body.subtype && VALID_SUBTYPES.has(body.subtype) ? body.subtype : "other";
     const balance = Number(body.balance);
+    const paymentMatch = body.paymentMatch?.trim().slice(0, 80) || null;
+    const balanceAsOfDate =
+      body.balanceAsOfDate && isValidIsoDate(body.balanceAsOfDate.trim())
+        ? body.balanceAsOfDate.trim()
+        : null;
 
     if (!name || name.length < 2) {
       return NextResponse.json({ error: "Enter an asset or liability name." }, { status: 400 });
@@ -46,10 +54,20 @@ export async function POST(request: Request) {
 
     await db.execute({
       sql: `
-        INSERT INTO manual_assets (id, name, kind, subtype, balance, notes, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO manual_assets (id, name, kind, subtype, balance, payment_match, balance_as_of_date, notes, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
-      args: [id, name, kind, subtype, Number(balance.toFixed(2)), body.notes?.trim() || null, now],
+      args: [
+        id,
+        name,
+        kind,
+        subtype,
+        Number(balance.toFixed(2)),
+        paymentMatch,
+        balanceAsOfDate,
+        body.notes?.trim() || null,
+        now,
+      ],
     });
 
     return NextResponse.json({ ok: true, id });

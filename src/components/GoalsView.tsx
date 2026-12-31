@@ -13,7 +13,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { AccountRecord, FinancialGoalRecord, GoalType } from "@/types/finance";
+import type {
+  AccountRecord,
+  FinancialGoalRecord,
+  GoalType,
+  ManualAssetRecord,
+} from "@/types/finance";
 import { formatShortDate } from "@/lib/format";
 import { fetchJson } from "@/lib/http";
 import { useMoney } from "@/components/PrivacyProvider";
@@ -23,6 +28,7 @@ import ModalOverlay from "@/components/ModalOverlay";
 interface GoalsViewProps {
   goals: FinancialGoalRecord[];
   accounts: AccountRecord[];
+  manualAssets?: ManualAssetRecord[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
 }
@@ -41,6 +47,7 @@ const GOAL_COLORS = [
 export default function GoalsView({
   goals,
   accounts,
+  manualAssets = [],
   onRefresh,
   onNotify,
 }: GoalsViewProps) {
@@ -55,6 +62,7 @@ export default function GoalsView({
   const [monthlyContribution, setMonthlyContribution] = useState("");
   const [targetDate, setTargetDate] = useState("");
   const [linkedAccountId, setLinkedAccountId] = useState("");
+  const [linkedManualAssetId, setLinkedManualAssetId] = useState("");
   const [color, setColor] = useState(GOAL_COLORS[0]);
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
@@ -76,6 +84,7 @@ export default function GoalsView({
     setMonthlyContribution("500");
     setTargetDate("");
     setLinkedAccountId("");
+    setLinkedManualAssetId("");
     setColor(presetType === "debt_payoff" ? "#f59e0b" : "#10b981");
     setNotes("");
     setModalOpen(true);
@@ -90,6 +99,7 @@ export default function GoalsView({
     setMonthlyContribution(String(g.monthlyContribution));
     setTargetDate(g.targetDate ?? "");
     setLinkedAccountId(g.linkedAccountId ?? "");
+    setLinkedManualAssetId(!g.linkedAccountId ? g.linkedManualAssetId ?? "" : "");
     setColor(g.color);
     setNotes(g.notes ?? "");
     setModalOpen(true);
@@ -112,6 +122,7 @@ export default function GoalsView({
           monthlyContribution: Number(monthlyContribution || 0),
           targetDate: targetDate || null,
           linkedAccountId: linkedAccountId || null,
+          linkedManualAssetId: linkedAccountId ? null : linkedManualAssetId || null,
           color,
           notes: notes.trim() || null,
         }),
@@ -290,9 +301,9 @@ export default function GoalsView({
                         ) : null}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
-                        {g.linkedAccountName ? (
-                          <span className="inline-flex items-center gap-1 text-sky-600">
-                            <Link2 className="w-3 h-3" /> Synced: {g.linkedAccountName}
+                        {g.syncSourceLabel || g.linkedAccountName ? (
+                          <span className="inline-flex items-center gap-1 text-sky-600 font-medium">
+                            <Link2 className="w-3 h-3" /> Synced: {g.syncSourceLabel ?? g.linkedAccountName}
                           </span>
                         ) : (
                           <span>Manual tracking</span>
@@ -350,7 +361,9 @@ export default function GoalsView({
                     <span>
                       {isComplete
                         ? "Goal reached!"
-                        : `${formatCurrency(g.remainingAmount, { decimals: 0 })} remaining`}
+                        : `${formatCurrency(g.remainingAmount, {
+                            decimals: Number.isInteger(g.remainingAmount) ? 0 : 2,
+                          })} remaining`}
                     </span>
                     {g.projectedDate && !isComplete ? (
                       <span className="inline-flex items-center gap-1.5">
@@ -375,7 +388,7 @@ export default function GoalsView({
                 </div>
 
                 {/* Quick Contributions for Manual Goals */}
-                {!g.linkedAccountId && !isComplete ? (
+                {!g.linkedAccountId && !g.linkedManualAssetId && !isComplete ? (
                   <div className="pt-3 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] text-slate-500">Quick log progress:</span>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -503,13 +516,17 @@ export default function GoalsView({
               </div>
               <div>
                 <label className="block text-[11px] text-slate-500 mb-1">
-                  {linkedAccountId ? "Synced from Account" : type === "debt_payoff" ? "Paid So Far ($)" : "Saved So Far ($)"}
+                  {linkedAccountId || linkedManualAssetId
+                    ? "Synced Automatically"
+                    : type === "debt_payoff"
+                      ? "Paid So Far ($)"
+                      : "Saved So Far ($)"}
                 </label>
                 <input
                   type="number"
                   min="0"
                   step="0.01"
-                  disabled={Boolean(linkedAccountId)}
+                  disabled={Boolean(linkedAccountId || linkedManualAssetId)}
                   value={currentAmount}
                   onChange={(e) => setCurrentAmount(e.target.value)}
                   placeholder="2500"
@@ -544,19 +561,52 @@ export default function GoalsView({
 
             <div>
               <label className="block text-[11px] text-slate-500 mb-1">
-                Link Account for Live Progress (optional)
+                Link Account or Manual Loan for Live Progress (optional)
               </label>
               <select
-                value={linkedAccountId}
-                onChange={(e) => setLinkedAccountId(e.target.value)}
+                value={
+                  linkedAccountId
+                    ? `acc:${linkedAccountId}`
+                    : linkedManualAssetId
+                      ? `manual:${linkedManualAssetId}`
+                      : ""
+                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val.startsWith("acc:")) {
+                    setLinkedAccountId(val.slice(4));
+                    setLinkedManualAssetId("");
+                  } else if (val.startsWith("manual:")) {
+                    setLinkedAccountId("");
+                    setLinkedManualAssetId(val.slice(7));
+                  } else {
+                    setLinkedAccountId("");
+                    setLinkedManualAssetId("");
+                  }
+                }}
                 className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 outline-none"
               >
                 <option value="">Manual progress (no linked account)</option>
-                {accounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.name} ({formatCurrency(acc.currentBalance, { decimals: 0 })})
-                  </option>
-                ))}
+                {accounts.length > 0 ? (
+                  <optgroup label="Plaid Connected Accounts">
+                    {accounts.map((acc) => (
+                      <option key={acc.id} value={`acc:${acc.id}`}>
+                        {acc.name} ({formatCurrency(acc.currentBalance, { decimals: 0 })})
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
+                {manualAssets.length > 0 ? (
+                  <optgroup label="Manual Assets &amp; Loans">
+                    {manualAssets.map((m) => (
+                      <option key={m.id} value={`manual:${m.id}`}>
+                        {m.name} ({m.kind === "liability" ? "-" : "+"}
+                        {formatCurrency(m.balance, { decimals: Number.isInteger(m.balance) ? 0 : 2 })}
+                        {m.paymentMatch ? " • Auto-synced" : ""})
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
               </select>
             </div>
 

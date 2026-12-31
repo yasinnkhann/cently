@@ -18,6 +18,7 @@ export async function PATCH(
       monthlyContribution?: number;
       targetDate?: string | null;
       linkedAccountId?: string | null;
+      linkedManualAssetId?: string | null;
       color?: string;
       notes?: string | null;
     };
@@ -26,7 +27,7 @@ export async function PATCH(
     const existingRes = await db.execute({
       sql: `
         SELECT id, name, target_amount, current_amount, monthly_contribution,
-               target_date, linked_account_id, color, notes
+               target_date, linked_account_id, linked_manual_asset_id, color, notes
         FROM financial_goals WHERE id = ?
       `,
       args: [id],
@@ -77,6 +78,21 @@ export async function PATCH(
       if (check.rows.length === 0) nextLinked = null;
     }
 
+    let nextLinkedManual =
+      body.linkedManualAssetId !== undefined
+        ? body.linkedManualAssetId?.trim() || null
+        : row.linked_manual_asset_id
+          ? String(row.linked_manual_asset_id)
+          : null;
+    if (nextLinked) nextLinkedManual = null;
+    if (nextLinkedManual) {
+      const check = await db.execute({
+        sql: "SELECT id FROM manual_assets WHERE id = ?",
+        args: [nextLinkedManual],
+      });
+      if (check.rows.length === 0) nextLinkedManual = null;
+    }
+
     const nextColor =
       body.color && /^#[0-9a-fA-F]{6}$/.test(body.color.trim())
         ? body.color.trim()
@@ -93,7 +109,7 @@ export async function PATCH(
       sql: `
         UPDATE financial_goals
         SET name = ?, target_amount = ?, current_amount = ?, monthly_contribution = ?,
-            target_date = ?, linked_account_id = ?, color = ?, notes = ?, updated_at = ?
+            target_date = ?, linked_account_id = ?, linked_manual_asset_id = ?, color = ?, notes = ?, updated_at = ?
         WHERE id = ?
       `,
       args: [
@@ -103,6 +119,7 @@ export async function PATCH(
         nextMonthly,
         nextTargetDate,
         nextLinked,
+        nextLinkedManual,
         nextColor,
         nextNotes,
         Date.now(),

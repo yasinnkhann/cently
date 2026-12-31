@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { isValidIsoDate } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -13,12 +14,14 @@ export async function PATCH(
       name?: string;
       balance?: number;
       subtype?: string;
+      paymentMatch?: string | null;
+      balanceAsOfDate?: string | null;
       notes?: string | null;
     };
 
     const db = await getDb();
     const existing = await db.execute({
-      sql: "SELECT id, name, subtype, balance, notes FROM manual_assets WHERE id = ?",
+      sql: "SELECT id, name, subtype, balance, payment_match, balance_as_of_date, notes FROM manual_assets WHERE id = ?",
       args: [id],
     });
     if (existing.rows.length === 0) {
@@ -32,16 +35,30 @@ export async function PATCH(
       body.balance !== undefined && Number.isFinite(Number(body.balance)) && Number(body.balance) >= 0
         ? Number(Number(body.balance).toFixed(2))
         : Number(row.balance);
+    const nextPaymentMatch =
+      body.paymentMatch !== undefined
+        ? body.paymentMatch?.trim().slice(0, 80) || null
+        : row.payment_match
+          ? String(row.payment_match)
+          : null;
+    const nextAsOfDate =
+      body.balanceAsOfDate !== undefined
+        ? body.balanceAsOfDate && isValidIsoDate(body.balanceAsOfDate.trim())
+          ? body.balanceAsOfDate.trim()
+          : null
+        : row.balance_as_of_date
+          ? String(row.balance_as_of_date)
+          : null;
     const nextNotes =
       body.notes !== undefined ? body.notes?.trim() || null : row.notes ? String(row.notes) : null;
 
     await db.execute({
       sql: `
         UPDATE manual_assets
-        SET name = ?, subtype = ?, balance = ?, notes = ?, updated_at = ?
+        SET name = ?, subtype = ?, balance = ?, payment_match = ?, balance_as_of_date = ?, notes = ?, updated_at = ?
         WHERE id = ?
       `,
-      args: [nextName, nextSubtype, nextBalance, nextNotes, Date.now(), id],
+      args: [nextName, nextSubtype, nextBalance, nextPaymentMatch, nextAsOfDate, nextNotes, Date.now(), id],
     });
 
     return NextResponse.json({ ok: true });

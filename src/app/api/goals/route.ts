@@ -16,6 +16,7 @@ export async function POST(request: Request) {
       monthlyContribution?: number;
       targetDate?: string | null;
       linkedAccountId?: string | null;
+      linkedManualAssetId?: string | null;
       color?: string;
       notes?: string | null;
     };
@@ -59,6 +60,16 @@ export async function POST(request: Request) {
       if (check.rows.length === 0) linkedAccountId = null;
     }
 
+    let linkedManualAssetId: string | null =
+      !linkedAccountId && body.linkedManualAssetId ? body.linkedManualAssetId.trim() || null : null;
+    if (linkedManualAssetId) {
+      const check = await db.execute({
+        sql: "SELECT id FROM manual_assets WHERE id = ?",
+        args: [linkedManualAssetId],
+      });
+      if (check.rows.length === 0) linkedManualAssetId = null;
+    }
+
     const id = `goal_${crypto.randomUUID().slice(0, 12)}`;
     const now = Date.now();
 
@@ -66,9 +77,9 @@ export async function POST(request: Request) {
       sql: `
         INSERT INTO financial_goals (
           id, name, type, target_amount, current_amount, monthly_contribution,
-          target_date, linked_account_id, color, notes, created_at, updated_at
+          target_date, linked_account_id, linked_manual_asset_id, color, notes, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
       args: [
         id,
@@ -79,6 +90,7 @@ export async function POST(request: Request) {
         Number(monthlyContribution.toFixed(2)),
         targetDate,
         linkedAccountId,
+        linkedManualAssetId,
         color,
         body.notes?.trim() || null,
         now,

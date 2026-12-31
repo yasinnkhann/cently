@@ -43,12 +43,22 @@ export function normalizeMerchant(
     };
   }
 
+  // Canonicalize Launch Servicing ACH variants (with/without "Acct Paymt ... Xxxxx3000 Borrower")
+  if (/\blaunch\s+servicing\b/i.test(source)) {
+    return {
+      key: "launch servicing",
+      display: "Launch Servicing",
+    };
+  }
+
   const cleaned = source
     .replace(/\b(MONEY\s+TRANSFER\s+AUTHORIZED|POS|ACH|DEBIT|CREDIT|PURCHASE|CHECKCARD|WEB PMTS|RECURRING|AUTOPAY|ONLINE PMT)\b/gi, " ")
+    .replace(/\b(?:ACCT|ACCOUNT)\s*(?:PAYMT|PMT|PAYMENT)\b/gi, " ")
     .replace(/\b(?:REF|CONF)\s*#?\s*[A-Z0-9-]+\b/gi, " ")
     .replace(/\b(?:DES|ID|INDN|CO\s*ID):[A-Z0-9-]+\b/gi, " ")
     .replace(/\bON\s+\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/gi, " ")
     .replace(/[*#][A-Z0-9-]+/gi, " ")
+    .replace(/\bX{2,}\d+\b/gi, " ")
     .replace(/\b[A-Z]?\d{5,}\b/g, " ")
     .replace(/\bCARD\s+\d{4}\b/gi, " ")
     .replace(/\.(com|net|org|io|co)\b/gi, "")

@@ -825,6 +825,70 @@ export function computeSafeToSpend(input: {
   };
 }
 
+export function getMatchingManualAssetTransactions(
+  asset: { paymentMatch?: string | null; balanceAsOfDate?: string | null },
+  transactions: TransactionRecord[]
+): TransactionRecord[] {
+  const needle = asset.paymentMatch?.trim().toLowerCase() ?? "";
+  if (needle.length < 2) return [];
+  const asOf = asset.balanceAsOfDate?.trim() || null;
+
+  return transactions
+    .filter((tx) => {
+      if (tx.pending || tx.isExcluded || tx.amount <= 0) return false;
+      if (asOf && tx.date <= asOf) return false;
+      const haystack = `${tx.merchantName ?? ""} ${tx.name} ${tx.normalizedMerchant}`.toLowerCase();
+      return haystack.includes(needle);
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export function computeManualAssetsWithSync(
+  rawAssets: ManualAssetRecord[],
+  transactions: TransactionRecord[]
+): ManualAssetRecord[] {
+  return rawAssets.map((asset) => {
+    const baseBalance = Number((asset.baseBalance ?? asset.balance).toFixed(2));
+    const paymentMatch = asset.paymentMatch?.trim() || null;
+    const balanceAsOfDate = asset.balanceAsOfDate?.trim() || null;
+    if (!paymentMatch || paymentMatch.length < 2) {
+      return {
+        ...asset,
+        baseBalance,
+        balance: baseBalance,
+        paymentMatch,
+        balanceAsOfDate,
+        autoSyncedPaid: 0,
+        autoSyncedCount: 0,
+        lastAutoPaymentDate: null,
+      };
+    }
+
+    const matched = getMatchingManualAssetTransactions(
+      { paymentMatch, balanceAsOfDate },
+      transactions
+    );
+    const matchedTotal = Number(
+      matched.reduce((s, t) => s + Math.abs(t.amount), 0).toFixed(2)
+    );
+    const effectiveBalance =
+      asset.kind === "liability"
+        ? Number(Math.max(0, baseBalance - matchedTotal).toFixed(2))
+        : Number(Math.max(0, baseBalance + matchedTotal).toFixed(2));
+
+    return {
+      ...asset,
+      baseBalance,
+      balance: effectiveBalance,
+      paymentMatch,
+      balanceAsOfDate,
+      autoSyncedPaid: matchedTotal,
+      autoSyncedCount: matched.length,
+      lastAutoPaymentDate: matched[0]?.date ?? null,
+    };
+  });
+}
+
 export function computeGoalsProgress(
   rawGoals: Array<{
     id: string;
@@ -835,18 +899,23 @@ export function computeGoalsProgress(
     monthlyContribution: number;
     targetDate: string | null;
     linkedAccountId: string | null;
+    linkedManualAssetId?: string | null;
     color: string;
     notes: string | null;
     createdAt: number;
     updatedAt: number;
   }>,
   accounts: AccountRecord[],
-  todayIso: string
+  todayIso: string,
+  manualAssets: ManualAssetRecord[] = []
 ): FinancialGoalRecord[] {
   const accMap = new Map(accounts.map((a) => [a.id, a]));
+  const manualMap = new Map(manualAssets.map((m) => [m.id, m]));
 
   return rawGoals.map((g) => {
     const linked = g.linkedAccountId ? accMap.get(g.linkedAccountId) ?? null : null;
+    const linkedManual =
+      !linked && g.linkedManualAssetId ? manualMap.get(g.linkedManualAssetId) ?? null : null;
     let effectiveCurrent = g.currentAmount;
 
     if (linked) {
@@ -854,6 +923,12 @@ export function computeGoalsProgress(
         effectiveCurrent = Math.max(0, linked.currentBalance);
       } else {
         effectiveCurrent = Math.max(0, g.targetAmount - Math.abs(linked.currentBalance));
+      }
+    } else if (linkedManual) {
+      if (g.type === "savings") {
+        effectiveCurrent = Math.max(0, linkedManual.balance);
+      } else {
+        effectiveCurrent = Math.max(0, g.targetAmount - Math.abs(linkedManual.balance));
       }
     }
 
@@ -879,10 +954,19 @@ export function computeGoalsProgress(
       }
     }
 
+    const syncSourceLabel = linked
+      ? linked.name
+      : linkedManual
+        ? `${linkedManual.name}${linkedManual.paymentMatch ? " (Auto)" : ""}`
+        : null;
+
     return {
       ...g,
       effectiveCurrentAmount: Number(effectiveCurrent.toFixed(2)),
       linkedAccountName: linked ? linked.name : null,
+      linkedManualAssetId: linkedManual ? linkedManual.id : g.linkedManualAssetId ?? null,
+      linkedManualAssetName: linkedManual ? linkedManual.name : null,
+      syncSourceLabel,
       progressPct,
       remainingAmount,
       monthsToGoal,

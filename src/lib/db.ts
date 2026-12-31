@@ -182,6 +182,8 @@ async function initSchema(db: Client): Promise<void> {
       kind TEXT NOT NULL DEFAULT 'asset',
       subtype TEXT NOT NULL DEFAULT 'other',
       balance REAL NOT NULL DEFAULT 0,
+      payment_match TEXT,
+      balance_as_of_date TEXT,
       notes TEXT,
       updated_at INTEGER NOT NULL
     );
@@ -226,6 +228,7 @@ async function initSchema(db: Client): Promise<void> {
       monthly_contribution REAL NOT NULL DEFAULT 0,
       target_date TEXT,
       linked_account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+      linked_manual_asset_id TEXT REFERENCES manual_assets(id) ON DELETE SET NULL,
       color TEXT NOT NULL DEFAULT '#10b981',
       notes TEXT,
       created_at INTEGER NOT NULL,
@@ -423,5 +426,20 @@ async function initSchema(db: Client): Promise<void> {
   const liabCols = await db.execute("PRAGMA table_info(account_liabilities)");
   if (!liabCols.rows.some((r) => String(r.name) === "user_overridden")) {
     await db.execute("ALTER TABLE account_liabilities ADD COLUMN user_overridden INTEGER NOT NULL DEFAULT 0");
+  }
+
+  const manualAssetCols = await db.execute("PRAGMA table_info(manual_assets)");
+  if (!manualAssetCols.rows.some((r) => String(r.name) === "payment_match")) {
+    await db.execute("ALTER TABLE manual_assets ADD COLUMN payment_match TEXT");
+  }
+  if (!manualAssetCols.rows.some((r) => String(r.name) === "balance_as_of_date")) {
+    await db.execute("ALTER TABLE manual_assets ADD COLUMN balance_as_of_date TEXT");
+  }
+
+  const goalCols = await db.execute("PRAGMA table_info(financial_goals)");
+  if (!goalCols.rows.some((r) => String(r.name) === "linked_manual_asset_id")) {
+    await db.execute(
+      "ALTER TABLE financial_goals ADD COLUMN linked_manual_asset_id TEXT REFERENCES manual_assets(id) ON DELETE SET NULL"
+    );
   }
 }

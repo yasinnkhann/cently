@@ -37,6 +37,8 @@ export interface CentlyBackupPayload {
     kind: string;
     subtype: string;
     balance: number;
+    paymentMatch?: string | null;
+    balanceAsOfDate?: string | null;
     notes: string | null;
     updatedAt: number;
   }>;
@@ -119,6 +121,7 @@ export interface CentlyBackupPayload {
     monthlyContribution: number;
     targetDate: string | null;
     linkedAccountId: string | null;
+    linkedManualAssetId?: string | null;
     color: string;
     notes: string | null;
     createdAt: number;
@@ -299,7 +302,7 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
     db.execute("SELECT scope, target_key, display_label, bucket, updated_at FROM allocation_overrides ORDER BY scope ASC, target_key ASC"),
     db.execute("SELECT id, pattern, category, is_transfer, created_at FROM category_rules"),
     db.execute("SELECT name, color, created_at FROM custom_categories"),
-    db.execute("SELECT id, name, kind, subtype, balance, notes, updated_at FROM manual_assets"),
+    db.execute("SELECT id, name, kind, subtype, balance, payment_match, balance_as_of_date, notes, updated_at FROM manual_assets"),
     db.execute(`
       SELECT id, merchant_key, name, category, direction, amount, cadence, next_due_date,
              end_date, payments_remaining, account_name, cancel_url, status, notes, created_at, updated_at
@@ -313,7 +316,7 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
     `),
     db.execute(`
       SELECT id, name, type, target_amount, current_amount, monthly_contribution,
-             target_date, linked_account_id, color, notes, created_at, updated_at
+             target_date, linked_account_id, linked_manual_asset_id, color, notes, created_at, updated_at
       FROM financial_goals
     `),
     db.execute(`
@@ -537,6 +540,8 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
       kind: String(r.kind),
       subtype: String(r.subtype),
       balance: Number(r.balance),
+      paymentMatch: r.payment_match ? String(r.payment_match) : null,
+      balanceAsOfDate: r.balance_as_of_date ? String(r.balance_as_of_date) : null,
       notes: r.notes ? String(r.notes) : null,
       updatedAt: Number(r.updated_at),
     })),
@@ -638,6 +643,7 @@ export async function exportCentlyBackup(db: Client): Promise<CentlyBackupPayloa
       monthlyContribution: Number(r.monthly_contribution),
       targetDate: r.target_date ? String(r.target_date) : null,
       linkedAccountId: r.linked_account_id ? String(r.linked_account_id) : null,
+      linkedManualAssetId: r.linked_manual_asset_id ? String(r.linked_manual_asset_id) : null,
       color: String(r.color),
       notes: r.notes ? String(r.notes) : null,
       createdAt: Number(r.created_at),
@@ -797,11 +803,14 @@ export async function restoreCentlyBackup(
 
   // Preload current keys so the entire restore commits in one atomic write batch
   // (also avoids libsql's sqlite3 transaction() detaching :memory: connections).
-  const [itemsRows, accRows, txRows] = await Promise.all([
+  const [itemsRows, accRows, txRows, existingManualRows] = await Promise.all([
     db.execute("SELECT id, item_id FROM plaid_items"),
     db.execute("SELECT id, plaid_account_id FROM accounts"),
     db.execute("SELECT id, plaid_transaction_id, date, normalized_merchant, amount FROM transactions"),
+    db.execute("SELECT id FROM manual_assets"),
   ]);
+
+  const validManualIds = new Set<string>(existingManualRows.rows.map((r) => String(r.id)));
 
   const virtualItemByKey = new Map<string, string>();
   for (const r of itemsRows.rows) {
@@ -928,15 +937,18 @@ export async function restoreCentlyBackup(
 
   for (const a of data.manualAssets ?? []) {
     if (!a?.id || !a?.name) continue;
+    validManualIds.add(String(a.id));
     stmts.push({
       sql: `
-        INSERT INTO manual_assets (id, name, kind, subtype, balance, notes, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO manual_assets (id, name, kind, subtype, balance, payment_match, balance_as_of_date, notes, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = excluded.name,
           kind = excluded.kind,
           subtype = excluded.subtype,
           balance = excluded.balance,
+          payment_match = excluded.payment_match,
+          balance_as_of_date = excluded.balance_as_of_date,
           notes = excluded.notes,
           updated_at = excluded.updated_at
       `,
@@ -946,6 +958,8 @@ export async function restoreCentlyBackup(
         String(a.kind || "asset"),
         String(a.subtype || "other"),
         Number(a.balance) || 0,
+        a.paymentMatch ?? null,
+        a.balanceAsOfDate ?? null,
         a.notes ?? null,
         Number(a.updatedAt) || now,
       ],
@@ -1233,13 +1247,18 @@ export async function restoreCentlyBackup(
     const explicitUnlink = g.linkedAccountId === null;
     const linkedAcc =
       g.linkedAccountId && validAccIds.has(g.linkedAccountId) ? g.linkedAccountId : null;
+    const explicitManualUnlink = g.linkedManualAssetId === null;
+    const linkedManual =
+      !linkedAcc && g.linkedManualAssetId && validManualIds.has(g.linkedManualAssetId)
+        ? g.linkedManualAssetId
+        : null;
     stmts.push({
       sql: `
         INSERT INTO financial_goals (
           id, name, type, target_amount, current_amount, monthly_contribution,
-          target_date, linked_account_id, color, notes, created_at, updated_at
+          target_date, linked_account_id, linked_manual_asset_id, color, notes, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = excluded.name,
           type = excluded.type,
@@ -1248,6 +1267,7 @@ export async function restoreCentlyBackup(
           monthly_contribution = excluded.monthly_contribution,
           target_date = excluded.target_date,
           linked_account_id = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(excluded.linked_account_id, financial_goals.linked_account_id) END,
+          linked_manual_asset_id = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(excluded.linked_manual_asset_id, financial_goals.linked_manual_asset_id) END,
           color = excluded.color,
           notes = excluded.notes,
           updated_at = excluded.updated_at
@@ -1261,11 +1281,13 @@ export async function restoreCentlyBackup(
         Number(g.monthlyContribution) || 0,
         g.targetDate ?? null,
         linkedAcc,
+        linkedManual,
         String(g.color || "#10b981"),
         g.notes ?? null,
         Number(g.createdAt) || now,
         Number(g.updatedAt) || now,
         explicitUnlink ? 1 : 0,
+        explicitManualUnlink || Boolean(linkedAcc) ? 1 : 0,
       ],
     });
     counts.goals += 1;
