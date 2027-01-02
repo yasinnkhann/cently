@@ -34,6 +34,7 @@ import {
   TrendingDown,
   TrendingUp,
   Wallet,
+  X,
 } from "lucide-react";
 import { getCategoryColor, type CategoryName, type DashboardPayload } from "@/types/finance";
 import { computeReviewQueue } from "@/lib/refundMatcher";
@@ -334,6 +335,7 @@ export default function CentlyApp({
           spendingAnomalies: nextAnomalies,
           netWorthInsights: prev.netWorthInsights,
           items: prev.items,
+          dismissedAlertIds: prev.dismissedAlertIds,
           hasAccounts: prev.accounts.some((a) => !a.hidden),
           largeTxThreshold: prev.notificationSettings.largeTxThreshold,
         });
@@ -1557,49 +1559,97 @@ export default function CentlyApp({
                     <>
                     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
                       {(showAllAlerts ? data.alerts : data.alerts.slice(0, 3)).map((al) => (
-                        <button
-                          key={al.id}
-                          type="button"
-                          onClick={() => {
-                            if (al.targetTab === "budgets" && al.targetCategory) {
-                              setBudgetInspectJump(al.targetCategory);
-                              navigateTab("budgets");
-                            } else if (al.targetTab === "transactions") {
-                              jumpToTransactions({
-                                search: al.targetSearch,
-                                openTxId: al.targetTxId,
-                              });
-                            } else if (al.targetTab === "recurring") {
-                              setRecurringHighlightKey(al.targetMerchantKey ?? null);
-                              navigateTab("recurring");
-                            } else {
-                              navigateTab(al.targetTab);
-                            }
-                          }}
-                          className={`text-left p-3 rounded-xl border text-xs transition-colors cursor-pointer ${
-                            al.severity === "danger"
-                              ? "bg-rose-50 border-rose-300 hover:bg-rose-100/80"
-                              : al.severity === "warning"
-                                ? "bg-amber-50/80 border-amber-200 hover:bg-amber-100/80"
-                                : "bg-sky-50/80 border-sky-200 hover:bg-sky-100/80"
-                          }`}
-                        >
-                          <div className="font-semibold text-slate-900 flex items-center gap-1.5">
-                            <AlertTriangle
-                              className={`w-3.5 h-3.5 shrink-0 ${
-                                al.severity === "danger"
-                                  ? "text-rose-600"
-                                  : al.severity === "warning"
-                                    ? "text-amber-700"
-                                    : "text-sky-600"
-                              }`}
-                            />
-                            <span className="truncate">{redactText(al.title)}</span>
-                          </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5 truncate">
-                            {redactText(al.detail)}
-                          </div>
-                        </button>
+                        <div key={al.id} className="relative group">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (al.targetTab === "budgets" && al.targetCategory) {
+                                setBudgetInspectJump(al.targetCategory);
+                                navigateTab("budgets");
+                              } else if (al.targetTab === "transactions") {
+                                jumpToTransactions({
+                                  search: al.targetSearch,
+                                  openTxId: al.targetTxId,
+                                });
+                              } else if (al.targetTab === "recurring") {
+                                setRecurringHighlightKey(al.targetMerchantKey ?? null);
+                                navigateTab("recurring");
+                              } else {
+                                navigateTab(al.targetTab);
+                              }
+                            }}
+                            className={`w-full h-full text-left p-3 ${al.dismissible ? "pr-8" : ""} rounded-xl border text-xs transition-colors cursor-pointer ${
+                              al.severity === "danger"
+                                ? "bg-rose-50 border-rose-300 hover:bg-rose-100/80"
+                                : al.severity === "warning"
+                                  ? "bg-amber-50/80 border-amber-200 hover:bg-amber-100/80"
+                                  : "bg-sky-50/80 border-sky-200 hover:bg-sky-100/80"
+                            }`}
+                          >
+                            <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+                              <AlertTriangle
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  al.severity === "danger"
+                                    ? "text-rose-600"
+                                    : al.severity === "warning"
+                                      ? "text-amber-700"
+                                      : "text-sky-600"
+                                }`}
+                              />
+                              <span className="truncate">{redactText(al.title)}</span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                              {redactText(al.detail)}
+                            </div>
+                          </button>
+                          {al.dismissible ? (
+                            <button
+                              type="button"
+                              aria-label={`Dismiss ${al.title}`}
+                              title={
+                                al.kind === "duplicate"
+                                  ? "Not a duplicate — dismiss alert"
+                                  : "Dismiss alert"
+                              }
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                setData((prev) => ({
+                                  ...prev,
+                                  alerts: prev.alerts.filter((x) => x.id !== al.id),
+                                  dismissedAlertIds: [
+                                    ...(prev.dismissedAlertIds ?? []),
+                                    al.id,
+                                  ],
+                                }));
+                                try {
+                                  await fetchJson("/api/alerts/dismiss", {
+                                    method: "POST",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: JSON.stringify({ alertId: al.id }),
+                                    fallbackError: "Failed to dismiss alert",
+                                  });
+                                  notify(
+                                    al.kind === "duplicate"
+                                      ? "Marked as not a duplicate"
+                                      : "Alert dismissed",
+                                    "info"
+                                  );
+                                } catch (err) {
+                                  notify(
+                                    err instanceof Error
+                                      ? err.message
+                                      : "Failed to persist dismissal",
+                                    "error"
+                                  );
+                                  void refreshData();
+                                }
+                              }}
+                              className="absolute right-2 top-2 p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-white/80 transition-colors cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          ) : null}
+                        </div>
                       ))}
                     </div>
                     {data.alerts.length > 3 ? (

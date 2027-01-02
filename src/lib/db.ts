@@ -368,6 +368,11 @@ async function initSchema(db: Client): Promise<void> {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS dismissed_alerts (
+      alert_id TEXT PRIMARY KEY,
+      dismissed_at INTEGER NOT NULL
+    );
   `);
 
   // Idempotent column migrations for existing SQLite/Turso databases

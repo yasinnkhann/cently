@@ -10,7 +10,11 @@ import {
   type AskQuery,
   type AskTxLite,
 } from "@/lib/askCently";
-import { getEffectiveExpenseAmount } from "@/lib/analyticsCore";
+import {
+  computeHysaSweepPlan,
+  getCardPerkPeriodKey,
+  getEffectiveExpenseAmount,
+} from "@/lib/analyticsCore";
 import { simulateWhatIfScenario } from "@/lib/cashflowPlanner";
 import { projectFutureCashFlow } from "@/lib/futureForecast";
 import { formatCurrency } from "@/lib/format";
@@ -265,11 +269,21 @@ export function buildGatewayAskTools(
     }),
     execute: async ({ monthsHistory }) => {
       const creditMap = new Map(payload.accounts.map((a) => [a.id, a]));
+      const hysaSweepPlan = payload.cashYield
+        ? computeHysaSweepPlan({
+            cashYield: payload.cashYield,
+            emergencyRunway: payload.emergencyRunway,
+            safeToSpend: payload.safeToSpend,
+            reserveMonths: 1,
+            inFlightTransferAmount: payload.netWorthInsights?.inFlightTransferAmount ?? 0,
+          })
+        : null;
       return {
         todayIso,
         selectedMonth: payload.selectedMonth,
         safeToSpend: payload.safeToSpend,
         netWorth: payload.netWorth,
+        netWorthInsights: payload.netWorthInsights ?? null,
         monthlyHistory: payload.monthlyHistory.slice(-monthsHistory).map((m) => ({
           month: m.month,
           label: m.label,
@@ -372,6 +386,78 @@ export function buildGatewayAskTools(
           increase: h.priceChangeAmount,
           pct: h.priceChangePct,
           currentAmount: h.lastAmount,
+        })),
+        cashYield: payload.cashYield
+          ? {
+              weightedAvgApy: payload.cashYield.weightedAvgApy,
+              projectedAnnualInterest: payload.cashYield.projectedAnnualInterest,
+              idleSavingsBalance: payload.cashYield.idleSavingsBalance,
+              potentialExtraAnnualInterest: payload.cashYield.potentialExtraAnnualInterest,
+              totalInterestEarnedYtd: payload.cashYield.totalInterestEarnedYtd,
+              accounts: payload.cashYield.accounts.map((a) => ({
+                name: a.name,
+                balance: a.balance,
+                apy: a.apy,
+                impliedApy: a.impliedApy,
+                apyStatus: a.apyStatus,
+                lastInterestAmount: a.lastInterestAmount,
+                interestEarnedYtd: a.interestEarnedYtd,
+              })),
+              hysaSweepPlan,
+            }
+          : null,
+        rothAndInvestments: payload.investmentInsights
+          ? {
+              hasRothAccount: payload.investmentInsights.hasRothAccount,
+              rothBalance: payload.investmentInsights.rothBalance,
+              rothPrincipalBasis: payload.investmentInsights.rothPrincipalBasis,
+              rothEstimatedEarnings: payload.investmentInsights.rothEstimatedEarnings,
+              rothUninvestedCash: payload.investmentInsights.rothUninvestedCash,
+              activeRothTaxYear: payload.investmentInsights.activeRothTaxYear,
+              rothTaxYears: payload.investmentInsights.rothTaxYears,
+            }
+          : null,
+        cardTrackers: payload.cardTrackers
+          ? {
+              activeCount: payload.cardTrackers.activeCount,
+              canceledCount: payload.cardTrackers.canceledCount,
+              openedLast24MoCount: payload.cardTrackers.openedLast24MoCount,
+              renewalsSoonCount: payload.cardTrackers.renewalsSoonCount,
+              totalNetValue: payload.cardTrackers.totalNetValue,
+              cards: payload.cardTrackers.cards.slice(0, 12).map((c) => {
+                let unclaimedPerksCount = 0;
+                let unclaimedPerksValue = 0;
+                if (c.status !== "canceled") {
+                  for (const perk of c.perks) {
+                    if (!perk.usedPeriods.includes(getCardPerkPeriodKey(perk.cadence, todayIso))) {
+                      unclaimedPerksCount += 1;
+                      unclaimedPerksValue += perk.value;
+                    }
+                  }
+                }
+                return {
+                  cardName: c.cardName,
+                  status: c.status,
+                  annualFee: c.annualFee,
+                  effectiveRenewalDate: c.effectiveRenewalDate,
+                  daysUntilRenewal: c.daysUntilRenewal,
+                  bonusEarned: c.bonusEarned,
+                  bonusRemaining: c.bonusRemaining,
+                  daysSinceLastActivity: c.daysSinceLastActivity,
+                  unclaimedPerksCount,
+                  unclaimedPerksValue,
+                };
+              }),
+            }
+          : null,
+        taxPrep: (payload.taxPrep ?? []).slice(0, 2).map((t) => ({
+          taxYear: t.taxYear,
+          taxableInterestYtd: t.taxableInterestYtd ?? 0,
+          taxableDividendsYtd: t.taxableDividendsYtd,
+          taxFreeDividendsYtd: t.taxFreeDividendsYtd,
+          taxableRealizedProceedsYtd: t.taxableRealizedProceedsYtd,
+          rothContributionsYtd: t.rothContributionsYtd,
+          totalTaggedDeductibles: t.totalTaggedDeductibles,
         })),
         activeCategories: payload.allCategories,
       };

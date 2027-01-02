@@ -136,6 +136,7 @@ export async function loadDashboardPayload(
     iousRes,
     plannedEventsRes,
     cardTrackersRes,
+    dismissedAlertsRes,
   ] = await Promise.all([
     db.execute(`
       SELECT id, item_id, institution_id, institution_name, status, error_message, is_demo, last_synced_at, created_at
@@ -243,6 +244,11 @@ export async function loadDashboardPayload(
              perks_json, notes, created_at, updated_at
       FROM card_trackers
       ORDER BY created_at DESC
+    `),
+    db.execute(`
+      SELECT alert_id
+      FROM dismissed_alerts
+      ORDER BY dismissed_at DESC
     `),
   ]);
 
@@ -759,6 +765,8 @@ export async function loadDashboardPayload(
     todayIso,
   });
 
+  const dismissedAlertIds = dismissedAlertsRes.rows.map((r) => String(r.alert_id));
+
   const alerts = computeSmartAlerts({
     transactions,
     selectedMonth: analytics.selectedMonth,
@@ -773,6 +781,7 @@ export async function loadDashboardPayload(
     spendingAnomalies,
     netWorthInsights,
     items,
+    dismissedAlertIds,
     hasAccounts: accounts.some((a) => !a.hidden),
     largeTxThreshold: notificationSettings.largeTxThreshold,
   });
@@ -864,6 +873,7 @@ export async function loadDashboardPayload(
     expenseCategories,
     goals,
     alerts,
+    dismissedAlertIds,
     tagSummaries,
     annualReports,
     merchantInsights,

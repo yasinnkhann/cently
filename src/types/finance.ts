@@ -451,6 +451,7 @@ export interface SmartAlertRecord {
   targetTxId?: string;
   targetSearch?: string;
   targetMerchantKey?: string;
+  dismissible?: boolean;
 }
 
 export interface CategoryContributorItem {
@@ -833,6 +834,8 @@ export interface TaxTagBucketSummary {
 
 export interface TaxPrepSummary {
   taxYear: number;
+  taxableInterestYtd?: number;
+  interestByAccount?: Array<{ accountName: string; amount: number }>;
   taxableDividendsYtd: number;
   taxFreeDividendsYtd: number;
   taxableRealizedProceedsYtd: number;
@@ -1094,6 +1097,7 @@ export interface DashboardPayload {
   expenseCategories: CategoryName[];
   goals: FinancialGoalRecord[];
   alerts: SmartAlertRecord[];
+  dismissedAlertIds?: string[];
   tagSummaries: TagSummaryRecord[];
   annualReports: AnnualReportSummary[];
   merchantInsights: MerchantInsightRecord[];

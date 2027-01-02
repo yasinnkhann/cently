@@ -1785,6 +1785,7 @@ export function computeSmartAlerts(input: {
     inFlightDetail: string | null;
   };
   items?: Array<{ id: string; institutionName: string; status: string }>;
+  dismissedAlertIds?: Iterable<string>;
   hasAccounts: boolean;
   largeTxThreshold?: number;
 }): SmartAlertRecord[] {
@@ -1879,6 +1880,7 @@ export function computeSmartAlerts(input: {
           detail: `Two identical $${a.amount.toFixed(2)} charges on ${a.date} and ${b.date}.`,
           targetTab: "transactions",
           targetSearch: a.merchantName || a.name,
+          dismissible: true,
         });
       }
     }
@@ -1904,6 +1906,7 @@ export function computeSmartAlerts(input: {
       detail: `${largeDiscretionary.category} charge on ${largeDiscretionary.date}.`,
       targetTab: "transactions",
       targetTxId: largeDiscretionary.id,
+      dismissible: true,
     });
   }
 
@@ -2072,6 +2075,7 @@ export function computeSmartAlerts(input: {
         ).toLocaleString()}).`,
         targetTab: "reports",
         targetCategory: unbudgetedTop.category,
+        dismissible: true,
       });
     }
   }
@@ -2134,14 +2138,24 @@ export function computeSmartAlerts(input: {
     }
   }
 
+  const dismissedSet = new Set(input.dismissedAlertIds ?? []);
   const SEVERITY_RANK: Record<SmartAlertRecord["severity"], number> = {
     danger: 0,
     warning: 1,
     info: 2,
   };
+  const getAlertPriority = (a: SmartAlertRecord): number => {
+    if (a.kind === "transfer_in_transit") return 1;
+    if (a.kind === "over_budget") {
+      const m = a.title.match(/over budget by \$([\d,]+)/i);
+      if (m && Number(m[1].replace(/,/g, "")) < 10) return 2;
+    }
+    return SEVERITY_RANK[a.severity];
+  };
   return alerts
-    .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
-    .slice(0, 8);
+    .filter((a) => !dismissedSet.has(a.id))
+    .sort((a, b) => getAlertPriority(a) - getAlertPriority(b))
+    .slice(0, 10);
 }
 
 const CASH_EQUIVALENT_TICKERS = new Set([
@@ -2970,6 +2984,9 @@ export function computeTaxPrepSummaries(input: {
     visibleInvAccounts.map((a) => [a.id, classifyTaxBucket(a)])
   );
   const visibleAccIds = new Set(visibleInvAccounts.map((a) => a.id));
+  const visibleDepositoryIds = new Set(
+    input.accounts.filter((a) => !a.hidden && a.type === "depository").map((a) => a.id)
+  );
   const cashDivSigs = buildCashDividendSignatures(input.investmentTransactions, visibleAccIds);
   const contributionEvents = extractDeduplicatedContributions({
     accounts: input.accounts,
@@ -2984,6 +3001,18 @@ export function computeTaxPrepSummaries(input: {
     let taxableDividendsYtd = 0;
     let taxFreeDividendsYtd = 0;
     let taxableRealizedProceedsYtd = 0;
+    let taxableInterestYtd = 0;
+    const interestAccountMap = new Map<string, number>();
+
+    for (const tx of input.transactions) {
+      if (!tx.date.startsWith(prefix)) continue;
+      if (!visibleDepositoryIds.has(tx.accountId)) continue;
+      if (!isBankInterestTransaction(tx)) continue;
+      const amt = Math.abs(tx.amount);
+      taxableInterestYtd += amt;
+      const accLabel = tx.accountName || "Bank Account";
+      interestAccountMap.set(accLabel, (interestAccountMap.get(accLabel) ?? 0) + amt);
+    }
 
     for (const itx of input.investmentTransactions) {
       if (!itx.date.startsWith(prefix) || !visibleAccIds.has(itx.accountId)) continue;
@@ -3052,8 +3081,17 @@ export function computeTaxPrepSummaries(input: {
       }))
       .sort((a, b) => b.totalAmount - a.totalAmount);
 
+    const interestByAccount = Array.from(interestAccountMap.entries())
+      .map(([accountName, amount]) => ({
+        accountName,
+        amount: Number(amount.toFixed(2)),
+      }))
+      .sort((a, b) => b.amount - a.amount);
+
     return {
       taxYear,
+      taxableInterestYtd: Number(taxableInterestYtd.toFixed(2)),
+      interestByAccount,
       taxableDividendsYtd: Number(taxableDividendsYtd.toFixed(2)),
       taxFreeDividendsYtd: Number(taxFreeDividendsYtd.toFixed(2)),
       taxableRealizedProceedsYtd: Number(taxableRealizedProceedsYtd.toFixed(2)),

@@ -3796,4 +3796,162 @@ describe("Cash Yield, Backup/Restore, Schedule History, Security & Privacy", () 
     expect(alerts.some((a) => a.kind === "transfer_in_transit")).toBe(true);
     expect(alerts.some((a) => a.kind === "bank_sync_error")).toBe(true);
   });
+
+  it("tracks 1099-INT bank interest in Tax Prep, supports alert dismissal & priority, and skips micro budget digest spam", () => {
+    const everSav = {
+      ...makeTestDepository("acc_ever", "EverBank Performance Savings", "savings", 3410),
+      apy: 4.2,
+    };
+    const wfSav = {
+      ...makeTestDepository("acc_wf", "Platinum Savings", "savings", 48515),
+      apy: 0.01,
+    };
+
+    const interestTxs = [
+      makeTx({
+        id: "int_1",
+        accountId: "acc_ever",
+        accountName: "EverBank Performance Savings",
+        date: "2026-12-31",
+        name: "Interest Credit",
+        merchantName: "Interest Credit",
+        amount: -11.79,
+        category: "Income",
+      }),
+      makeTx({
+        id: "int_2",
+        accountId: "acc_wf",
+        accountName: "Platinum Savings",
+        date: "2026-11-30",
+        name: "Interest Payment",
+        merchantName: "Interest Payment",
+        amount: -0.52,
+        category: "Income",
+      }),
+    ];
+
+    const tax = computeTaxPrepSummaries({
+      accounts: [everSav, wfSav],
+      transactions: interestTxs,
+      investmentTransactions: [],
+      todayIso: "2026-12-31",
+    });
+    const y2026 = tax.find((t) => t.taxYear === 2026)!;
+    expect(y2026.taxableInterestYtd).toBe(12.31);
+    expect(y2026.interestByAccount).toEqual([
+      { accountName: "EverBank Performance Savings", amount: 11.79 },
+      { accountName: "Platinum Savings", amount: 0.52 },
+    ]);
+
+    // Dismissible duplicate + priority keeping transfer_in_transit above tiny $2 over-budget alerts
+    const cafeTxs = [
+      makeTx({
+        id: "cafe1",
+        accountId: "acc_wf",
+        date: "2026-12-20",
+        name: "Cafe No Se",
+        merchantName: "Cafe No Se",
+        normalizedMerchant: "cafe no se",
+        amount: 24,
+        category: "Dining",
+      }),
+      makeTx({
+        id: "cafe2",
+        accountId: "acc_wf",
+        date: "2026-12-21",
+        name: "Cafe No Se",
+        merchantName: "Cafe No Se",
+        normalizedMerchant: "cafe no se",
+        amount: 24,
+        category: "Dining",
+      }),
+    ];
+
+    const rawAlerts = computeSmartAlerts({
+      transactions: cafeTxs,
+      selectedMonth: "2026-12",
+      categoryBreakdown: [
+        {
+          category: "Groceries",
+          spent: 502,
+          previousSpent: 480,
+          pctOfSpending: 20,
+          budgetLimit: 500,
+          transactionCount: 10,
+          color: "#10b981",
+        },
+        {
+          category: "Shopping",
+          spent: 450,
+          previousSpent: 200,
+          pctOfSpending: 20,
+          budgetLimit: 300,
+          transactionCount: 5,
+          color: "#6366f1",
+        },
+      ],
+      upcomingBills: [],
+      priceHikes: [],
+      safeToSpend: {
+        liquidCash: 53730,
+        checkingCash: 1805,
+        savingsCash: 51925,
+        creditCardDebt: 0,
+        upcomingBills30d: 0,
+        monthlyGoalSavings: 0,
+        remainingBudgets: 0,
+        safeToSpend: 53730,
+        checkingSafeToSpend: 1805,
+      },
+      netWorthInsights: {
+        inFlightTransferAmount: 4964,
+        inFlightDetail: "Cash drop settling",
+      },
+      hasAccounts: true,
+    });
+
+    const dupAlert = rawAlerts.find((a) => a.kind === "duplicate");
+    expect(dupAlert?.dismissible).toBe(true);
+    const transitIdx = rawAlerts.findIndex((a) => a.kind === "transfer_in_transit");
+    const microIdx = rawAlerts.findIndex((a) => a.title.includes("Groceries is over budget by $2"));
+    expect(transitIdx).toBeGreaterThan(-1);
+    expect(microIdx).toBeGreaterThan(transitIdx);
+
+    // Dismissing duplicate hides it immediately
+    const afterDismiss = computeSmartAlerts({
+      transactions: cafeTxs,
+      selectedMonth: "2026-12",
+      categoryBreakdown: [],
+      upcomingBills: [],
+      priceHikes: [],
+      safeToSpend: {
+        liquidCash: 53730,
+        checkingCash: 1805,
+        savingsCash: 51925,
+        creditCardDebt: 0,
+        upcomingBills30d: 0,
+        monthlyGoalSavings: 0,
+        remainingBudgets: 0,
+        safeToSpend: 53730,
+        checkingSafeToSpend: 1805,
+      },
+      dismissedAlertIds: [dupAlert!.id],
+      hasAccounts: true,
+    });
+    expect(afterDismiss.some((a) => a.kind === "duplicate")).toBe(false);
+
+    // Daily digest filter drops trivial <$25 over-budget noise while keeping >=$25 overages
+    const digestAlerts = filterAlertsBySettings(rawAlerts, {
+      webhookUrl: null,
+      emailTo: null,
+      notifyPriceHikes: true,
+      notifyBillsDue: true,
+      notifyOverBudget: true,
+      notifyLargeTx: true,
+      largeTxThreshold: 500,
+      updatedAt: 0,
+    });
+    expect(digestAlerts.some((a) => a.title.includes("Groceries is over budget by $2"))).toBe(false);
+    expect(digestAlerts.some((a) => a.title.includes("Shopping is over budget by $150"))).toBe(true);
+  });
 });

@@ -327,6 +327,26 @@ describe("Ask Cently answers", () => {
       allCategories: ctx.allCategories,
       goals: [],
       spendingAnomalies: [{ category: "Travel", selectedMonthSpent: 900, trailing3MoAvg: 100, deltaAmount: 800, pctAboveAvg: 800, transactionCount: 1 }],
+      netWorthInsights: {
+        inFlightTransferAmount: 5000,
+        inFlightKind: "pending_balance_drop",
+        inFlightLabel: "Cash drop since 2026-12-30",
+        inFlightDetail: "Cash drop pending settlement.",
+        addedManualDebtSinceStart: 0,
+        addedManualDebtBaselineDate: null,
+      },
+      taxPrep: [
+        {
+          taxYear: 2026,
+          taxableInterestYtd: 11.79,
+          taxableDividendsYtd: 40,
+          taxFreeDividendsYtd: 0,
+          taxableRealizedProceedsYtd: 0,
+          rothContributionsYtd: 7500,
+          totalTaggedDeductibles: 0,
+          taxTags: [],
+        },
+      ],
     } as unknown as DashboardPayload;
 
     const collector: AskToolCollector = { structuredCard: null, searchCard: null };
@@ -346,6 +366,8 @@ describe("Ask Cently answers", () => {
     );
     expect(JSON.stringify(snap)).not.toContain("plaid_secret_acc");
     expect((snap as { spendingAnomalies: Array<{ category: string }> }).spendingAnomalies[0].category).toBe("Travel");
+    expect((snap as { netWorthInsights: { inFlightTransferAmount: number } }).netWorthInsights.inFlightTransferAmount).toBe(5000);
+    expect((snap as { taxPrep: Array<{ taxableInterestYtd: number }> }).taxPrep[0].taxableInterestYtd).toBe(11.79);
 
     const sim = await tools.simulateAffordability.execute!(
       {

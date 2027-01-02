@@ -15,7 +15,13 @@ export function filterAlertsBySettings(
   return alerts.filter((a) => {
     if (a.kind === "price_hike") return settings.notifyPriceHikes;
     if (a.kind === "bill_due") return settings.notifyBillsDue;
-    if (a.kind === "over_budget" || a.kind === "budget_warn") return settings.notifyOverBudget;
+    if (a.kind === "over_budget") {
+      if (!settings.notifyOverBudget) return false;
+      const m = a.title.match(/over budget by \$([\d,]+)/i);
+      if (m && Number(m[1].replace(/,/g, "")) < 25) return false;
+      return true;
+    }
+    if (a.kind === "budget_warn") return settings.notifyOverBudget;
     if (a.kind === "large_tx") return settings.notifyLargeTx;
     return true;
   });

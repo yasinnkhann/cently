@@ -403,11 +403,19 @@ export default function ReportsView({
       ["Section", "Date / Year", "Tag / Item", "Category / Bucket", "Account", "Amount", "Notes"]
         .map(esc)
         .join(","),
+      ["Bank Interest Summary", activeTaxPrep.taxYear, "Bank Savings & Checking Interest (1099-INT est.)", "Taxable Interest", "Depository", (activeTaxPrep.taxableInterestYtd ?? 0).toFixed(2), ""].map(esc).join(","),
       ["Investment Tax Summary", activeTaxPrep.taxYear, "Taxable Brokerage Dividends (1099-DIV est.)", "Taxable", "Brokerage", activeTaxPrep.taxableDividendsYtd.toFixed(2), ""].map(esc).join(","),
       ["Investment Tax Summary", activeTaxPrep.taxYear, "Tax-Free Roth Dividends", "Tax-Free", "Roth IRA", activeTaxPrep.taxFreeDividendsYtd.toFixed(2), "Not taxable"].map(esc).join(","),
       ["Investment Tax Summary", activeTaxPrep.taxYear, "Taxable Realized Sell Proceeds", "Taxable", "Brokerage", activeTaxPrep.taxableRealizedProceedsYtd.toFixed(2), "Check 1099-B for cost basis"].map(esc).join(","),
       ["Investment Tax Summary", activeTaxPrep.taxYear, "Roth IRA Contributions", "Retirement", "Roth IRA", activeTaxPrep.rothContributionsYtd.toFixed(2), ""].map(esc).join(","),
     ];
+    for (const accInt of activeTaxPrep.interestByAccount ?? []) {
+      lines.push(
+        ["1099-INT Bank Breakdown", activeTaxPrep.taxYear, "Interest Income", "Taxable Interest", accInt.accountName, accInt.amount.toFixed(2), ""]
+          .map(esc)
+          .join(",")
+      );
+    }
     for (const bucket of activeTaxPrep.taxTags) {
       for (const tx of bucket.transactions) {
         lines.push(
@@ -926,7 +934,13 @@ export default function ReportsView({
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 text-xs font-mono">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-[10px] font-sans uppercase text-slate-500">Bank Interest (1099-INT)</div>
+                  <div className="font-bold text-slate-900 text-sm mt-0.5">
+                    {formatCurrency(activeTaxPrep.taxableInterestYtd ?? 0)}
+                  </div>
+                </div>
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                   <div className="text-[10px] font-sans uppercase text-slate-500">Taxable Divs</div>
                   <div className="font-bold text-slate-900 text-sm mt-0.5">
@@ -952,6 +966,20 @@ export default function ReportsView({
                   </div>
                 </div>
               </div>
+
+              {(activeTaxPrep.interestByAccount ?? []).length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                  <span className="font-medium text-slate-500">1099-INT sources:</span>
+                  {(activeTaxPrep.interestByAccount ?? []).map((item) => (
+                    <span
+                      key={item.accountName}
+                      className="px-2 py-0.5 rounded-md bg-slate-50 border border-slate-200 font-mono text-slate-800"
+                    >
+                      {item.accountName}: {formatCurrency(item.amount)}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
 
               {activeTaxPrep.taxTags.length > 0 ? (
                 <div className="flex flex-wrap gap-2">
