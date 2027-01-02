@@ -584,12 +584,49 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [range, setRange] = useState<"1M" | "3M" | "6M" | "YTD" | "ALL">("ALL");
   const [showBreakdown, setShowBreakdown] = useState(false);
+  const [normalizeAddedDebt, setNormalizeAddedDebt] = useState(false);
   const nwGradId = `nwArea-${useId().replace(/:/g, "")}`;
   const { formatMoney: formatCurrency, formatCompactMoney: formatCompactCurrency } = useMoney();
 
+  const canNormalizeAddedDebt = useMemo(() => {
+    if (history.length < 2) return false;
+    const latest = history[history.length - 1];
+    if (latest.manualLiabilities <= 0) return false;
+    let highWater = history[0].manualLiabilities;
+    for (let i = 1; i < history.length; i += 1) {
+      if (history[i].manualLiabilities - highWater >= 100) return true;
+    }
+    return false;
+  }, [history]);
+
+  const normalizedHistory = useMemo(() => {
+    if (!normalizeAddedDebt || !canNormalizeAddedDebt) return history;
+    let highWater = history[0].manualLiabilities;
+    const jumps: Array<{ index: number; amount: number }> = [];
+    for (let i = 1; i < history.length; i += 1) {
+      if (history[i].manualLiabilities - highWater >= 100) {
+        jumps.push({ index: i, amount: history[i].manualLiabilities - highWater });
+        highWater = history[i].manualLiabilities;
+      }
+    }
+    return history.map((pt, idx) => {
+      let add = 0;
+      for (const j of jumps) {
+        if (idx < j.index) add += j.amount;
+      }
+      if (add <= 0) return pt;
+      return {
+        ...pt,
+        manualLiabilities: Number((pt.manualLiabilities + add).toFixed(2)),
+        totalLiabilities: Number((pt.totalLiabilities + add).toFixed(2)),
+        netWorth: Number((pt.netWorth - add).toFixed(2)),
+      };
+    });
+  }, [history, normalizeAddedDebt, canNormalizeAddedDebt]);
+
   const filteredHistory = useMemo(() => {
-    if (history.length <= 1 || range === "ALL") return history;
-    const latestDate = history[history.length - 1].date;
+    if (normalizedHistory.length <= 1 || range === "ALL") return normalizedHistory;
+    const latestDate = normalizedHistory[normalizedHistory.length - 1].date;
     let cutoff: string;
     if (range === "YTD") {
       cutoff = `${latestDate.slice(0, 4)}-01-01`;
@@ -599,9 +636,9 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
       dt.setUTCDate(dt.getUTCDate() - days);
       cutoff = dt.toISOString().slice(0, 10);
     }
-    const sliced = history.filter((pt) => pt.date >= cutoff);
-    return sliced.length >= 2 ? sliced : history.slice(-Math.min(2, history.length));
-  }, [history, range]);
+    const sliced = normalizedHistory.filter((pt) => pt.date >= cutoff);
+    return sliced.length >= 2 ? sliced : normalizedHistory.slice(-Math.min(2, normalizedHistory.length));
+  }, [normalizedHistory, range]);
 
   if (history.length === 0) {
     return (
@@ -694,17 +731,33 @@ export function NetWorthHistoryChart({ history }: NetWorthHistoryChartProps) {
             ))}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowBreakdown((v) => !v)}
-            className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
-              showBreakdown
-                ? "bg-indigo-50 text-indigo-700 border-indigo-200"
-                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-            }`}
-          >
-            {showBreakdown ? "✓ Assets & Debt lines" : "+ Assets & Debt lines"}
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {canNormalizeAddedDebt ? (
+              <button
+                type="button"
+                onClick={() => setNormalizeAddedDebt((v) => !v)}
+                title="Carry added manual loans back to earlier snapshots so changes reflect actual cash and market movement"
+                className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
+                  normalizeAddedDebt
+                    ? "bg-amber-50 text-amber-800 border-amber-300"
+                    : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                }`}
+              >
+                {normalizeAddedDebt ? "✓ Excl. added loan jump" : "Excl. added loan jump"}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setShowBreakdown((v) => !v)}
+              className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
+                showBreakdown
+                  ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                  : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+              }`}
+            >
+              {showBreakdown ? "✓ Assets & Debt lines" : "+ Assets & Debt lines"}
+            </button>
+          </div>
         </div>
       ) : null}
 

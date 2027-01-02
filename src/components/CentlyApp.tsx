@@ -306,6 +306,7 @@ export default function CentlyApp({
           manualAssets: prev.manualAssets,
           customCategories: prev.customCategories,
           requestedMonth: month,
+          includeCurrentMonth: true,
         });
         const nextSafeToSpend = computeSafeToSpend({
           netWorth: analytics.netWorth,
@@ -2194,6 +2195,7 @@ export default function CentlyApp({
               liabilities={data.liabilities}
               netWorth={data.netWorth}
               netWorthHistory={data.netWorthHistory}
+              netWorthInsights={data.netWorthInsights}
               cashYield={data.cashYield}
               creditHealth={data.creditHealth}
               cardTrackers={data.cardTrackers}

@@ -99,7 +99,7 @@ export async function PATCH(request: Request) {
     const db = await getDb();
     let existingRes = await db.execute({
       sql: `
-        SELECT status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, end_date, payments_remaining
+        SELECT status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, end_date, payments_remaining, updated_at
         FROM recurring_overrides
         WHERE merchant_key = ?
       `,
@@ -108,7 +108,7 @@ export async function PATCH(request: Request) {
     if (existingRes.rows.length === 0 && merchantKey !== rawMerchantKey && body.direction === "expense") {
       existingRes = await db.execute({
         sql: `
-          SELECT status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, end_date, payments_remaining
+          SELECT status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, end_date, payments_remaining, updated_at
           FROM recurring_overrides
           WHERE merchant_key = ?
         `,
@@ -215,6 +215,15 @@ export async function PATCH(request: Request) {
           ? Number(existing.payments_remaining)
           : null;
 
+    const nextUpdatedAt =
+      body.paymentsRemaining === undefined &&
+      existing?.payments_remaining !== null &&
+      existing?.payments_remaining !== undefined &&
+      existing?.updated_at !== null &&
+      existing?.updated_at !== undefined
+        ? Number(existing.updated_at)
+        : Date.now();
+
     await db.execute({
       sql: `
         INSERT INTO recurring_overrides (
@@ -244,7 +253,7 @@ export async function PATCH(request: Request) {
         nextAckHike,
         nextEndDate,
         nextPaymentsRemaining,
-        Date.now(),
+        nextUpdatedAt,
       ],
     });
 

@@ -897,7 +897,9 @@ export default function RecurringView({
                         {item.effectiveEndDate ? (
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-medium">
                             Ends {formatShortDate(item.effectiveEndDate)} {item.effectiveEndDate.slice(0, 4)}
-                            {item.paymentsRemaining ? ` (${item.paymentsRemaining} left)` : ""}
+                            {item.paymentsRemaining !== undefined && item.paymentsRemaining !== null
+                              ? ` (${item.paymentsRemaining} left)`
+                              : ""}
                           </span>
                         ) : null}
                       </div>

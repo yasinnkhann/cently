@@ -9,6 +9,7 @@ import {
   classifyTaxBucket,
   computeAnalytics,
   computeAnnualReports,
+  computeNetWorthInsights,
   computeCashYieldSummary,
   computeCreditHealth,
   computeEmergencyRunway,
@@ -3489,5 +3490,214 @@ describe("Cash Yield, Backup/Restore, Schedule History, Security & Privacy", () 
     expect(dashRestored.manualAssets[0]?.balance).toBe(6367.68);
     expect(dashRestored.goals[0]?.remainingAmount).toBe(6367.68);
     expect(dashRestored.goals[0]?.linkedManualAssetId).toBe("masset_isa");
+  });
+
+  const makeTestDepository = (
+    id: string,
+    name: string,
+    subtype: string,
+    currentBalance: number
+  ) => ({
+    id,
+    itemId: `item_${id}`,
+    institutionName: "Test Bank",
+    plaidAccountId: `plaid_${id}`,
+    name,
+    officialName: null,
+    mask: null,
+    type: "depository" as const,
+    subtype,
+    currentBalance,
+    availableBalance: currentBalance,
+    limitAmount: null,
+    isoCurrencyCode: "USD",
+    apy: null,
+    hidden: false,
+    updatedAt: 1,
+  });
+
+  it("unlocks current calendar month and year on rollover without defaulting to empty zero screen", () => {
+    const chk = makeTestDepository("acc_chk", "Checking", "checking", 5000);
+    const txs = [
+      makeTx({ id: "tx_nov", date: "2026-11-15", amount: 120, name: "Trader Joe's", category: "Groceries" }),
+      makeTx({ id: "tx_dec_inc", date: "2026-12-18", amount: -3200, name: "Payroll", category: "Income" }),
+      makeTx({ id: "tx_dec_sp", date: "2026-12-20", amount: 250, name: "Utility", category: "Utilities" }),
+    ];
+
+    // Default (no includeCurrentMonth): keeps Dec as newest without Jan 2027
+    const defaultAnalytics = computeAnalytics({
+      transactions: txs,
+      accounts: [chk],
+      budgets: [],
+      referenceDateIso: "2027-01-01",
+    });
+    expect(defaultAnalytics.availableMonths).toEqual(["2026-12", "2026-11"]);
+    expect(defaultAnalytics.selectedMonth).toBe("2026-12");
+
+    // Opt-in rollover: includes 2027-01 in availableMonths while keeping Dec 2026 as default
+    const rolledDefault = computeAnalytics({
+      transactions: txs,
+      accounts: [chk],
+      budgets: [],
+      referenceDateIso: "2027-01-01",
+      includeCurrentMonth: true,
+    });
+    expect(rolledDefault.availableMonths).toEqual(["2027-01", "2026-12", "2026-11"]);
+    expect(rolledDefault.selectedMonth).toBe("2026-12");
+    expect(rolledDefault.monthlyHistory.map((m) => m.month)).toEqual(["2026-11", "2026-12"]);
+
+    // Stepping into Jan 2027 explicitly works cleanly
+    const janSelected = computeAnalytics({
+      transactions: txs,
+      accounts: [chk],
+      budgets: [],
+      requestedMonth: "2027-01",
+      referenceDateIso: "2027-01-01",
+      includeCurrentMonth: true,
+    });
+    expect(janSelected.selectedMonth).toBe("2027-01");
+    expect(janSelected.currentMonth.income).toBe(0);
+    expect(janSelected.currentMonth.spending).toBe(0);
+    expect(janSelected.currentMonth.transactionCount).toBe(0);
+    expect(janSelected.previousMonth?.month).toBe("2026-12");
+
+    const reports = computeAnnualReports(txs, [], { includeYears: ["2027"] });
+    expect(reports.map((r) => r.year)).toEqual(["2027", "2026"]);
+    expect(reports[0]?.monthsActive).toBe(0);
+    expect(reports[1]?.monthsActive).toBe(2);
+  });
+
+  it("detects in-flight transfer lag and newly added pre-existing manual debt jumps", () => {
+    const wfSav = makeTestDepository("acc_wf", "Platinum Savings", "savings", 48515);
+    const everSav = makeTestDepository("acc_ever", "EverBank Savings", "savings", 3410);
+    const baseNetWorth = {
+      liquidCash: 51925,
+      investments: 7200,
+      manualAssets: 0,
+      creditDebt: 3305,
+      loans: 0,
+      manualLiabilities: 6368,
+      totalAssets: 59125,
+      totalLiabilities: 9673,
+      netWorth: 49452,
+    };
+
+    const history = [
+      { date: "2026-12-01", liquidCash: 56889, investments: 7200, manualAssets: 0, creditDebt: 3729, loans: 0, manualLiabilities: 0, totalAssets: 64089, totalLiabilities: 3729, netWorth: 60360, isEstimated: false },
+      { date: "2026-12-20", liquidCash: 56889, investments: 7200, manualAssets: 0, creditDebt: 3305, loans: 0, manualLiabilities: 7055.22, totalAssets: 64089, totalLiabilities: 10360.22, netWorth: 53728.78, isEstimated: false },
+      { date: "2026-12-30", liquidCash: 56889, investments: 7200, manualAssets: 0, creditDebt: 3305, loans: 0, manualLiabilities: 6368, totalAssets: 64089, totalLiabilities: 9673, netWorth: 54416, isEstimated: false },
+      { date: "2027-01-01", liquidCash: 51925, investments: 7200, manualAssets: 0, creditDebt: 3305, loans: 0, manualLiabilities: 6368, totalAssets: 59125, totalLiabilities: 9673, netWorth: 49452, isEstimated: false },
+    ];
+
+    // 1) Snapshot balance drop before ACH transaction posts
+    const pendingDrop = computeNetWorthInsights({
+      transactions: [],
+      accounts: [wfSav, everSav],
+      netWorthHistory: history,
+      netWorth: baseNetWorth,
+      todayIso: "2027-01-01",
+    });
+    expect(pendingDrop.inFlightKind).toBe("pending_balance_drop");
+    expect(pendingDrop.inFlightTransferAmount).toBe(4964);
+    expect(pendingDrop.addedManualDebtSinceStart).toBe(7055.22);
+    expect(pendingDrop.addedManualDebtBaselineDate).toBe("2026-12-20");
+
+    // 2) Unmatched transfer outflow posted before receiving bank credits it
+    const outboundTx = makeTx({
+      id: "tx_wf_out",
+      accountId: "acc_wf",
+      date: "2026-12-31",
+      name: "WELLS FARGO IFI|WELLS FARGO I...",
+      amount: 5000,
+      category: "Transfer",
+      isTransfer: true,
+    });
+    expect(normalizeMerchant("WELLS FARGO IFI|WELLS FARGO I...")).toEqual({
+      key: "wells fargo transfer",
+      display: "Wells Fargo Transfer",
+    });
+    expect(
+      categorizeTransaction({
+        name: "WELLS FARGO IFI|WELLS FARGO I...",
+        amount: 5000,
+        plaidPrimary: "TRANSFER_OUT",
+      }).isTransfer
+    ).toBe(true);
+
+    const unmatched = computeNetWorthInsights({
+      transactions: [outboundTx],
+      accounts: [wfSav, everSav],
+      netWorthHistory: history,
+      netWorth: baseNetWorth,
+      todayIso: "2027-01-01",
+    });
+    expect(unmatched.inFlightKind).toBe("unmatched_transfer");
+    expect(unmatched.inFlightTransferAmount).toBe(5000);
+
+    // 3) Cleared once destination inflow settles and balance returns
+    const matchedInflow = makeTx({
+      id: "tx_ever_in",
+      accountId: "acc_ever",
+      date: "2027-01-02",
+      name: "ACH DEPOSIT WELLS FARGO",
+      amount: -5000,
+      category: "Transfer",
+      isTransfer: true,
+    });
+    const clearedHistory = [
+      ...history.slice(0, 3),
+      { ...history[3], date: "2027-01-02", liquidCash: 56925, totalAssets: 64125, netWorth: 54452 },
+    ];
+    const cleared = computeNetWorthInsights({
+      transactions: [outboundTx, matchedInflow],
+      accounts: [wfSav, everSav],
+      netWorthHistory: clearedHistory,
+      netWorth: { ...baseNetWorth, liquidCash: 56925, totalAssets: 64125, netWorth: 54452 },
+      todayIso: "2027-01-02",
+    });
+    expect(cleared.inFlightTransferAmount).toBe(0);
+    expect(cleared.inFlightKind).toBeNull();
+  });
+
+  it("auto-decrements recurring paymentsRemaining for payments posted after override update", () => {
+    const txs = [
+      makeTx({ id: "l1", date: "2026-10-27", name: "Launch Servicing Acct Paymt", merchantName: "Launch Servicing", normalizedMerchant: "launch servicing", amount: 687.54, category: "Loans & Debt" }),
+      makeTx({ id: "l2", date: "2026-11-27", name: "Launch Servicing Acct Paymt", merchantName: "Launch Servicing", normalizedMerchant: "launch servicing", amount: 687.54, category: "Loans & Debt" }),
+      makeTx({ id: "l3", date: "2026-12-28", name: "Launch Servicing Acct Paymt 261224", merchantName: "Launch Servicing", normalizedMerchant: "launch servicing", amount: 687.54, category: "Loans & Debt" }),
+    ];
+
+    const overrides = new Map([
+      [
+        "expense:launch servicing",
+        {
+          merchantKey: "expense:launch servicing",
+          status: "active" as const,
+          customName: "ISA Loan",
+          customNextDueDate: "2026-12-27",
+          paymentsRemaining: 11,
+          updatedAt: Date.UTC(2026, 11, 20, 12, 0, 0),
+        },
+      ],
+    ]);
+
+    const rec = detectRecurringStreams(txs, overrides, "2027-01-01");
+    expect(rec.expenses).toHaveLength(1);
+    expect(rec.expenses[0]?.merchantName).toBe("ISA Loan");
+    expect(rec.expenses[0]?.paymentsRemaining).toBe(10);
+    expect(rec.expenses[0]?.nextExpectedDate).toBe("2027-01-27");
+    expect(rec.expenses[0]?.effectiveEndDate).toBe("2027-10-27");
+
+    // Final payment reaches 0 remaining and anchors effectiveEndDate to latest payment date
+    overrides.set("expense:launch servicing", {
+      merchantKey: "expense:launch servicing",
+      status: "active",
+      customName: "ISA Loan",
+      customNextDueDate: "2026-12-27",
+      paymentsRemaining: 1,
+      updatedAt: Date.UTC(2026, 11, 20, 12, 0, 0),
+    });
+    const completed = detectRecurringStreams(txs, overrides, "2027-01-01");
+    expect(completed.expenses[0]?.paymentsRemaining).toBe(0);
+    expect(completed.expenses[0]?.effectiveEndDate).toBe("2026-12-28");
   });
 });

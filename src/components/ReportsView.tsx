@@ -127,7 +127,9 @@ export default function ReportsView({
   const { formatMoney: formatCurrency } = useMoney();
   const confirm = useConfirm();
   const [selectedYear, setSelectedYear] = useState<string>(
-    annualReports[0]?.year ?? String(new Date().getFullYear())
+    annualReports.find((r) => r.monthsActive > 0)?.year ??
+      annualReports[0]?.year ??
+      String(new Date().getFullYear())
   );
   const [splitScope, setSplitScope] = useState<"month" | "annual">("annual");
   const [showRulesModal, setShowRulesModal] = useState(false);

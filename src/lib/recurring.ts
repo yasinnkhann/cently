@@ -8,6 +8,7 @@ import type {
 } from "@/types/finance";
 import { normalizeMerchant } from "@/lib/categorizer";
 import { getCancellationLink } from "@/lib/cancelLinks";
+import { getLocalIsoDate } from "@/lib/format";
 
 const MS_PER_DAY = 86_400_000;
 
@@ -367,6 +368,19 @@ export function detectRecurringStreams(
     const status = override?.status ?? "active";
     const cancelInfo =
       direction === "expense" ? getCancellationLink(displayMerchant, merchantKey) : null;
+    const hasCustomPaymentsRemaining =
+      override?.paymentsRemaining !== undefined && override?.paymentsRemaining !== null;
+    const savedOverrideDateIso =
+      hasCustomPaymentsRemaining && override?.updatedAt && override.updatedAt > 0
+        ? getLocalIsoDate(new Date(override.updatedAt))
+        : null;
+    const paymentsPostedAfterOverride = savedOverrideDateIso
+      ? deduped.filter((t) => t.date > savedOverrideDateIso).length
+      : 0;
+    const effectivePaymentsRemaining = hasCustomPaymentsRemaining
+      ? Math.max(0, Math.round(override!.paymentsRemaining!) - paymentsPostedAfterOverride)
+      : null;
+
     const isCustomized = Boolean(
       override &&
         (override.customName ||
@@ -375,14 +389,17 @@ export function detectRecurringStreams(
           override.customNextDueDate ||
           override.customCategory ||
           override.endDate ||
-          (override.paymentsRemaining !== undefined && override.paymentsRemaining !== null))
+          hasCustomPaymentsRemaining)
     );
-    const effectiveEndDate = computeStreamEndDate(
-      effectiveNextDate,
-      effectiveCadence,
-      override?.endDate ?? null,
-      override?.paymentsRemaining ?? null
-    );
+    const effectiveEndDate =
+      effectivePaymentsRemaining === 0
+        ? latestTx.date
+        : computeStreamEndDate(
+            effectiveNextDate,
+            effectiveCadence,
+            override?.endDate ?? null,
+            effectivePaymentsRemaining
+          );
 
     const stream: RecurringStream = {
       merchantKey,
@@ -398,7 +415,7 @@ export function detectRecurringStreams(
       lastDate: latestTx.date,
       nextExpectedDate: effectiveNextDate,
       endDate: override?.endDate ?? null,
-      paymentsRemaining: override?.paymentsRemaining ?? null,
+      paymentsRemaining: effectivePaymentsRemaining,
       effectiveEndDate,
       daysUntilNext,
       occurrences: deduped.length,

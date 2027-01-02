@@ -8,6 +8,7 @@ import {
   buildNetWorthHistory,
   computeAnalytics,
   computeAnnualReports,
+  computeNetWorthInsights,
   computeCardTrackerInsights,
   computeCashYieldSummary,
   computeCreditHealth,
@@ -164,7 +165,7 @@ export async function loadDashboardPayload(
     db.execute("SELECT category, monthly_limit, rollover, updated_at FROM budgets ORDER BY category ASC"),
     db.execute("SELECT scope, target_key, display_label, bucket, updated_at FROM allocation_overrides ORDER BY scope ASC, target_key ASC"),
     db.execute("SELECT id, pattern, category, is_transfer, created_at FROM category_rules ORDER BY created_at DESC"),
-    db.execute("SELECT merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, end_date, payments_remaining FROM recurring_overrides"),
+    db.execute("SELECT merchant_key, status, custom_name, custom_amount, custom_cadence, custom_next_due_date, custom_category, acknowledged_hike_amount, end_date, payments_remaining, updated_at FROM recurring_overrides"),
     db.execute("SELECT name, color, created_at FROM custom_categories ORDER BY name ASC"),
     db.execute("SELECT id, transaction_id, category, amount, notes FROM transaction_splits ORDER BY created_at ASC"),
     db.execute("SELECT id, name, kind, subtype, balance, payment_match, balance_as_of_date, notes, updated_at FROM manual_assets ORDER BY kind ASC, balance DESC"),
@@ -553,6 +554,7 @@ export async function loadDashboardPayload(
         r.payments_remaining !== null && r.payments_remaining !== undefined
           ? Number(r.payments_remaining)
           : null,
+      updatedAt: Number(r.updated_at) || 0,
     });
   }
 
@@ -618,6 +620,7 @@ export async function loadDashboardPayload(
     manualAssets,
     customCategories,
     requestedMonth,
+    includeCurrentMonth: true,
   });
 
   if (!options?.readOnly && (accounts.length > 0 || manualAssets.length > 0)) {
@@ -763,8 +766,19 @@ export async function loadDashboardPayload(
     largeTxThreshold: notificationSettings.largeTxThreshold,
   });
 
+  const netWorthInsights = computeNetWorthInsights({
+    transactions,
+    accounts,
+    manualAssets,
+    netWorthHistory,
+    netWorth: analytics.netWorth,
+    todayIso,
+  });
+
   const tagSummaries = computeTagSummaries(transactions);
-  const annualReports = computeAnnualReports(transactions, customCategories);
+  const annualReports = computeAnnualReports(transactions, customCategories, {
+    includeYears: [todayIso.slice(0, 4)],
+  });
   const merchantInsights = computeMerchantInsights(transactions);
 
   const allCategorySet = new Set<string>([
@@ -812,6 +826,7 @@ export async function loadDashboardPayload(
     hasDemoData: items.some((i) => i.isDemo),
     ...analytics,
     netWorthHistory,
+    netWorthInsights,
     safeToSpend,
     futureForecast,
     plannedEvents,

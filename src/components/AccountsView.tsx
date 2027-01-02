@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowLeftRight,
   ArrowUpRight,
   Briefcase,
   Building2,
@@ -41,6 +42,7 @@ import type {
   ManualAssetKind,
   ManualAssetRecord,
   ManualAssetSubtype,
+  NetWorthInsightsSummary,
   NetWorthSnapshotRecord,
   NetWorthSummary,
   PlaidItemRecord,
@@ -85,6 +87,7 @@ interface AccountsViewProps {
   liabilities: AccountLiabilityRecord[];
   netWorth: NetWorthSummary;
   netWorthHistory: NetWorthSnapshotRecord[];
+  netWorthInsights?: NetWorthInsightsSummary;
   cashYield?: CashYieldSummary;
   creditHealth?: CreditHealthSummary;
   cardTrackers?: CardTrackersSummary;
@@ -139,6 +142,7 @@ export default function AccountsView({
   liabilities,
   netWorth,
   netWorthHistory,
+  netWorthInsights,
   cashYield,
   creditHealth,
   cardTrackers,
@@ -313,7 +317,8 @@ export default function AccountsView({
             !a.hidden &&
             a.type === "depository" &&
             a.currentBalance > 0 &&
-            (a.apy === null || a.apy === undefined)
+            (a.apy === null || a.apy === undefined) &&
+            ((a.subtype ?? "").toLowerCase() !== "checking" || a.currentBalance >= 5000)
         )
         .sort((a, b) => {
           const aSav =
@@ -725,6 +730,17 @@ export default function AccountsView({
               </span>
             ) : null}
           </div>
+          {netWorthInsights && netWorthInsights.inFlightTransferAmount >= 500 ? (
+            <div
+              className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-sky-800 text-[10px] font-medium"
+              title={netWorthInsights.inFlightDetail ?? undefined}
+            >
+              <ArrowLeftRight className="w-3 h-3 shrink-0" />
+              <span>
+                ~{formatCurrency(netWorthInsights.inFlightTransferAmount, { decimals: 0 })} likely in transit
+              </span>
+            </div>
+          ) : null}
         </div>
 
         <div className="p-4 rounded-2xl bg-white shadow-xs border border-slate-200/90">
@@ -822,6 +838,37 @@ export default function AccountsView({
             </div>
           </div>
         </div>
+        {netWorthInsights &&
+        (netWorthInsights.inFlightTransferAmount >= 500 ||
+          netWorthInsights.addedManualDebtSinceStart >= 100) ? (
+          <div className="px-3.5 py-2.5 rounded-xl bg-sky-50/70 border border-sky-200/80 text-[11px] text-sky-950 space-y-1">
+            {netWorthInsights.inFlightTransferAmount >= 500 ? (
+              <div className="flex items-start gap-2">
+                <ArrowLeftRight className="w-3.5 h-3.5 text-sky-700 mt-0.5 shrink-0" />
+                <span>
+                  <strong>
+                    ~{formatCurrency(netWorthInsights.inFlightTransferAmount, { decimals: 0 })} in-flight transfer lag:
+                  </strong>{" "}
+                  {netWorthInsights.inFlightDetail}
+                </span>
+              </div>
+            ) : null}
+            {netWorthInsights.addedManualDebtSinceStart >= 100 ? (
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-3.5 h-3.5 text-amber-700 mt-0.5 shrink-0" />
+                <span>
+                  <strong>
+                    {formatCurrency(netWorthInsights.addedManualDebtSinceStart, { decimals: 0 })} added manual debt
+                  </strong>
+                  {netWorthInsights.addedManualDebtBaselineDate
+                    ? ` entered on ${formatShortDate(netWorthInsights.addedManualDebtBaselineDate)}`
+                    : ""}
+                  : use <strong>Excl. added loan jump</strong> below to see true wealth change before that entry.
+                </span>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         <NetWorthHistoryChart history={netWorthHistory} />
       </div>
 

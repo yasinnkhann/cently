@@ -51,6 +51,14 @@ export function normalizeMerchant(
     };
   }
 
+  // Canonicalize doubled Wells Fargo IFI transfer strings ("WELLS FARGO IFI|WELLS FARGO I...")
+  if (/\bwells\s*fargo\s*ifi\b/i.test(source)) {
+    return {
+      key: "wells fargo transfer",
+      display: "Wells Fargo Transfer",
+    };
+  }
+
   const cleaned = source
     .replace(/\b(MONEY\s+TRANSFER\s+AUTHORIZED|POS|ACH|DEBIT|CREDIT|PURCHASE|CHECKCARD|WEB PMTS|RECURRING|AUTOPAY|ONLINE PMT)\b/gi, " ")
     .replace(/\b(?:ACCT|ACCOUNT)\s*(?:PAYMT|PMT|PAYMENT)\b/gi, " ")

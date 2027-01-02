@@ -205,6 +205,7 @@ export interface RecurringOverride {
   acknowledgedHikeAmount?: number | null;
   endDate?: string | null;
   paymentsRemaining?: number | null;
+  updatedAt?: number;
 }
 
 export interface RecurringStream {
@@ -324,6 +325,15 @@ export interface NetWorthSnapshotRecord {
   totalLiabilities: number;
   netWorth: number;
   isEstimated?: boolean;
+}
+
+export interface NetWorthInsightsSummary {
+  inFlightTransferAmount: number;
+  inFlightKind: "unmatched_transfer" | "pending_balance_drop" | null;
+  inFlightLabel: string | null;
+  inFlightDetail: string | null;
+  addedManualDebtSinceStart: number;
+  addedManualDebtBaselineDate: string | null;
 }
 
 export interface SafeToSpendSummary {
@@ -1029,6 +1039,7 @@ export interface DashboardPayload {
   categoryBreakdown: CategoryBreakdown[];
   netWorth: NetWorthSummary;
   netWorthHistory: NetWorthSnapshotRecord[];
+  netWorthInsights?: NetWorthInsightsSummary;
   safeToSpend: SafeToSpendSummary;
   futureForecast?: FutureCashFlowForecast;
   plannedEvents?: PlannedEventRecord[];

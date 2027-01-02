@@ -188,6 +188,7 @@ export function computeAnalytics(input: {
   manualAssets?: ManualAssetRecord[];
   customCategories?: CustomCategoryRecord[];
   requestedMonth?: string | null;
+  includeCurrentMonth?: boolean;
   referenceDateIso?: string;
   now?: Date;
 }): {
@@ -246,12 +247,20 @@ export function computeAnalytics(input: {
     rawMonthsAsc.length > 0
       ? buildContinuousMonths(rawMonthsAsc[0], rawMonthsAsc[rawMonthsAsc.length - 1], 12)
       : [todayYm];
-  const availableMonths = [...recentMonths].reverse();
+  const extendedAvailableAsc =
+    input.includeCurrentMonth &&
+    rawMonthsAsc.length > 0 &&
+    todayYm > rawMonthsAsc[rawMonthsAsc.length - 1]
+      ? buildContinuousMonths(rawMonthsAsc[0], todayYm, 13)
+      : recentMonths;
+  const availableMonths = [...extendedAvailableAsc].reverse();
 
+  const latestActiveMonth =
+    availableMonths.find((ym) => (monthMap.get(ym)?.count ?? 0) > 0) ?? availableMonths[0];
   const selectedMonth =
     input.requestedMonth && availableMonths.includes(input.requestedMonth)
       ? input.requestedMonth
-      : availableMonths[0];
+      : latestActiveMonth;
 
   const buildSummary = (ym: string): MonthlySummary => {
     const b = monthMap.get(ym) ?? { income: 0, spending: 0, count: 0 };
@@ -590,12 +599,16 @@ export function computeMerchantInsights(
 
 export function computeAnnualReports(
   transactions: TransactionRecord[],
-  customCategories: CustomCategoryRecord[] = []
+  customCategories: CustomCategoryRecord[] = [],
+  options: { includeYears?: string[] } = {}
 ): AnnualReportSummary[] {
   const yearsSet = new Set<string>();
   for (const tx of transactions) {
     if (tx.isTransfer || tx.isExcluded) continue;
     const y = tx.date.slice(0, 4);
+    if (/^\d{4}$/.test(y)) yearsSet.add(y);
+  }
+  for (const y of options.includeYears ?? []) {
     if (/^\d{4}$/.test(y)) yearsSet.add(y);
   }
 
@@ -677,8 +690,8 @@ export function computeAnnualReports(
     const netSaved = Number((roundedInc - clampedSpend).toFixed(2));
     const savingsRate =
       roundedInc > 0 ? Number((((roundedInc - clampedSpend) / roundedInc) * 100).toFixed(1)) : 0;
-    const monthsActive = Math.max(1, monthBuckets.size);
-    const avgMonthlySpend = Number((clampedSpend / monthsActive).toFixed(2));
+    const monthsActive = monthBuckets.size;
+    const avgMonthlySpend = Number((clampedSpend / Math.max(1, monthsActive)).toFixed(2));
 
     let bestSavingsMonth: { label: string; net: number } | null = null;
     let highestSpendMonth: { label: string; spending: number } | null = null;
@@ -701,7 +714,7 @@ export function computeAnnualReports(
         return {
           category,
           spent,
-          monthlyAvg: Number((spent / monthsActive).toFixed(2)),
+          monthlyAvg: Number((spent / Math.max(1, monthsActive)).toFixed(2)),
           pct: clampedSpend > 0 ? Number(((spent / clampedSpend) * 100).toFixed(1)) : 0,
           color: getCategoryColor(category, customCategories),
         };
@@ -3447,6 +3460,175 @@ export function computeCardTrackerInsights(input: {
     currentMonthPeriod,
     currentQuarterPeriod,
     currentYearPeriod,
+  };
+}
+
+function shiftIsoDaysUtc(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const dt = new Date(Date.UTC(y || 1970, (m || 1) - 1, (d || 1) + days));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+export function computeNetWorthInsights(input: {
+  transactions: TransactionRecord[];
+  accounts: AccountRecord[];
+  manualAssets?: ManualAssetRecord[];
+  netWorthHistory: NetWorthSnapshotRecord[];
+  netWorth: NetWorthSummary;
+  todayIso: string;
+}): {
+  inFlightTransferAmount: number;
+  inFlightKind: "unmatched_transfer" | "pending_balance_drop" | null;
+  inFlightLabel: string | null;
+  inFlightDetail: string | null;
+  addedManualDebtSinceStart: number;
+  addedManualDebtBaselineDate: string | null;
+} {
+  const history = [...input.netWorthHistory].sort((a, b) => a.date.localeCompare(b.date));
+
+  let addedManualDebtSinceStart = 0;
+  let addedManualDebtBaselineDate: string | null = null;
+  if (history.length >= 2 && input.netWorth.manualLiabilities > 0) {
+    let highWater = history[0].manualLiabilities;
+    for (let i = 1; i < history.length; i += 1) {
+      const curr = history[i];
+      if (curr.manualLiabilities - highWater >= 100) {
+        addedManualDebtSinceStart += curr.manualLiabilities - highWater;
+        if (!addedManualDebtBaselineDate) {
+          addedManualDebtBaselineDate = curr.date;
+        }
+        highWater = curr.manualLiabilities;
+      }
+    }
+    addedManualDebtSinceStart = Number(addedManualDebtSinceStart.toFixed(2));
+  }
+
+  const activeAccounts = input.accounts.filter((a) => !a.hidden);
+  const activeAccountMap = new Map(activeAccounts.map((a) => [a.id, a]));
+  const hasDepository = activeAccounts.some((a) => a.type === "depository");
+  const loanMatchPatterns = (input.manualAssets ?? [])
+    .filter((m) => m.kind === "liability" && Boolean(m.paymentMatch?.trim()))
+    .map((m) => m.paymentMatch!.trim().toLowerCase());
+
+  const windowStartIso = shiftIsoDaysUtc(input.todayIso, -7);
+  const recentTxs = input.transactions.filter(
+    (tx) =>
+      !tx.isExcluded &&
+      activeAccountMap.has(tx.accountId) &&
+      tx.date >= windowStartIso &&
+      tx.date <= input.todayIso
+  );
+
+  // 1) Detect recent depository Transfer outflows ($500+) without a matching inflow
+  const usedInflowIds = new Set<string>();
+  const unmatchedOutflows: TransactionRecord[] = [];
+  for (const tx of recentTxs) {
+    const acc = activeAccountMap.get(tx.accountId);
+    if (!acc || acc.type !== "depository") continue;
+    if (!(tx.isTransfer || tx.category === "Transfer") || tx.amount < 500) continue;
+    const rawLower = `${tx.merchantName ?? ""} ${tx.name}`.toLowerCase();
+    if (/\batm\b/i.test(rawLower)) continue;
+    if (loanMatchPatterns.some((pat) => rawLower.includes(pat))) continue;
+
+    const minDate = shiftIsoDaysUtc(tx.date, -5);
+    const maxDate = shiftIsoDaysUtc(tx.date, 5);
+    const tolerance = Math.max(25, tx.amount * 0.02);
+    const matched = input.transactions.find((other) => {
+      if (other.id === tx.id || usedInflowIds.has(other.id) || other.isExcluded) return false;
+      if (other.accountId === tx.accountId || !activeAccountMap.has(other.accountId)) return false;
+      if (other.amount >= 0) return false;
+      if (other.date < minDate || other.date > maxDate) return false;
+      const otherAcc = activeAccountMap.get(other.accountId);
+      const isExpectedCounterpart =
+        other.isTransfer ||
+        other.category === "Transfer" ||
+        otherAcc?.type === "credit" ||
+        otherAcc?.type === "loan";
+      if (!isExpectedCounterpart) return false;
+      return Math.abs(Math.abs(other.amount) - tx.amount) <= tolerance;
+    });
+
+    if (matched) {
+      usedInflowIds.add(matched.id);
+    } else {
+      unmatchedOutflows.push(tx);
+    }
+  }
+
+  const unmatchedTransferTotal = Number(
+    unmatchedOutflows.reduce((sum, tx) => sum + tx.amount, 0).toFixed(2)
+  );
+  const unmatchedIds = new Set(unmatchedOutflows.map((tx) => tx.id));
+
+  // 2) Detect recent unexplained Liquid Cash drop between recorded snapshots (before ACH tx settles)
+  let unexplainedCashDrop = 0;
+  let peakDropDate: string | null = null;
+  if (hasDepository) {
+    const recordedWindow = history.filter(
+      (s) => !s.isEstimated && s.date >= windowStartIso && s.date <= input.todayIso
+    );
+    if (recordedWindow.length >= 2) {
+      const latestSnap = recordedWindow[recordedWindow.length - 1];
+      let peakSnap = recordedWindow[0];
+      for (let i = 1; i < recordedWindow.length - 1; i += 1) {
+        if (recordedWindow[i].liquidCash > peakSnap.liquidCash) {
+          peakSnap = recordedWindow[i];
+        }
+      }
+      const rawCashDrop = peakSnap.liquidCash - latestSnap.liquidCash;
+      const rawNwDrop = peakSnap.netWorth - latestSnap.netWorth;
+      if (rawCashDrop >= 500 && rawNwDrop >= 300) {
+        let netDepositoryOutflow = 0;
+        for (const tx of input.transactions) {
+          if (tx.isExcluded || unmatchedIds.has(tx.id)) continue;
+          const acc = activeAccountMap.get(tx.accountId);
+          if (!acc || acc.type !== "depository") continue;
+          if (tx.date <= peakSnap.date || tx.date > latestSnap.date) continue;
+          netDepositoryOutflow += tx.amount;
+        }
+        const ccPaydown = Math.max(0, peakSnap.creditDebt - latestSnap.creditDebt);
+        const invGrowth = Math.max(0, latestSnap.investments - peakSnap.investments);
+        const explainedDrop = Math.max(0, netDepositoryOutflow) + ccPaydown + invGrowth;
+        const residual = rawCashDrop - explainedDrop;
+        if (residual >= 500) {
+          unexplainedCashDrop = Number(residual.toFixed(2));
+          peakDropDate = peakSnap.date;
+        }
+      }
+    }
+  }
+
+  let inFlightTransferAmount = 0;
+  let inFlightKind: "unmatched_transfer" | "pending_balance_drop" | null = null;
+  let inFlightLabel: string | null = null;
+  let inFlightDetail: string | null = null;
+
+  if (unmatchedTransferTotal >= 500 && unmatchedTransferTotal >= unexplainedCashDrop) {
+    inFlightTransferAmount = unmatchedTransferTotal;
+    inFlightKind = "unmatched_transfer";
+    const lead = unmatchedOutflows[0];
+    const leadAcc = activeAccountMap.get(lead.accountId)?.name ?? lead.institutionName;
+    inFlightLabel =
+      unmatchedOutflows.length === 1
+        ? `Pending match from ${leadAcc}`
+        : `${unmatchedOutflows.length} unmatched transfers`;
+    inFlightDetail = `${unmatchedOutflows.length === 1 ? `${lead.merchantName || lead.name} (${lead.date}) left ${leadAcc}` : `${unmatchedOutflows.length} transfer outflows left checking/savings`} without a matching destination deposit yet — Net Worth will rebound once the receiving bank settles.`;
+  } else if (unexplainedCashDrop >= 500) {
+    inFlightTransferAmount = unexplainedCashDrop;
+    inFlightKind = "pending_balance_drop";
+    inFlightLabel = peakDropDate
+      ? `Cash drop since ${peakDropDate}`
+      : "Recent cash settlement lag";
+    inFlightDetail = `Liquid cash dropped ${unexplainedCashDrop.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 })} without matching settled spending, card payments, or investment buys — likely an in-flight bank transfer settling.`;
+  }
+
+  return {
+    inFlightTransferAmount,
+    inFlightKind,
+    inFlightLabel,
+    inFlightDetail,
+    addedManualDebtSinceStart,
+    addedManualDebtBaselineDate,
   };
 }
 
