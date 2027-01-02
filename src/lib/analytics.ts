@@ -750,6 +750,15 @@ export async function loadDashboardPayload(
     todayIso,
   });
 
+  const netWorthInsights = computeNetWorthInsights({
+    transactions,
+    accounts,
+    manualAssets,
+    netWorthHistory,
+    netWorth: analytics.netWorth,
+    todayIso,
+  });
+
   const alerts = computeSmartAlerts({
     transactions,
     selectedMonth: analytics.selectedMonth,
@@ -762,17 +771,10 @@ export async function loadDashboardPayload(
     creditHealth,
     cardTrackers,
     spendingAnomalies,
+    netWorthInsights,
+    items,
     hasAccounts: accounts.some((a) => !a.hidden),
     largeTxThreshold: notificationSettings.largeTxThreshold,
-  });
-
-  const netWorthInsights = computeNetWorthInsights({
-    transactions,
-    accounts,
-    manualAssets,
-    netWorthHistory,
-    netWorth: analytics.netWorth,
-    todayIso,
   });
 
   const tagSummaries = computeTagSummaries(transactions);

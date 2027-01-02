@@ -499,6 +499,43 @@ export default function CardTrackerSection({
         </div>
       ) : null}
 
+      {/* Unclaimed Current-Period Credits Banner */}
+      {(() => {
+        const activeCards = cards.filter((c) => c.status !== "canceled");
+        let unclaimedCount = 0;
+        let unclaimedValue = 0;
+        let cardsWithUnclaimed = 0;
+        for (const c of activeCards) {
+          let cardUnclaimed = 0;
+          for (const perk of c.perks) {
+            const key = getCardPerkPeriodKey(perk.cadence, todayIso);
+            if (!perk.usedPeriods.includes(key)) {
+              unclaimedCount += 1;
+              unclaimedValue += perk.value;
+              cardUnclaimed += 1;
+            }
+          }
+          if (cardUnclaimed > 0) cardsWithUnclaimed += 1;
+        }
+        if (unclaimedCount === 0) return null;
+        return (
+          <div className="px-3.5 py-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs text-indigo-950 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <span>
+                <strong>{todayIso.slice(0, 4)} Perks Refreshed:</strong>{" "}
+                <strong className="font-mono">{unclaimedCount}</strong> unclaimed credit
+                {unclaimedCount === 1 ? "" : "s"} worth{" "}
+                <strong className="font-mono text-emerald-700">
+                  {formatMoney(unclaimedValue, { decimals: 0 })}
+                </strong>{" "}
+                ready across {cardsWithUnclaimed} active card{cardsWithUnclaimed === 1 ? "" : "s"}.
+              </span>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Card list */}
       {cards.length === 0 ? (
         <div className="py-7 px-4 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl space-y-1.5">

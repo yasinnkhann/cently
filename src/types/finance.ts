@@ -436,7 +436,9 @@ export type AlertKind =
   | "spending_anomaly"
   | "card_bonus_deadline"
   | "card_renewal"
-  | "card_inactive";
+  | "card_inactive"
+  | "transfer_in_transit"
+  | "bank_sync_error";
 
 export interface SmartAlertRecord {
   id: string;
@@ -519,6 +521,23 @@ export interface CashYieldSummary {
   totalInterestEarnedYtd: number;
   dippedAccountCount: number;
   accounts: CashYieldAccountItem[];
+}
+
+export interface HysaSweepPlan {
+  idleBalance: number;
+  idleAccountNames: string[];
+  reserveMonths: number;
+  monthlySpendBaseline: number;
+  targetReserveAmount: number;
+  checkingCoveredAmount: number;
+  reserveNeededFromSavings: number;
+  safeToMove: number;
+  destinationAccountName: string | null;
+  destinationApy: number;
+  currentWeightedIdleApy: number;
+  projectedAnnualGain: number;
+  projectedMonthlyGain: number;
+  inFlightTransferAmount: number;
 }
 
 export interface EmergencyFundSummary {

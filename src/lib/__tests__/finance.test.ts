@@ -11,6 +11,7 @@ import {
   computeAnnualReports,
   computeNetWorthInsights,
   computeCashYieldSummary,
+  computeHysaSweepPlan,
   computeCreditHealth,
   computeEmergencyRunway,
   computeFireProgress,
@@ -3699,5 +3700,100 @@ describe("Cash Yield, Backup/Restore, Schedule History, Security & Privacy", () 
     const completed = detectRecurringStreams(txs, overrides, "2027-01-01");
     expect(completed.expenses[0]?.paymentsRemaining).toBe(0);
     expect(completed.expenses[0]?.effectiveEndDate).toBe("2026-12-28");
+  });
+
+  it("computes Safe HYSA sweep plan and refines Overview statement/transfer/bank-sync alerts", () => {
+    const wfSav = {
+      ...makeTestDepository("acc_wf", "Platinum Savings", "savings", 48515),
+      apy: 0.01,
+    };
+    const everSav = {
+      ...makeTestDepository("acc_ever", "EverBank Performance Savings", "savings", 3410),
+      apy: 4.2,
+    };
+    const chk = {
+      ...makeTestDepository("acc_chk", "Everyday Checking", "checking", 1805),
+      apy: 0.0,
+    };
+
+    const cashYield = computeCashYieldSummary([wfSav, everSav, chk], 4.2);
+    const plan1Mo = computeHysaSweepPlan({
+      cashYield,
+      emergencyRunway: {
+        liquidCash: 53730,
+        avgMonthlySpend: 6000,
+        avgMonthlyNeeds: 4000,
+        monthsTotalRunway: 9,
+        monthsEssentialsRunway: 13.4,
+        targetMonths: 6,
+        targetAmount6Mo: 36000,
+        surplusOrGap6Mo: 17730,
+        monthsSampled: 6,
+        tier: "strong",
+      },
+      safeToSpend: {
+        liquidCash: 53730,
+        checkingCash: 1805,
+        savingsCash: 51925,
+        creditCardDebt: 3305,
+        upcomingBills30d: 1000,
+        monthlyGoalSavings: 688,
+        remainingBudgets: 0,
+        safeToSpend: 48737,
+        checkingSafeToSpend: -3188,
+      },
+      reserveMonths: 1,
+      inFlightTransferAmount: 4964,
+    })!;
+
+    expect(plan1Mo.destinationAccountName).toBe("EverBank Performance Savings");
+    expect(plan1Mo.destinationApy).toBe(4.2);
+    expect(plan1Mo.reserveNeededFromSavings).toBe(4195); // 6000 - 1805 checking
+    expect(plan1Mo.safeToMove).toBe(44320); // 48515 - 4195
+    expect(plan1Mo.projectedAnnualGain).toBeGreaterThan(1850);
+    expect(plan1Mo.inFlightTransferAmount).toBe(4964);
+
+    // Savings covers credit statements -> NO noisy statement_shortfall alert, but shows in-transit + sync error
+    const alerts = computeSmartAlerts({
+      transactions: [],
+      selectedMonth: "2026-12",
+      categoryBreakdown: [],
+      upcomingBills: [],
+      priceHikes: [],
+      safeToSpend: {
+        liquidCash: 53730,
+        checkingCash: 1805,
+        savingsCash: 51925,
+        creditCardDebt: 3305,
+        upcomingBills30d: 1000,
+        monthlyGoalSavings: 688,
+        remainingBudgets: 0,
+        safeToSpend: 48737,
+        checkingSafeToSpend: -3188,
+      },
+      creditHealth: {
+        totalCreditBalance: 3305,
+        totalCreditLimit: 61000,
+        overallUtilizationPct: 5.4,
+        utilizationTier: "excellent",
+        payDownTo30Pct: 0,
+        payDownTo10Pct: 0,
+        checkingAvailable: 1805,
+        totalStatementsDue: 3305,
+        statementShortfall: 1500,
+        trailingAnnualFeesTotal: 95,
+        cards: [],
+      },
+      netWorthInsights: {
+        inFlightTransferAmount: 4964,
+        inFlightDetail: "Liquid cash dropped $4,964 without offsetting spending.",
+      },
+      items: [{ id: "it_1", institutionName: "Fidelity", status: "error" }],
+      hasAccounts: true,
+    });
+
+    expect(alerts.some((a) => a.kind === "statement_shortfall")).toBe(false);
+    expect(alerts.some((a) => a.kind === "transfer_in_transit")).toBe(true);
+    expect(alerts.some((a) => a.kind === "bank_sync_error")).toBe(true);
   });
 });

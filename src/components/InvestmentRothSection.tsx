@@ -25,6 +25,7 @@ import { useMoney } from "@/components/PrivacyProvider";
 import { useConfirm } from "@/components/ConfirmProvider";
 import type {
   AccountRecord,
+  FinancialGoalRecord,
   InvestmentHoldingRecord,
   InvestmentInsightsSummary,
   InvestmentTransactionRecord,
@@ -38,6 +39,7 @@ interface InvestmentRothSectionProps {
   investmentTransactions: InvestmentTransactionRecord[];
   rothSettings?: RothSettingsRecord;
   investmentInsights?: InvestmentInsightsSummary;
+  goals?: FinancialGoalRecord[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: "success" | "error" | "info") => void;
 }
@@ -152,11 +154,13 @@ export default function InvestmentRothSection({
   investmentTransactions,
   rothSettings,
   investmentInsights,
+  goals = [],
   onRefresh,
   onNotify,
 }: InvestmentRothSectionProps) {
   const { formatMoney } = useMoney();
   const confirm = useConfirm();
+  const [reservingRothGoal, setReservingRothGoal] = useState(false);
 
   const visibleInvAccounts = useMemo(
     () => accounts.filter((a) => !a.hidden && a.type === "investment"),
@@ -639,6 +643,11 @@ export default function InvestmentRothSection({
                 <p className="text-[11px] text-slate-500">
                   IRS contribution room, uninvested core cash alerts, contribution basis &amp; compounding projection
                 </p>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-600">
+                  <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono">
+                    2027 Caps: $7,500 IRA (+$1,100 50+) • $25,500 401(k)
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -726,6 +735,44 @@ export default function InvestmentRothSection({
             </div>
           ) : null}
 
+          {/* 2026 Prior-Year vs Current-Year Dual Contribution Window (Jan 1 – Apr 15) */}
+          {(() => {
+            const priorOpen = investmentInsights.rothTaxYears.find(
+              (y) => y.isPriorYearWindowOpen && y.remainingRoom > 0
+            );
+            if (!priorOpen) return null;
+            return (
+              <div className="p-3 rounded-xl bg-indigo-50/80 border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="text-indigo-950">
+                  <strong>{priorOpen.taxYear} Prior-Year Window Open (until {formatShortDate(priorOpen.taxDayDeadline)}):</strong>{" "}
+                  <span className="font-mono font-semibold">
+                    {formatMoney(priorOpen.remainingRoom, { decimals: 0 })}
+                  </span>{" "}
+                  remaining before touching your {investmentInsights.activeRothTaxYear}{" "}
+                  {formatMoney(
+                    investmentInsights.rothTaxYears.find(
+                      (y) => y.taxYear === investmentInsights.activeRothTaxYear
+                    )?.annualLimit ?? 7500,
+                    { decimals: 0 }
+                  )}{" "}
+                  cap.
+                </div>
+                {activeTaxSummary?.taxYear !== priorOpen.taxYear ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTaxYear(priorOpen.taxYear);
+                      setAddTaxYear(String(priorOpen.taxYear));
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-medium cursor-pointer shrink-0"
+                  >
+                    Switch to {priorOpen.taxYear}
+                  </button>
+                ) : null}
+              </div>
+            );
+          })()}
+
           {/* Annual Contribution Limit Bar + Metrics */}
           {activeTaxSummary ? (
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/90 space-y-3">
@@ -743,7 +790,71 @@ export default function InvestmentRothSection({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 font-mono text-xs">
+                <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+                  {(() => {
+                    const existingRothGoal = goals.find(
+                      (g) =>
+                        g.type === "savings" &&
+                        (/\broth\b/i.test(g.name) ||
+                          g.name.includes(String(activeTaxSummary.taxYear)))
+                    );
+                    const monthlyTarget = Math.max(
+                      1,
+                      Math.round(
+                        activeTaxSummary.suggestedMonthlyPace || activeTaxSummary.annualLimit / 12
+                      )
+                    );
+                    if (existingRothGoal) {
+                      return (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-sans text-[10px] font-medium">
+                          ✓ {formatMoney(existingRothGoal.monthlyContribution, { decimals: 0 })}/mo reserved in Safe to Spend
+                        </span>
+                      );
+                    }
+                    if (activeTaxSummary.remainingRoom <= 0) return null;
+                    return (
+                      <button
+                        type="button"
+                        disabled={reservingRothGoal}
+                        onClick={async () => {
+                          setReservingRothGoal(true);
+                          try {
+                            await fetchJson("/api/goals", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                name: `${activeTaxSummary.taxYear} Roth IRA`,
+                                type: "savings",
+                                targetAmount: activeTaxSummary.annualLimit,
+                                currentAmount: activeTaxSummary.contributedYtd,
+                                monthlyContribution: monthlyTarget,
+                                targetDate: `${activeTaxSummary.taxYear}-12-31`,
+                                color: "#10b981",
+                              }),
+                              fallbackError: "Failed to reserve Roth goal",
+                            });
+                            await onRefresh();
+                            onNotify(
+                              `Added ${activeTaxSummary.taxYear} Roth IRA (${formatMoney(monthlyTarget, { decimals: 0 })}/mo) to Goals & Safe to Spend`,
+                              "success"
+                            );
+                          } catch (err) {
+                            onNotify(
+                              err instanceof Error ? err.message : "Failed to create Roth goal",
+                              "error"
+                            );
+                          } finally {
+                            setReservingRothGoal(false);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-sans text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {reservingRothGoal
+                          ? "Reserving…"
+                          : `Reserve ${formatMoney(monthlyTarget, { decimals: 0 })}/mo in Safe to Spend`}
+                      </button>
+                    );
+                  })()}
                   <span className="font-bold text-slate-900">
                     {formatMoney(activeTaxSummary.contributedYtd, { decimals: 0 })}
                   </span>

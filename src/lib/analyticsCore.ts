@@ -1685,6 +1685,89 @@ export function computeCashYieldSummary(
   };
 }
 
+export function computeHysaSweepPlan(input: {
+  cashYield: CashYieldSummary;
+  emergencyRunway?: EmergencyFundSummary;
+  safeToSpend?: SafeToSpendSummary;
+  reserveMonths?: number;
+  inFlightTransferAmount?: number;
+}): {
+  idleBalance: number;
+  idleAccountNames: string[];
+  reserveMonths: number;
+  monthlySpendBaseline: number;
+  targetReserveAmount: number;
+  checkingCoveredAmount: number;
+  reserveNeededFromSavings: number;
+  safeToMove: number;
+  destinationAccountName: string | null;
+  destinationApy: number;
+  currentWeightedIdleApy: number;
+  projectedAnnualGain: number;
+  projectedMonthlyGain: number;
+  inFlightTransferAmount: number;
+} | null {
+  const idleAccounts = input.cashYield.accounts.filter((a) => a.isIdleSavings);
+  if (idleAccounts.length === 0) return null;
+
+  const idleBalance = Number(
+    idleAccounts.reduce((s, a) => s + a.balance, 0).toFixed(2)
+  );
+  if (idleBalance <= 0) return null;
+
+  const weightedIdleNumerator = idleAccounts.reduce(
+    (s, a) => s + a.balance * (a.apy ?? 0.05),
+    0
+  );
+  const currentWeightedIdleApy = Number((weightedIdleNumerator / idleBalance).toFixed(2));
+
+  const bestHysa = [...input.cashYield.accounts]
+    .filter((a) => !a.isIdleSavings && a.apy !== null && a.apy >= 3.0)
+    .sort((a, b) => (b.apy ?? 0) - (a.apy ?? 0))[0];
+
+  const destinationAccountName = bestHysa?.name ?? null;
+  const destinationApy = bestHysa?.apy ?? input.cashYield.benchmarkApy;
+
+  const reserveMonths = Math.max(0, input.reserveMonths ?? 1);
+  const monthlySpendBaseline = Number(
+    (
+      (input.emergencyRunway?.avgMonthlySpend && input.emergencyRunway.avgMonthlySpend > 0
+        ? input.emergencyRunway.avgMonthlySpend
+        : input.safeToSpend?.upcomingBills30d) || 0
+    ).toFixed(2)
+  );
+  const targetReserveAmount = Number((monthlySpendBaseline * reserveMonths).toFixed(2));
+  const checkingCoveredAmount = Number(
+    Math.max(0, input.safeToSpend?.checkingCash ?? 0).toFixed(2)
+  );
+  const reserveNeededFromSavings = Number(
+    Math.max(0, targetReserveAmount - checkingCoveredAmount).toFixed(2)
+  );
+  const safeToMove = Number(
+    Math.max(0, idleBalance - reserveNeededFromSavings).toFixed(2)
+  );
+  const spreadPct = Math.max(0, destinationApy - currentWeightedIdleApy);
+  const projectedAnnualGain = Number((safeToMove * (spreadPct / 100)).toFixed(2));
+  const projectedMonthlyGain = Number((projectedAnnualGain / 12).toFixed(2));
+
+  return {
+    idleBalance,
+    idleAccountNames: idleAccounts.map((a) => a.name),
+    reserveMonths,
+    monthlySpendBaseline,
+    targetReserveAmount,
+    checkingCoveredAmount,
+    reserveNeededFromSavings,
+    safeToMove,
+    destinationAccountName,
+    destinationApy,
+    currentWeightedIdleApy,
+    projectedAnnualGain,
+    projectedMonthlyGain,
+    inFlightTransferAmount: Math.max(0, input.inFlightTransferAmount ?? 0),
+  };
+}
+
 export function computeSmartAlerts(input: {
   transactions: TransactionRecord[];
   selectedMonth: string;
@@ -1697,6 +1780,11 @@ export function computeSmartAlerts(input: {
   creditHealth?: CreditHealthSummary;
   cardTrackers?: CardTrackersSummary;
   spendingAnomalies?: SpendingAnomalyRecord[];
+  netWorthInsights?: {
+    inFlightTransferAmount: number;
+    inFlightDetail: string | null;
+  };
+  items?: Array<{ id: string; institutionName: string; status: string }>;
   hasAccounts: boolean;
   largeTxThreshold?: number;
 }): SmartAlertRecord[] {
@@ -1922,22 +2010,48 @@ export function computeSmartAlerts(input: {
         targetTab: "accounts",
       });
     }
-    if (input.creditHealth.statementShortfall >= 50) {
+    const liquidCashShortfall = Number(
+      Math.max(0, input.creditHealth.totalStatementsDue - input.safeToSpend.liquidCash).toFixed(2)
+    );
+    if (liquidCashShortfall >= 50) {
       alerts.push({
         id: "statement-coverage-shortfall",
         severity: "warning",
         kind: "statement_shortfall",
-        title: `Checking is $${Math.round(
-          input.creditHealth.statementShortfall
-        ).toLocaleString()} short for upcoming card statements`,
+        title: `Liquid cash is $${Math.round(liquidCashShortfall).toLocaleString()} short for upcoming card statements`,
         detail: `Unpaid card statements/balances ($${Math.round(
           input.creditHealth.totalStatementsDue
-        ).toLocaleString()}) exceed available checking ($${Math.round(
-          input.creditHealth.checkingAvailable
+        ).toLocaleString()}) exceed total liquid cash ($${Math.round(
+          input.safeToSpend.liquidCash
         ).toLocaleString()}).`,
         targetTab: "accounts",
       });
     }
+  }
+
+  if (input.netWorthInsights && input.netWorthInsights.inFlightTransferAmount >= 500) {
+    alerts.push({
+      id: "transfer-in-transit",
+      severity: "info",
+      kind: "transfer_in_transit",
+      title: `~$${Math.round(input.netWorthInsights.inFlightTransferAmount).toLocaleString()} likely in transit between accounts`,
+      detail:
+        input.netWorthInsights.inFlightDetail ||
+        "Safe to Spend & Net Worth reflect cash that left the source bank before destination settlement.",
+      targetTab: "accounts",
+    });
+  }
+
+  for (const item of input.items ?? []) {
+    if (item.status !== "error") continue;
+    alerts.push({
+      id: `bank-error-${item.id}`,
+      severity: "danger",
+      kind: "bank_sync_error",
+      title: `${item.institutionName} needs reconnection`,
+      detail: "Plaid reported a sync error. Reconnect in Accounts so balances stay current.",
+      targetTab: "accounts",
+    });
   }
 
   if (input.spendingAnomalies && input.spendingAnomalies.length > 0) {

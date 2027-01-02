@@ -35,6 +35,7 @@ import type {
   CardTrackersSummary,
   CashYieldSummary,
   CreditHealthSummary,
+  EmergencyFundSummary,
   FinancialGoalRecord,
   InvestmentHoldingRecord,
   InvestmentInsightsSummary,
@@ -49,6 +50,7 @@ import type {
   PlaidStatusInfo,
   RecurringStream,
   RothSettingsRecord,
+  SafeToSpendSummary,
   TransactionRecord,
 } from "@/types/finance";
 import PlaidLinkButton from "@/components/PlaidLinkButton";
@@ -58,6 +60,7 @@ import CardTrackerSection from "@/components/CardTrackerSection";
 import { NetWorthHistoryChart } from "@/components/Charts";
 import {
   classifyTaxBucket,
+  computeHysaSweepPlan,
   computeLiquidCashSplit,
   formatMonthLabel,
   getMatchingManualAssetTransactions,
@@ -89,6 +92,8 @@ interface AccountsViewProps {
   netWorthHistory: NetWorthSnapshotRecord[];
   netWorthInsights?: NetWorthInsightsSummary;
   cashYield?: CashYieldSummary;
+  emergencyRunway?: EmergencyFundSummary;
+  safeToSpend?: SafeToSpendSummary;
   creditHealth?: CreditHealthSummary;
   cardTrackers?: CardTrackersSummary;
   goals?: FinancialGoalRecord[];
@@ -144,6 +149,8 @@ export default function AccountsView({
   netWorthHistory,
   netWorthInsights,
   cashYield,
+  emergencyRunway,
+  safeToSpend,
   creditHealth,
   cardTrackers,
   goals = [],
@@ -170,6 +177,21 @@ export default function AccountsView({
   const [accApyInput, setAccApyInput] = useState("");
   const [savingAccName, setSavingAccName] = useState(false);
   const [applyingApyAccId, setApplyingApyAccId] = useState<string | null>(null);
+  const [sweepReserveMonths, setSweepReserveMonths] = useState<number>(1);
+
+  const hysaSweepPlan = useMemo(
+    () =>
+      cashYield
+        ? computeHysaSweepPlan({
+            cashYield,
+            emergencyRunway,
+            safeToSpend,
+            reserveMonths: sweepReserveMonths,
+            inFlightTransferAmount: netWorthInsights?.inFlightTransferAmount ?? 0,
+          })
+        : null,
+    [cashYield, emergencyRunway, safeToSpend, sweepReserveMonths, netWorthInsights]
+  );
 
   const cashYieldByAcc = useMemo(
     () => new Map((cashYield?.accounts ?? []).map((item) => [item.accountId, item])),
@@ -1423,6 +1445,7 @@ export default function AccountsView({
         investmentTransactions={investmentTransactions}
         rothSettings={rothSettings}
         investmentInsights={investmentInsights}
+        goals={goals}
         onRefresh={onRefresh}
         onNotify={onNotify}
       />
@@ -1709,17 +1732,83 @@ export default function AccountsView({
             );
           })()}
 
-          {cashYield.idleSavingsBalance >= 5000 && cashYield.potentialExtraAnnualInterest >= 100 ? (
-            <div className="p-3 rounded-xl bg-sky-50/80 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 text-sky-900">
-                <Sparkles className="w-4 h-4 text-sky-600 shrink-0" />
-                <span>
-                  <strong>{cashYield.idleAccountNames.join(", ")}</strong> ({formatCurrency(cashYield.idleSavingsBalance, { decimals: 0 })}): earning at a ~{cashYield.benchmarkApy.toFixed(1)}% HYSA could generate{" "}
-                  <strong className="font-mono text-emerald-700">
-                    ~+{formatCurrency(cashYield.potentialExtraAnnualInterest, { decimals: 0 })}/yr
-                  </strong>{" "}
-                  (click <em>+ Set APY</em> on any cash account if already earning high yield).
-                </span>
+          {hysaSweepPlan && cashYield.idleSavingsBalance >= 5000 && cashYield.potentialExtraAnnualInterest >= 100 ? (
+            <div className="p-3.5 rounded-xl bg-sky-50/80 border border-sky-200 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sky-950">
+                  <Sparkles className="w-4 h-4 text-sky-600 shrink-0" />
+                  <span>
+                    <strong>Safe HYSA Transfer Planner:</strong> Move excess cash from{" "}
+                    <strong>{hysaSweepPlan.idleAccountNames.join(", ")}</strong> (
+                    {formatCurrency(hysaSweepPlan.idleBalance, { decimals: 0 })} @{" "}
+                    {hysaSweepPlan.currentWeightedIdleApy.toFixed(2)}% APY)
+                    {hysaSweepPlan.destinationAccountName
+                      ? ` → ${hysaSweepPlan.destinationAccountName} (${hysaSweepPlan.destinationApy.toFixed(2)}%)`
+                      : ` → ~${hysaSweepPlan.destinationApy.toFixed(1)}% HYSA`}
+                  </span>
+                </div>
+
+                <div className="inline-flex rounded-lg bg-white/90 border border-sky-200 p-0.5 text-[10px]">
+                  {[0, 1, 2].map((mo) => (
+                    <button
+                      key={mo}
+                      type="button"
+                      onClick={() => setSweepReserveMonths(mo)}
+                      className={`px-2 py-0.5 rounded-md cursor-pointer transition-all ${
+                        sweepReserveMonths === mo
+                          ? "bg-sky-700 text-white font-semibold shadow-2xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      {mo === 0 ? "Move all" : `${mo} mo cushion`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-sky-200/70">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div>
+                    <span className="text-[10px] uppercase tracking-wider text-slate-500 block">
+                      Safe to move now
+                    </span>
+                    <span className="font-mono text-sm font-bold text-slate-900">
+                      {formatCurrency(hysaSweepPlan.safeToMove, { decimals: 0 })}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase tracking-wider text-slate-500 block">
+                      Extra yield
+                    </span>
+                    <span className="font-mono text-sm font-bold text-emerald-700">
+                      +~{formatCurrency(hysaSweepPlan.projectedAnnualGain, { decimals: 0 })}/yr
+                      <span className="text-[11px] font-normal text-slate-500">
+                        {" "}
+                        (+~{formatCurrency(hysaSweepPlan.projectedMonthlyGain, { decimals: 0 })}/mo)
+                      </span>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-2">
+                  {hysaSweepPlan.reserveMonths > 0 ? (
+                    <span>
+                      Keeps{" "}
+                      <strong className="font-mono text-slate-800">
+                        {formatCurrency(hysaSweepPlan.targetReserveAmount, { decimals: 0 })}
+                      </strong>{" "}
+                      reserve ({formatCurrency(hysaSweepPlan.checkingCoveredAmount, { decimals: 0 })} checking +{" "}
+                      {formatCurrency(hysaSweepPlan.reserveNeededFromSavings, { decimals: 0 })} savings)
+                    </span>
+                  ) : (
+                    <span>0 mo savings reserve selected (click + Set APY if already high yield)</span>
+                  )}
+                  {hysaSweepPlan.inFlightTransferAmount >= 500 ? (
+                    <span className="px-2 py-0.5 rounded-full bg-white border border-sky-200 text-sky-800 font-medium">
+                      Excludes ~{formatCurrency(hysaSweepPlan.inFlightTransferAmount, { decimals: 0 })} already in transit
+                    </span>
+                  ) : null}
+                </div>
               </div>
             </div>
           ) : null}

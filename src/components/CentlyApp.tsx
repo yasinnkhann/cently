@@ -332,6 +332,8 @@ export default function CentlyApp({
           creditHealth: prev.creditHealth,
           cardTrackers: prev.cardTrackers,
           spendingAnomalies: nextAnomalies,
+          netWorthInsights: prev.netWorthInsights,
+          items: prev.items,
           hasAccounts: prev.accounts.some((a) => !a.hidden),
           largeTxThreshold: prev.notificationSettings.largeTxThreshold,
         });
@@ -1516,6 +1518,18 @@ export default function CentlyApp({
                           ? ` − Goals ${formatMoney(safeToSpend.monthlyGoalSavings, { decimals: 0 })}`
                           : ""}
                       </div>
+                      {data.netWorthInsights && data.netWorthInsights.inFlightTransferAmount >= 500 ? (
+                        <button
+                          type="button"
+                          onClick={() => navigateTab("accounts")}
+                          title={data.netWorthInsights.inFlightDetail ?? undefined}
+                          className="mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-sky-800 hover:bg-sky-100 text-[10px] font-medium cursor-pointer transition-colors"
+                        >
+                          <span>
+                            ~{formatMoney(data.netWorthInsights.inFlightTransferAmount, { decimals: 0 })} likely in transit
+                          </span>
+                        </button>
+                      ) : null}
                     </div>
                   );
                 })()}
@@ -2197,6 +2211,8 @@ export default function CentlyApp({
               netWorthHistory={data.netWorthHistory}
               netWorthInsights={data.netWorthInsights}
               cashYield={data.cashYield}
+              emergencyRunway={data.emergencyRunway}
+              safeToSpend={data.safeToSpend}
               creditHealth={data.creditHealth}
               cardTrackers={data.cardTrackers}
               goals={data.goals}
